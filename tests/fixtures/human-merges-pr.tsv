@@ -1,5 +1,5 @@
 # human_merges_pr (fleet src/dispatch/mergeask.rs, its cargo test reads these rows): whether own_parked_pr gives a parked PR no owner of <owner> (rc 0, "yes").
-# A legal-pr or auth-pr item's green PR is barred until the human answers approve on its merge ask at that head (ar-10621).
+# A legal-pr or auth-pr item's green PR is barred until the human answers approve on its merge ask, which holds while the PR's own lines stay as they were (ar-10621, ar-13521).
 # The answer column stands for the ask the item's merge_ask names: the human's answer text, judge (an answer of approve the
 # judge or an agent gave, which agent-ask decision does not print), none (still pending). Only an answer that is approve or approved, bar case and closing punctuation, lands.
 # tags (- none)<TAB>pr_owner<TAB>held_prs (- none)<TAB>owner (fix|land)<TAB>color (green|red|- for a conflict)<TAB>merge_ask (- none)<TAB>answer<TAB>PR head<TAB>bars (yes|no)<TAB>case
@@ -18,7 +18,10 @@ auth-pr	fix	-	land	green	-	none	abc	yes	an auth-pr PR whose pr_owner reads fix a
 legal-pr	fix	-	land	-	a1 abc	approve	abc	yes	no lander resolves its conflict, approved or not: fix-ci merges the base in
 legal-pr	fix	-	fix	red	-	none	abc	no	a red one still gets fix-ci, which merges nothing
 -	human	-	land	green	-	none	abc	yes	pr_owner human with no tag (agent-land workflow gate): no merge ask applies
--	human	-	land	green	a1 abc	approve	abc	yes	an approve on an item with no tag lifts nothing
+-	human	-	land	green	a1 abc	approve	abc	no	the human approved the protected-file merge ask at this head: it lands headless (ar-12395)
+-	fix	o/r#4	land	green	a1 abc	approve	abc	no	a held PR the human approved later at this head lands
+-	human	-	land	green	a1 abc	approve	def	yes	a push after the protected-file approval needs a new one
+-	human	-	land	green	a1 abc	none	abc	yes	the protected-file merge ask is still open
 -	fix	-	land	green	-	none	abc	no	no tag and no human owner: a lander as for any PR
 -	fix	o/r#4	land	green	-	none	abc	yes	the human held a protected-file PR and a fix-ci run restamped pr_owner fix: still theirs
 -	fix	o/r#4	fix	red	-	none	abc	no	a held PR that turns red still gets fix-ci, which merges nothing

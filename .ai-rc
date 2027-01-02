@@ -69,7 +69,7 @@ _claude_subcommand() {
 }
 
 # Claude Code reads OTEL_RESOURCE_ATTRIBUTES once, at start, so the project of the directory
-# it starts in is added here, per launch (.local/src/fleet/src/core_cli/telemetry.rs says why not at shell start).
+# it starts in is added here, per launch (.local/src/fleet/src/telemetry.rs says why not at shell start).
 _claude_launch() {
     local a
     if command -v claude_telemetry_launch >/dev/null 2>&1 && a="$(claude_telemetry_launch)"; then

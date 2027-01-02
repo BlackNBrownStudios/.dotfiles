@@ -2,7 +2,7 @@
 //! the port plan); each phase ports the functions of one call-depth band into this module and the
 //! bash reaches them through `fleet-dispatch store <op>` (cli); a verb whose bash is gone runs
 //! native, listed in verbs. Two PR verbs: adopt-prs, the owner item of a stranded or blocked PR
-//! (adopt), and validate, a second agent's review of a PR head (validate), with the workflow-scope
+//! (adopt), and validate, a second agent's review of a PR head (land::stage, its one caller's module), with the workflow-scope
 //! tag a requeue stamps (scope); the ladder's verbs (ladder, runend, rollup_pass, direct).
 //! Reap's row closers are closers, its orphan sweep orphans, its asks' holds askhome and the items it cannot settle stuck; the gates that
 //! follow a dropped row's work are movedgates, and the Inbox lines to shape inboxplan.
@@ -17,6 +17,7 @@ pub mod adopt;
 pub mod ahead;
 pub mod approved;
 pub mod askhome;
+mod askverdict;
 pub mod board;
 pub mod brief;
 pub mod candidates;
@@ -52,6 +53,7 @@ pub mod live;
 pub mod locks;
 pub mod lost;
 mod lostclose;
+mod merged_wake;
 pub mod movedgates;
 pub(crate) mod op;
 pub mod orphans;
@@ -76,7 +78,6 @@ pub mod record;
 pub mod records;
 mod redhold;
 pub mod restore;
-pub mod resume;
 pub mod rollup;
 pub mod rollup_pass;
 pub mod roundnext;
@@ -95,10 +96,6 @@ mod sheet;
 mod sheettidy;
 pub mod skips;
 pub mod stack;
-pub mod stage;
-pub mod stage_finish;
-mod stage_limit;
-pub mod stage_route;
 mod stage_worker;
 pub mod stalled;
 pub mod start;
@@ -139,6 +136,7 @@ pub(crate) mod mem;
 pub mod mergeask;
 pub mod parked;
 pub mod prreds;
+mod prtree;
 pub mod routing;
 pub mod snap;
 pub mod source_gate;
@@ -172,20 +170,4 @@ pub mod settle_tree;
 pub mod superseded;
 pub mod switch;
 
-use fleet_base::json::Value;
-
-/// A value as `$(jq -r ...)` hands it to bash: a string raw, anything else as compact JSON, with
-/// the trailing newlines command substitution strips.
-pub(crate) fn shell_text(v: &Value) -> String {
-    v.text().trim_end_matches('\n').to_string()
-}
-
-/// `$(jq -r '.key // empty')`: the key's text when jq reads it as true, else nothing.
-pub(crate) fn key_text(it: &Value, key: &str) -> String {
-    let v = it.at(key);
-    if v.truthy() {
-        shell_text(v)
-    } else {
-        String::new()
-    }
-}
+use fleet_base::json::{key_text, shell_text};

@@ -2,7 +2,7 @@
 //! bash wrote them, so the paced gh wrapper and its stub apply them) and a Forgejo one (the client).
 
 use super::{json, read_words, run, trim, Cut, Opt, Value, BUDGETS, CUT_WAIT_FACTOR, STORE_SECS};
-use crate::ask::sys::Ran;
+use crate::child::Ran;
 use agent_core::forge::api::Reply;
 use std::io::Write;
 
@@ -184,7 +184,7 @@ impl Cut {
             return Err(1);
         }
         let path = format!(
-            "actions/runs?workflow_id={wf}&status=success&ref=refs/heads/{}&limit=50",
+            "actions/runs?workflow_id={wf}&status=success&ref=refs/heads/{}&limit=50&page=1",
             self.branch
         );
         let (rc, body) = self.fget(&path, &[], false);
@@ -282,7 +282,7 @@ impl Cut {
     /// status the conclusion; 1 when Forgejo cannot list them.
     fn fj_runs(&mut self, wf: &str) -> Result<Vec<String>, i32> {
         let (rc, body) = self.fget(
-            &format!("actions/runs?workflow_id={wf}&limit=20"),
+            &format!("actions/runs?workflow_id={wf}&limit=20&page=1"),
             &[],
             false,
         );

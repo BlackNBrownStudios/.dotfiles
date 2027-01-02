@@ -3,7 +3,7 @@
 //! token, which a placement here reads too (route.rs). They read no conf: a worker carries no private
 //! overlay, so every setting is an environment variable with the mechanism default it had in the entry.
 
-use crate::ask::sys::{self, Opt};
+use crate::child::{self, Opt};
 use fleet_base::call::say;
 use fleet_base::clock;
 use std::path::Path;
@@ -56,7 +56,7 @@ pub fn workflow_scope_held() -> bool {
     if at.is_some_and(|t| now - t < ttl) {
         return was;
     }
-    let r = sys::run(
+    let r = child::run(
         &["timeout", &gh_s.to_string(), "gh", "api", "-i", "user"],
         &Opt::quiet(),
     );
@@ -106,7 +106,7 @@ pub fn kit(_: &[String]) -> i32 {
     let mut kit: Vec<&str> = Vec::new();
     let node = local.join("bin/fleet-node");
     if on_path("claude")
-        && sys::run(
+        && child::run(
             &[&node.to_string_lossy(), "ready", "claude"],
             &Opt::silent(),
         )

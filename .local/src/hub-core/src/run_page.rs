@@ -507,12 +507,6 @@ struct JobList {
     jobs: Vec<Job>,
 }
 
-fn iso(t: i64) -> String {
-    chrono::DateTime::from_timestamp(t, 0)
-        .map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string())
-        .unwrap_or_default()
-}
-
 /// The jobs of a GitHub run's attempt from `gh api`, kept under the cache `LIVE_TTL_SECS` (for
 /// good once the run is done and every job ended): one call per open of a run the archive has not
 /// reached, however often the page repaints.
@@ -541,7 +535,7 @@ pub fn live_record(o: &Env, run: &Run) -> Result<Record, String> {
             attempt: run.attempt,
             source: LIVE_SOURCE.into(),
             complete: false,
-            fetched_at: iso(at),
+            fetched_at: fleet_base::clock::utc_z(at),
             jobs,
         })
     };
@@ -692,7 +686,7 @@ fn changes(o: &Env, run: &Run) -> Changes {
     let prs = numbers
         .into_iter()
         .map(|n| {
-            let p = store.iter().filter(mine).find(|p| p.number == n);
+            let p = crate::release_graph::find_pr(&store, &run.repo, n);
             ChangePr {
                 number: n,
                 title: Shown::name(p.map_or("", |p| p.title.full())),
@@ -1004,9 +998,7 @@ fn artifacts(o: &Env, run: &Run) -> Artifacts {
     }
     let (mut items, errors) = artifact_items(o, run, reg);
     for a in &mut items {
-        let past = chrono::DateTime::parse_from_rfc3339(&a.expires)
-            .map(|t| t.timestamp() <= o.now)
-            .unwrap_or(false);
+        let past = crate::fleet::ts(&a.expires).is_some_and(|t| t <= o.now);
         a.expired = a.expired || past;
         a.size_text = Shown::note(&crate::host_now::bytes(a.size as f64));
     }
@@ -1168,7 +1160,7 @@ fn release_channels(o: &Env, project: &str, tag: &str, c: &mut Chain) {
                         .into_iter()
                         .map(|x| {
                             let when =
-                                x.at.map(|a| format!(" {}", crate::pipeline::dated(a)))
+                                x.at.map(|a| format!(" {}", fleet_base::clock::local_md_hm(a)))
                                     .unwrap_or_default();
                             let how = match x.kind.as_str() {
                                 "pin" => " (pin)",

@@ -14,13 +14,13 @@ use super::pass::Pass;
 use super::prs;
 use super::runs::{self, OpenCi};
 use crate::checkout_work;
+use crate::child::git_stdin;
 use crate::text::dash;
 use agent_core::cmd::stdout_of;
 use agent_core::files::nonempty;
 use agent_core::forge::remote::{self, git_cmd, url_repo};
 use fleet_base::field;
 use fleet_base::json::{self, Value};
-use std::io::{Read, Write};
 use std::path::Path;
 use std::process::Stdio;
 
@@ -350,37 +350,6 @@ fn commits_among(dir: &str, shas: &[&str]) -> Vec<String> {
             (kind == "commit").then(|| sha.to_string())
         })
         .collect()
-}
-
-/// git `args` in `dir` with `input` on stdin and no lazy fetch: its stdout, None when it would
-/// not start or exited non-zero.
-pub(crate) fn git_stdin(dir: &str, args: &[&str], input: String) -> Option<String> {
-    let mut child = fleet_base::spawn(
-        git_cmd(dir, args)
-            .env("GIT_NO_LAZY_FETCH", "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null()),
-    )
-    .ok()?;
-    // Written on its own thread: git answers a line as it reads one, so a long list would fill
-    // the pipe both ways.
-    let feeder = child.stdin.take().map(|mut stdin| {
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(input.as_bytes());
-        })
-    });
-    let mut text = String::new();
-    if let Some(mut out) = child.stdout.take() {
-        let mut bytes = Vec::new();
-        let _ = out.read_to_end(&mut bytes);
-        text = String::from_utf8_lossy(&bytes).into_owned();
-    }
-    let ok = child.wait().is_ok_and(|s| s.success());
-    if let Some(f) = feeder {
-        let _ = f.join();
-    }
-    ok.then_some(text)
 }
 
 /// How many dirty paths `dir` holds now and how many files off `base`, outside a pass: `base_of` reads a

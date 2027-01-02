@@ -21,7 +21,8 @@
 //! - `prepare <main> <path> <n> <recycle|fresh> [<commit>]`: `wt new`'s slow half, the fetch and the cut;
 //!   `hold <path>`. `wt` itself (`new`, `list`, `orphans` and the rest) is the `wt` binary ([`crate::wt::cli`])
 
-use super::{print_lines, usage};
+use super::usage;
+use crate::print_lines;
 use crate::wt::merged::{self, Scan};
 use crate::wt::repo::{self, Masks};
 use crate::wt::run::Run;

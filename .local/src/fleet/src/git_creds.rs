@@ -32,8 +32,8 @@ pub fn caller_count() -> usize {
     fleet_base::var("GIT_CONFIG_COUNT").parse().unwrap_or(0)
 }
 
-/// The credential helper git runs under sh for a Forgejo host: forgejo-token of this checkout,
-/// rbw off. None when no bot token is on file (`FORGEJO_TOKEN_FILE`, else
+/// The credential helper git runs under sh for a Forgejo host: forgejo-token of this checkout.
+/// None when no bot token is on file (`FORGEJO_TOKEN_FILE`, else
 /// `~/.config/forgejo/token`) or this binary's checkout cannot be told.
 pub fn forgejo_helper() -> Option<String> {
     let home = fleet_base::var("HOME");
@@ -49,7 +49,7 @@ pub fn forgejo_helper() -> Option<String> {
         .join("bin/forgejo-token")
         .to_string_lossy()
         .replace('\'', "'\\''");
-    Some(format!("!f() {{ [ \"$1\" = get ] || return 0; t=$(FORGEJO_TOKEN_RBW=false '{bin}') || return 1; printf 'username=token\\npassword=%s\\n' \"$t\"; }}; f"))
+    Some(format!("!f() {{ [ \"$1\" = get ] || return 0; t=$('{bin}') || return 1; printf 'username=token\\npassword=%s\\n' \"$t\"; }}; f"))
 }
 
 /// The config pairs that give each of HOSTS HELPER as its only credential helper (an empty one

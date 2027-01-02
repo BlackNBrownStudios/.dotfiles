@@ -1,6 +1,6 @@
 # store-reviews and sentry-issues
 
-These are the Support numbers of the department tabs (plan `can-we-add-aspsecae-hashed-cloud`, P8): what users say in the stores and what is broken in Sentry. Both are deterministic agentctl runners with no model. Each publishes a `.prom` file through `.local/lib/prom-textfile.sh` (node_exporter textfile, job `workstation`). home-config's `prometheus-rules-kb-project.yaml` turns them into `kb_project_number{dept="support"}` and `kb_project_source_up`. Each is a row in `~/.config/agentctl/departments.tsv`.
+These are the Support numbers of the department tabs (plan `can-we-add-aspsecae-hashed-cloud`, P8): what users say in the stores and what is broken in Sentry. Both are deterministic agentctl runners with no model. Each publishes a `.prom` file through `agent-core prom publish` (node_exporter textfile, job `workstation`). home-config's `prometheus-rules-kb-project.yaml` turns them into `kb_project_number{dept="support"}` and `kb_project_source_up`. Each is a row in `~/.config/agentctl/departments.tsv`.
 
 ## store-reviews
 

@@ -74,7 +74,7 @@ fn write_args(env: &Env, name: &str, args: &[String]) -> Result<(), String> {
 
 /// `start NAME [--no-block] [-- ARGS]`: --no-block queues the start and returns (agent-ask's held
 /// start); without it, start returns when the run ends. ARGS are this run's own (a queued job item's),
-/// read by the runner with proof_start_args and removed by its stop report. A runner holds one run at a
+/// read by the runner with `agent-core proof start-args` and removed by its stop report. A runner holds one run at a
 /// time, so a start with arguments is refused while the unit runs or a start's arguments are unread.
 pub(crate) fn start(env: &Env, args: &[String]) -> i32 {
     const USE: &str = "usage: agentctl start <name> [--no-block] [-- args...]";
@@ -194,10 +194,10 @@ fn hold_naming(list: &str, name: &str) -> Option<String> {
 
 /// Err while a hold names NAME: a session enabled inbox-triage over the human's `inbox` hold,
 /// which it started before (ar-12550), so enable reads the holds itself. A list that cannot be read
-/// stops no enable, as a broken agent-hold stops no start ([`unit::runners_held`]).
+/// stops no enable, as a broken agent-hold stops no start ([`crate::runners_hold::runners_held`]).
 fn enable_free(name: &str) -> Result<(), String> {
     let (rc, out) = fleet_base::code_and_out(
-        Command::new(unit::hold_bin())
+        Command::new(crate::runners_hold::hold_bin())
             .arg("list")
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null()),

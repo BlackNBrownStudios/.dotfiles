@@ -17,6 +17,7 @@ use super::humanwork::return_files_row;
 use super::moveverbs::Ends;
 use super::moveverbs::{fatal, op_call, write};
 use super::setrows::{self, unstart_row};
+use super::settleafter::dead_close;
 use super::setverbs::{caller, exclusive, who};
 use super::story::Real;
 use super::storyfile::Filing;
@@ -96,17 +97,9 @@ fn closed(
     r: &Ret,
     chain: &[(String, String)],
 ) -> Result<(Vec<Link>, String), i32> {
-    // The failed item stays an after: of the items it returns only when it has a row to run again.
-    // No failed item, no lookup: an empty slug would match every done file, read under the lock.
-    let keep_after = match (!r.failed.is_empty())
-        .then(|| store::latest_done(&w.dir, r.failed))
-        .flatten()
-    {
-        Some(f) if !hold::item_row(&f.to_string_lossy()).is_empty() => r.failed,
-        _ => "",
-    };
     let by = who();
     let mut links: Vec<Link> = chain.iter().map(|(sl, f)| link(s, r, sl, f)).collect();
+    let keep_after = kept_waits(&w.dir, r.failed, links.iter().map(|l| l.after.as_str()));
     // An item with a board row, old or new, goes back to it with its brief, so a plain return of it is not held.
     // The cancel guard holds the rest, every item before the first closes: --drop closes the rows undelivered,
     // and an item with no row that none is filed for would leave the human's work nowhere.
@@ -121,7 +114,7 @@ fn closed(
     let names: Vec<&str> = chain.iter().map(|(sl, _)| sl.as_str()).collect();
     let padded = format!(" {} ", names.join(" "));
     for (i, l) in links.iter_mut().enumerate() {
-        l.gates = gates(w, r, l, i == 0, &padded, keep_after)?;
+        l.gates = gates(w, r, l, i == 0, &padded, &keep_after)?;
     }
     let classes = link_classes(s, r, &links)?;
     for (i, l) in links.iter().enumerate() {
@@ -253,6 +246,33 @@ fn real_after(f: &Path, slug: &str) -> String {
         eprintln!("agent-queue: {slug}: its row does not wait on {}: a close-out phase waits on its row's own gates, not on its plan's order", plan_order.join(" "));
     }
     keep.join(" ")
+}
+
+/// The dead `after:` slugs a settle-after return keeps as waits (pending_gates), space-separated: the failed item,
+/// and any other item in the chain's `afters` that closed dead (dead_close). An item stays queued behind the first one's
+/// ask, so a second failure finds both, and its row must wait for both. Only one with a row, which runs again. None
+/// with no failed item: a plain return settles its dead cause.
+fn kept_waits<'a>(dir: &Path, failed: &str, afters: impl Iterator<Item = &'a str>) -> String {
+    let mut keep = String::new();
+    if failed.is_empty() {
+        return keep;
+    }
+    let mut seen = Vec::new();
+    for s in afters.flat_map(str::split_whitespace) {
+        if seen.contains(&s) {
+            continue;
+        }
+        seen.push(s);
+        let runs_again = store::latest_done(dir, s).is_some_and(|f| {
+            (s == failed
+                || dead_close(&store::field(&f, "status"), &store::field(&f, "end_reason")))
+                && !hold::item_row(&f.to_string_lossy()).is_empty()
+        });
+        if runs_again {
+            add_word(&mut keep, s);
+        }
+    }
+    keep
 }
 
 /// What an item still waits on, as the board gate tags its row takes (pending_gates), worked out before any
@@ -497,12 +517,42 @@ fn filed_out(s: &Setting, f: &Filing) -> Result<String, i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::queue::writers::fixture::{done, world};
 
     fn filed(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs
             .iter()
             .map(|(a, b)| (a.to_string(), b.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn a_settle_keeps_the_wait_on_every_dead_item_whose_row_runs_again() {
+        let s = fleet_base::test_util::Scratch::new("kept-waits");
+        let w = world(&s);
+        done(&w, "a", "failed", "row: ar:ar-1\n");
+        done(&w, "b", "failed", "row: ar:ar-2\n");
+        done(
+            &w,
+            "back",
+            "cancelled",
+            "end_reason: returned\nrow: ar:ar-3\n",
+        );
+        done(&w, "ok", "ok", "row: ar:ar-4\n");
+        done(
+            &w,
+            "dropped",
+            "cancelled",
+            "end_reason: dropped\nrow: ar:ar-5\n",
+        );
+        done(&w, "rowless", "failed", "");
+        let afters = ["a b live", "b back ok dropped rowless"];
+        assert_eq!(kept_waits(&w.dir, "b", afters.into_iter()), "a b back");
+        assert_eq!(
+            kept_waits(&w.dir, "", afters.into_iter()),
+            "",
+            "a plain return settles its dead cause"
+        );
     }
 
     #[test]

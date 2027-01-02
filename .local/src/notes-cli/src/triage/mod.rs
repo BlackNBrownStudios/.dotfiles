@@ -17,6 +17,8 @@ mod priority;
 mod route;
 mod rows;
 mod seen;
+#[cfg(test)]
+mod stub;
 mod sweep;
 mod vague;
 mod watch;
@@ -35,10 +37,8 @@ const NAME: &str = "inbox-triage";
 fn capped() -> i32 {
     agent_core::shlib::exit_code("EX_CAPPED")
 }
-/// A batch function's return when a read of its own did not parse; only the asked-again retry keeps it.
-/// The notes CLI the sweep writes through (a test puts its own first on PATH).
+/// The notes CLI the sweep writes through (a test sets `Pass::bin`).
 const NOTES: &str = "notes"; // mechanism: the binary's name on PATH
-const READ_RC: i32 = 77; // mechanism: distinct from every agentctl-run exit
 /// `notes outbox move`: the name matches no current project.
 const EX_NO_PROJECT: i32 = 3; // mechanism: notes EXIT_NO_PROJECT
 
@@ -160,6 +160,8 @@ pub(super) fn run_cmd(c: &mut Command, stdin: Option<&str>) -> Out {
 /// One pass's counters and settings; the functions of every pass are methods on it.
 #[derive(Default)]
 pub(super) struct Pass {
+    /// The directory the pass's programs are looked up in; empty is PATH.
+    bin: PathBuf,
     dry: bool,
     only: String,
     reasons: bool,
@@ -253,6 +255,11 @@ fn env_or<T: std::str::FromStr>(n: &str, dflt: T) -> T {
 /// A tunable of the runner's conf: a whole number from 1 to `max`, else the line saying why not.
 fn conf_number(n: &str, max: i64) -> Result<i64> {
     let v = agent_core::conf::runner_value(NAME, n).map_err(anyhow::Error::msg)?;
+    whole_in(n, &v, max)
+}
+
+/// `v`, the conf's words for `n`, as a whole number from 1 to `max`.
+fn whole_in(n: &str, v: &str, max: i64) -> Result<i64> {
     match v.parse::<i64>() {
         Ok(x) if (1..=max).contains(&x) && !v.starts_with('0') => Ok(x),
         _ => anyhow::bail!("{n} in {NAME}.conf is '{v}', not a whole number from 1 to {max}"),
@@ -388,22 +395,11 @@ impl Pass {
         if self.dry {
             return rc;
         }
-        let mut verdict = if count > 0 { "WORKED" } else { "NOOP" };
-        let mut summary = summary.to_string();
-        if rc == fleet_base::EX_TEMPFAIL {
-            if stop_word() == "off" {
-                if count == 0 {
-                    self.say("the pass made no call: runner.inbox-triage.ENABLED is not yes");
-                    return rc;
-                }
-            } else {
-                verdict = "BLOCKED";
-                summary = format!("budget: {summary}");
-            }
-        }
-        if rc == 1 {
-            verdict = "FAILED";
-        }
+        let off = rc == fleet_base::EX_TEMPFAIL && stop_word() == "off";
+        let Some((verdict, summary)) = board_outcome(rc, count, off, summary) else {
+            self.say("the pass made no call: runner.inbox-triage.ENABLED is not yes");
+            return rc;
+        };
         fleet::proof::report(&self.env, NAME, verdict, &summary, &self.whys);
         rc
     }
@@ -411,7 +407,7 @@ impl Pass {
     /// `notes <args>` of this binary under the runner's name, with `stdin`.
     fn notes_in(&self, args: &[&str], stdin: Option<&str>) -> Out {
         run_cmd(
-            Command::new(NOTES).args(args).env("AGENTCTL_NAME", NAME),
+            self.tool(NOTES).args(args).env("AGENTCTL_NAME", NAME),
             stdin,
         )
     }
@@ -471,7 +467,7 @@ impl Pass {
     /// `notes board --json [flags]`, rows of a profile with `automation = false` dropped; None
     /// (the reason said and recorded) when the read fails.
     fn board(&mut self, flags: &[&str]) -> Option<Value> {
-        let out = fleet_base::output(Command::new(NOTES).args(["board", "--json"]).args(flags));
+        let out = fleet_base::output(self.tool(NOTES).args(["board", "--json"]).args(flags));
         let why = match out {
             Ok(o) if o.status.success() => match serde_json::from_slice::<Value>(&o.stdout) {
                 Ok(v) => return Some(managed(v)),
@@ -511,7 +507,7 @@ impl Pass {
         // The pass runs as a machine, so the chain event log names the runner, not a session:
         // judge-eval reads a tag by inbox-triage as the pass's, and fleet-bench finds the last pass by it.
         let ok = fleet_base::succeeds(
-            Command::new(NOTES)
+            self.tool(NOTES)
                 .args(&argv)
                 .env("AGENTCTL_NAME", NAME)
                 .stdout(Stdio::null()),
@@ -524,10 +520,21 @@ impl Pass {
         ok
     }
 
+    /// A call of one of the programs the pass works through.
+    fn tool(&self, name: &str) -> Command {
+        Command::new(self.bin.join(name))
+    }
+
+    /// The system list of the project `p`; None when it did not read.
+    fn systems(&self, p: &str) -> Option<Vec<crate::standing::System>> {
+        let bin = self.bin.join(crate::standing::SYSTEMS_BIN);
+        crate::standing::systems(&bin.to_string_lossy(), p)
+    }
+
     /// Tell the runner which project the pass is on (`agentctl report`), a best effort.
     fn report_item(&self, p: &str) {
         let item = format!("item={p}");
-        let mut c = Command::new("agentctl");
+        let mut c = self.tool("agentctl");
         let _ = fleet_base::status(
             c.args(["report", "--name", NAME, &item])
                 .stdout(Stdio::null())
@@ -569,6 +576,30 @@ fn managed(mut b: Value) -> Value {
         }
     }
     b
+}
+
+/// A pass's verdict on the record by its exit, `did` when it changed anything.
+fn outcome(rc: i32, did: bool) -> &'static str {
+    match rc {
+        1 => "FAILED",
+        fleet_base::EX_TEMPFAIL => "BLOCKED",
+        _ if did => "WORKED",
+        _ => "NOOP",
+    }
+}
+
+/// A board pass's verdict and summary for the record. `off`: its call was refused because the
+/// runner is not enabled, which is no budget stop, and with nothing done is no outcome (None).
+fn board_outcome(rc: i32, count: u32, off: bool, summary: &str) -> Option<(&'static str, String)> {
+    if off {
+        return (count > 0).then(|| (outcome(0, true), summary.into()));
+    }
+    let budget = if rc == fleet_base::EX_TEMPFAIL {
+        "budget: "
+    } else {
+        ""
+    };
+    Some((outcome(rc, count > 0), format!("{budget}{summary}")))
 }
 
 /// The command `var` names, split on whitespace, else `default`'s words.
@@ -651,5 +682,272 @@ mod tests {
         let g = grouped(&rows, |r| field(r, "p").to_string());
         assert_eq!(g[0].0, "a");
         assert_eq!(by_line(g[1].1.clone())[0]["line"], 2);
+    }
+
+    #[derive(clap::Parser)]
+    struct Cli {
+        #[command(flatten)]
+        args: Args,
+    }
+
+    fn args(words: &str) -> Args {
+        use clap::Parser;
+        Cli::parse_from(std::iter::once("t").chain(words.split_whitespace())).args
+    }
+
+    #[test]
+    fn a_mode_takes_only_the_flags_that_go_with_it() {
+        for ok in [
+            "",
+            "--dry-run --project p",
+            "--link",
+            "--priority --dry-run --reasons --retag high",
+            "--watch",
+            "--answer a-1",
+            "--report --json --project p",
+            "--change 0123456789 {}",
+            "apply --only 0123456789",
+        ] {
+            assert_eq!(misuse(&args(ok)), None, "{ok}");
+        }
+        let alone = "--report, --change and apply go alone";
+        for (bad, want) in [
+            ("--priority --retag soon", "--retag takes"),
+            ("apply --only 0123456789 --only 01", "--only takes"),
+            ("apply --only ABCDEF0123", "--only takes"),
+            ("--change x {}", "--change takes"),
+            ("--priority --link", "--link goes without"),
+            ("--retag high", "--retag goes with"),
+            ("--reasons", "--reasons goes with"),
+            ("--report --priority", "--report goes without"),
+            ("--report --link", "--report goes without"),
+            ("--only 0123456789", "--only goes with"),
+            ("--json", "--json goes with"),
+            ("--report --change 0123456789 {}", alone),
+            ("apply --report", alone),
+            ("apply --change 0123456789 {}", alone),
+            ("apply --priority", alone),
+            ("apply --watch", alone),
+            ("--dry-run --change 0123456789 {}", alone),
+            ("--report --answer a-1", alone),
+            ("--priority --watch", "--priority and --link go"),
+            ("--link --answer a-1", "--priority and --link go"),
+            ("--watch --dry-run", "--watch takes no"),
+            ("--watch --project p", "--watch takes no"),
+        ] {
+            let said = misuse(&args(bad)).unwrap_or("");
+            assert!(said.starts_with(want), "{bad}: {said:?}");
+            assert_eq!(run(&args(bad)), 2, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_pass_takes_its_settings_from_the_flags() {
+        let p = Pass::with_max(&args("--priority --reasons --retag high --dry-run"), 7).unwrap();
+        assert!(p.dry && p.reasons && !p.apply);
+        assert_eq!((p.retag.as_str(), p.only.as_str(), p.max), ("high", "", 7));
+        assert!(p.prompts.ends_with(".config/inbox-triage") && p.prompts.is_absolute());
+        let p = Pass::with_max(&args("apply --only 0123456789 --project p"), 1).unwrap();
+        assert!(p.apply && !p.dry && !p.reasons);
+        assert_eq!(
+            (p.only.as_str(), p.only_hashes),
+            ("p", vec!["0123456789".to_string()])
+        );
+    }
+
+    #[test]
+    fn a_tunable_is_a_whole_number_in_its_range() {
+        for (v, want) in [
+            ("1", Some(1)),
+            ("200", Some(200)),
+            ("201", None),
+            ("0", None),
+        ] {
+            assert_eq!(whole_in("N", v, 200).ok(), want, "{v}");
+        }
+        for v in ["", "x", "-3", "010", "1.5"] {
+            let e = whole_in("N", v, 200).unwrap_err().to_string();
+            assert!(
+                e.contains(&format!("is '{v}', not a whole number from 1 to 200")),
+                "{e}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_passes_verdict_is_its_exits_and_then_what_it_did() {
+        const STOP: i32 = fleet_base::EX_TEMPFAIL;
+        assert_eq!(
+            (outcome(1, true), outcome(STOP, true)),
+            ("FAILED", "BLOCKED")
+        );
+        assert_eq!((outcome(0, true), outcome(0, false)), ("WORKED", "NOOP"));
+        let got = |rc, count, off| board_outcome(rc, count, off, "s");
+        let said = |v: &'static str, s: &str| Some((v, s.to_string()));
+        assert_eq!(got(0, 1, false), said("WORKED", "s"));
+        assert_eq!(got(0, 0, false), said("NOOP", "s"));
+        assert_eq!(got(1, 1, false), said("FAILED", "s"));
+        assert_eq!(got(STOP, 1, false), said("BLOCKED", "budget: s"));
+        // a switched-off runner is no budget stop
+        assert_eq!(got(STOP, 1, true), said("WORKED", "s"));
+        assert_eq!(got(STOP, 0, true), None);
+    }
+
+    #[test]
+    fn a_commands_last_word_is_its_errors_last_line_else_its_outputs() {
+        let last = |out: &str, err: &str| {
+            let (out, err) = (out.to_string(), err.to_string());
+            Out { code: 1, out, err }.last()
+        };
+        assert_eq!(last("o\n", "a\nb\n  \n"), "b");
+        assert_eq!(last("x\no\n\n", " \n"), "o");
+        assert_eq!(last("", ""), "");
+    }
+
+    #[test]
+    fn a_failure_outranks_a_budget_stop_in_the_exit() {
+        let mut p = Pass::default();
+        assert_eq!((p.verdict(false), p.verdict(true)), (0, 1));
+        p.budget_stop = true;
+        assert_eq!(
+            (p.verdict(false), p.verdict(true)),
+            (fleet_base::EX_TEMPFAIL, 1)
+        );
+    }
+
+    #[test]
+    fn a_verdicts_reasons_are_each_named_once() {
+        let mut p = Pass::default();
+        for w in ["a", "", "b", "a"] {
+            p.why(w);
+        }
+        assert_eq!(p.whys, ["a", "b"]);
+        p.read_failed("the cache");
+        assert_eq!(
+            (p.whys.last().unwrap().as_str(), p.failed),
+            ("the cache did not read", 1)
+        );
+    }
+
+    /// The batch sizes `walk` hands out over six rows at four a call, and what it returns; `call`
+    /// is each batch's exit by its size. A capped call halves the next batch, as the model call does.
+    fn walked(name: &str, call: fn(usize, usize) -> i32) -> (Vec<usize>, (bool, bool)) {
+        let dir = std::env::temp_dir().join(format!("triage-walk-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut p = Pass {
+            max: 4,
+            ..Default::default()
+        };
+        p.env.state_dir = dir.clone();
+        let rows: Vec<Value> = (1..=6).map(|n| json!({"n": n})).collect();
+        let mut sizes = Vec::new();
+        let end = p.walk(&rows, |p, b| {
+            sizes.push(b.len());
+            let rc = call(sizes.len(), b.len());
+            if rc == capped() {
+                fleet::budget::batch_note(&p.env, NAME, true, b.len() as i64);
+            }
+            if rc == 0 {
+                Ok(())
+            } else {
+                Err(rc)
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        (sizes, end)
+    }
+
+    #[test]
+    fn a_walk_asks_every_row_and_retries_a_capped_batch_smaller() {
+        assert_eq!(walked("ok", |_, _| 0), (vec![4, 2], (false, false)));
+        let big = |_, n| if n > 2 { capped() } else { 0 };
+        assert_eq!(walked("cap", big), (vec![4, 2, 2, 2], (false, false)));
+        // a row that caps alone is a failure, and the rows after it are still asked
+        let all = walked("alone", |_, _| capped());
+        assert_eq!(all, (vec![4, 2, 1, 1, 1, 1, 1, 1], (true, false)));
+    }
+
+    #[test]
+    fn a_walk_goes_on_past_a_failed_batch_and_stops_at_the_budget() {
+        let first_fails = |call, _| i32::from(call == 1);
+        assert_eq!(walked("fail", first_fails), (vec![4, 2], (true, false)));
+        let stop = |_, _| fleet_base::EX_TEMPFAIL;
+        assert_eq!(walked("stop", stop), (vec![4], (false, true)));
+        let fails_then_stops = |call, _| {
+            if call == 1 {
+                1
+            } else {
+                fleet_base::EX_TEMPFAIL
+            }
+        };
+        let both = walked("both", fails_then_stops);
+        assert_eq!(both, (vec![4, 2], (true, true)));
+    }
+
+    /// A board that does not read stops the pass, and the record says which read and why.
+    #[test]
+    fn a_board_that_does_not_read_is_named_by_its_call_and_reason() {
+        for (says, why) in [
+            (
+                "echo >&2; echo 'bad sheet' >&2; echo more >&2; exit 2",
+                "notes board --json --later failed (exit 2): bad sheet",
+            ),
+            (
+                "echo nope",
+                "notes board --json --later its output is not JSON: ",
+            ),
+        ] {
+            let (mut p, _s) = stub::stubbed(&stub::arm("notes board", says));
+            assert!(p.board(&["--later"]).is_none());
+            assert!(p.whys[0].starts_with(why), "{:?}", p.whys);
+        }
+        let (mut p, _s) = stub::stubbed("");
+        p.bin = "/nonexistent".into();
+        assert!(p.board(&[]).is_none());
+        let why = "notes board --json did not start: ";
+        assert!(p.whys[0].starts_with(why), "{:?}", p.whys);
+    }
+
+    #[test]
+    fn a_board_read_drops_what_automation_may_not_touch() {
+        let says = r#"echo '{"rows":[{"id":"a","automation":false},{"id":"b"}]}'"#;
+        let (mut p, _s) = stub::stubbed(&stub::arm("notes board", says));
+        let board = p.board(&[]).unwrap();
+        assert_eq!(board["rows"], serde_json::json!([{"id": "b"}]));
+    }
+
+    #[test]
+    fn an_edit_names_the_agent_lane_and_a_refused_one_is_counted() {
+        let (mut p, s) = stub::stubbed(&stub::arm("notes ptask ar", "exit 1"));
+        assert!(p.pt("nc", "human", &["tag", "x"]));
+        assert!(p.pt("nc", "agent", &["tag", "x"]));
+        assert!(!p.pt("ar", "agent", &["tag", "x"]));
+        let want = [
+            "nc tag x",
+            "nc --owner agent tag x",
+            "ar --owner agent tag x",
+        ];
+        assert_eq!(s.after("notes ptask "), want);
+        assert_eq!((p.failed, p.whys.len()), (1, 1));
+        p.dry = true;
+        assert!(p.pt("ar", "agent", &["tag", "x"]));
+        assert_eq!(s.calls().len(), 3);
+    }
+
+    /// Dry, so the verdict is the exit alone and nothing reaches the runner's record.
+    #[test]
+    fn a_board_pass_is_the_one_its_flag_names() {
+        for (words, read) in [
+            (
+                "--priority --dry-run",
+                "notes board --json --later --waiting",
+            ),
+            ("--link --dry-run", "notes board --json"),
+        ] {
+            let (mut p, s) = stub::stubbed(&stub::arm("notes board", "exit 2"));
+            p.dry = true;
+            assert_eq!(p.run(&args(words)), 1, "{words}");
+            assert_eq!(s.calls(), [read]);
+        }
     }
 }

@@ -125,9 +125,7 @@ fn incidentio(text: &str) -> Option<String> {
             _ => return None,
         };
         let mut comps = Vec::new();
-        for c in
-            crate::sessions::prs_store::each(idx(i, "affected_components")?).unwrap_or_default()
-        {
+        for c in fleet_base::json::each_strict(idx(i, "affected_components")?).unwrap_or_default() {
             comps.push(Value::obj(vec![("name", idx(c, "name")?.clone())]));
         }
         let url = either(idx(i, "url")?, &Value::Null).clone();

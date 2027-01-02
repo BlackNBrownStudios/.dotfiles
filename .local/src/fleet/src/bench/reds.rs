@@ -5,11 +5,11 @@
 //! not a string) fails the call, as it failed the jq.
 
 use super::causes::Cause;
-use super::comeback::{came_back, instance, later};
+use super::comeback::{came_back, later};
 use super::vals::{self, s};
 use super::R;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
-use agent_core::md;
+use crate::red_fix::{instance, label, title};
 use fleet_base::ere::Ere;
 use fleet_base::json::put_key as put;
 use fleet_base::json::{self, head, Value};
@@ -124,19 +124,6 @@ pub fn red_cleanup(items: Vec<Value>) -> R<Vec<Value>> {
     Ok(out)
 }
 
-/// `.title // .task // ""`, which must be text.
-fn title(item: &Value) -> R<&str> {
-    let t = [item.at("title"), item.at("task")]
-        .into_iter()
-        .find(|v| v.truthy())
-        .unwrap_or(&Value::Null);
-    match t {
-        Value::Null => Ok(""),
-        Value::Str(s) => Ok(s),
-        other => Err(format!("title {} is not text", other.to_json())),
-    }
-}
-
 /// The board row the item works as, its id alone (ar-5133): its row:, else the row it was
 /// promoted from, past its last `:`; null when that is empty.
 fn rowid(item: &Value) -> R<Value> {
@@ -224,7 +211,7 @@ fn after(x: &Value, fin: f64) -> bool {
 /// PR the ledger lacks may be the later one, so a partly known list keeps the finish; a PR recorded
 /// under the slug of a moved repo is read under the one the ledger keeps (items::canon, ar-9451).
 fn merge_epoch(item: &Value, fin: Option<f64>, f: &Facts) -> Option<f64> {
-    let keys = super::items::prkeys(item);
+    let keys = crate::item_prs::prkeys(item);
     let known: Vec<f64> = keys
         .iter()
         .filter_map(|k| f.merged_at.at(&super::items::canon(k, &f.moved)).as_f64())
@@ -301,12 +288,7 @@ fn red_row(item: &Value, repeat: bool, f: &Facts) -> R<Value> {
     let cause = cause(text_or_empty(item, "tags")?);
     let red = live_key(t, f).is_some();
     let fin = ep(item.at("finished"))?;
-    let name = key(parsed, "name")?;
-    let label = if name.truthy() {
-        format!("{} {}", key(parsed, "area")?.text(), name.text())
-    } else {
-        head(t, 60).to_string()
-    };
+    let label = label(t, parsed);
     let fix_min = match (!repeat && *item.at("merged") != Value::Null, fin) {
         (true, Some(fin)) => match ep(item.at("queued"))? {
             Some(q) => Value::Num(((fin - q) / 60.0).floor()),
@@ -678,27 +660,6 @@ pub fn titles(items: &Value) -> R<Vec<String>> {
     out.sort();
     out.dedup();
     Ok(out)
-}
-
-/// `{<title>: {area, name}}` for each of `titles` the row grammar (`agent_core::md`) reads as
-/// `type(area): <name> ...` with a name word.
-pub fn parsed(titles: &[String]) -> Value {
-    let mut kv = Vec::new();
-    for t in titles {
-        let Some((_, area)) = md::row_type_area(t) else {
-            continue;
-        };
-        let title = md::row_title(t);
-        let name = title.split([' ', ',', ';']).next().unwrap_or("");
-        if name.is_empty() {
-            continue;
-        }
-        kv.push((
-            t.clone(),
-            Value::Obj(vec![("area".into(), s(&area)), ("name".into(), s(name))]),
-        ));
-    }
-    Value::Obj(kv)
 }
 
 /// `{<title>: <outcome>}` from routed_titles' `<route> TAB <title>` lines: a row routed to alert
@@ -1342,7 +1303,7 @@ not json
     }
 
     #[test]
-    fn titles_are_the_red_ones_flattened_unique_and_sorted_and_join_their_parse_lines() {
+    fn titles_are_the_red_ones_flattened_unique_and_sorted() {
         let items = v(r#"[
           {"tags":"red","title":"fix(watch): w1 down\nagain"},
           {"tags":"red","task":"check(red): b is red"},
@@ -1353,17 +1314,6 @@ not json
         let ts = titles(&items).unwrap();
         assert_eq!(ts, ["check(red): b is red", "fix(watch): w1 down again"]);
         assert!(titles(&v(r#"[{"tags":"red","title":5}]"#)).is_err());
-        assert_eq!(
-            parsed(&ts).to_json(),
-            r#"{"check(red): b is red":{"area":"red","name":"b"},"fix(watch): w1 down again":{"area":"watch","name":"w1"}}"#
-        );
-        let none = parsed(&["not a row".into(), "fix(watch):  ,lead".into()]);
-        assert_eq!(
-            none.to_json(),
-            "{}",
-            "not a row, and a text with no name word"
-        );
-        assert!(parsed(&[]).to_json() == "{}");
     }
 
     #[test]

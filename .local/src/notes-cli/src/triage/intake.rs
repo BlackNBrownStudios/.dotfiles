@@ -561,6 +561,8 @@ impl Pass {
 }
 
 #[cfg(test)]
+mod steps;
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -702,6 +704,141 @@ mod tests {
         assert_eq!(
             d(json!({"action": "skip", "by": "human", "why": "noise"})),
             "skip (changed: noise)"
+        );
+    }
+
+    /// A dry pass with its own empty state directory.
+    fn dry_in(name: &str) -> (PathBuf, Pass) {
+        let dir = std::env::temp_dir().join(format!("triage-intake-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut p = refused_with("");
+        p.env.state_dir = dir.clone();
+        (dir, p)
+    }
+
+    fn cached(p: &Pass, source: &str) -> Vec<Value> {
+        let text = std::fs::read_to_string(p.intake_cache(source)).unwrap_or_default();
+        text.lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    fn put(p: &mut Pass, from: &str, raw: &str, answer: Value) {
+        p.intake_put(vec![(from.into(), raw.into(), raw.into(), answer)]);
+    }
+
+    #[test]
+    fn a_new_answer_replaces_its_lines_old_one_and_a_cut_line_goes_alone() {
+        let (dir, mut p) = dry_in("put");
+        let (old, new) = (json!({"action": "skip"}), json!({"action": "typed"}));
+        put(&mut p, "p", "a", old.clone());
+        put(&mut p, "p", "b", old.clone());
+        let text = std::fs::read_to_string(p.intake_cache("p")).unwrap();
+        std::fs::write(p.intake_cache("p"), format!("{text}{{\"hash\": \"01")).unwrap();
+        put(&mut p, "p", "a", new.clone());
+        put(&mut p, "q", "a", old.clone());
+        assert_eq!(
+            cached(&p, "p"),
+            [kept("p", "b", old.clone()), kept("p", "a", new)]
+        );
+        assert_eq!(cached(&p, "q"), [kept("q", "a", old)]);
+        assert_eq!(p.failed, 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_dry_runs_answers_are_kept_by_line_but_an_ask_is_not() {
+        let (dir, mut p) = dry_in("keep");
+        let lines = [line("p", "a"), line("p", "b"), line("p", "c")];
+        let answers = [
+            r#"{"n": 1, "action": "dup", "line": 2}"#,
+            r#"{"n": 1, "action": "skip"}"#,
+            r#"{"n": 2, "action": "ask"}"#,
+            r#"{"n": 3, "action": "dup", "line": 9}"#,
+            r#"{"n": 0, "action": "skip"}"#,
+            r#"{"n": 4, "action": "skip"}"#,
+            "chatter",
+        ]
+        .map(String::from);
+        p.intake_keep(&lines, &answers);
+        let to_b = json!({"action": "dup", "line_key": key("p", "b")});
+        let want = [
+            kept("p", "a", to_b),
+            kept("p", "c", json!({"action": "dup"})),
+        ];
+        assert_eq!(cached(&p, "p"), want);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_kept_answer_is_found_by_its_hash_in_the_sources_asked_about() {
+        let (dir, mut p) = dry_in("find");
+        assert!(p.intake_sources().is_empty());
+        put(&mut p, "q", "a", json!({"action": "typed"}));
+        put(&mut p, "p", "a", json!({"action": "typed"}));
+        std::fs::write(p.intake_cache("empty"), "").unwrap();
+        std::fs::write(p.intake_dir().join("link-p.jsonl"), "{}\n").unwrap();
+        assert_eq!(p.intake_sources(), ["p", "q"]);
+        let q = intake_hash("q", "a");
+        assert_eq!(p.intake_find(&q), Some(p.intake_cache("q")));
+        assert_eq!(p.intake_find("0123456789"), None);
+        p.only = "p".into();
+        assert_eq!(p.intake_sources(), ["p"]);
+        assert_eq!(p.intake_find(&q), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_change_rewrites_only_the_answer_it_names() {
+        let (dir, mut p) = dry_in("change");
+        let skip = json!({"action": "skip"});
+        put(&mut p, "p", "a", skip.clone());
+        put(&mut p, "p", "b", skip.clone());
+        let a = intake_hash("p", "a");
+        assert_eq!(p.intake_change(&a, "not json"), 2);
+        assert_eq!(p.intake_change(&a, r#"{"action": "ask"}"#), 2);
+        assert_eq!(p.intake_change("0123456789", "{}"), 1);
+        assert_eq!(p.intake_change(&a, r#"{"action": "idea", "why": "w"}"#), 0);
+        let idea = json!({"action": "idea", "why": "w", "by": "human"});
+        assert_eq!(
+            cached(&p, "p"),
+            [kept("p", "a", idea), kept("p", "b", skip)]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_kept_typed_line_is_filed_as_written_and_the_others_are_asked() {
+        let (dir, mut p) = dry_in("replay");
+        let lines = vec![line("p", "a"), line("p", "b"), line("q", "a")];
+        assert_eq!(p.intake_replayed(lines.clone()), (true, lines.clone()));
+        p.file_typed(&lines[0]);
+        assert_eq!(p.filed, 1);
+        assert_eq!(
+            cached(&p, "p"),
+            [kept("p", "a", json!({"action": "typed"}))]
+        );
+        assert_eq!(p.intake_replayed(lines.clone()), (true, lines[1..].into()));
+        assert_eq!(p.filed, 2);
+        // an apply of other answers leaves it
+        p.only_hashes = vec![intake_hash("p", "b")];
+        assert_eq!(p.intake_kept(&lines), Some(vec![]));
+        p.only_hashes.push(intake_hash("p", "a"));
+        assert_eq!(p.intake_kept(&lines).map(|k| k.len()), Some(1));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn says_names_a_typed_line_a_row_less_dup_and_a_named_project() {
+        let d = |a: Value| says(&json!({"from": "p", "answer": a}));
+        let typed = json!({"action": "typed", "why": "typed"});
+        assert_eq!(d(typed), "file as written");
+        assert_eq!(d(json!({"action": "dup"})), "dup of no row");
+        let filed = json!({"action": "file", "project": "q", "rows": ["a"]});
+        assert_eq!(d(filed), "file on q: a");
+        assert_eq!(
+            d(json!({"action": "skip", "by": "human"})),
+            "skip (changed)"
         );
     }
 }

@@ -418,8 +418,15 @@ fn lane(profile_name: &str, token: &str, cwd: &Path) -> Result<(String, String),
         "{} sandbox hold ",
         crate::quoted(&core.to_string_lossy())
     ));
-    let settings = sandbox::claude_settings(&profile, cwd).to_json();
-    Ok((env, format!(" --settings {}", crate::quoted(&settings))))
+    let settings = sandbox::claude_settings(&profile, cwd)?.to_json();
+    Ok((
+        env,
+        format!(
+            " --setting-sources {} --settings {}",
+            sandbox::CLAUDE_SOURCES,
+            crate::quoted(&settings)
+        ),
+    ))
 }
 
 /// `lane-sandbox <cwd>`: a claude session's lane sandbox env, then its --settings flags, under

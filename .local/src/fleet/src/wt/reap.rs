@@ -102,7 +102,7 @@ fn settle(run: &Run, path: &str) {
     pids.extend(exe);
     pids.sort();
     pids.dedup();
-    state::await_exit(&pids);
+    crate::procs::await_exit(&pids);
 }
 
 /// `reap [--after-kill] [<path>]`: print what [`reap_tree`] did, or warn why not (rc 1).

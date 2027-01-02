@@ -21,6 +21,8 @@ use std::path::{Path, PathBuf};
 
 use project_map::Registry;
 
+use crate::md_splice::{self, save};
+
 const USAGE: &str = "usage: sessions anchor [project] [--rotate] | --all";
 
 /// The block's first line; any line holding `AUTO:START` opens it.
@@ -59,7 +61,7 @@ pub(crate) fn main(args: &[String]) -> i32 {
                     .display()
                     .to_string()
             });
-            crate::core_cli::project::for_path(reg.as_ref(), &dir)
+            crate::project::for_path(reg.as_ref(), &dir)
         }
     };
     match regen(reg.as_ref(), &project, rotate) {
@@ -78,7 +80,7 @@ pub(crate) fn main(args: &[String]) -> i32 {
 /// the rest. Never rotates: rotation rewrites a hand-kept section, which only a single run may do.
 fn regen_all(reg: Option<&Registry>) -> i32 {
     let mut rc = 0;
-    for key in crate::core_cli::project::anchor_keys(reg) {
+    for key in crate::project::anchor_keys(reg) {
         match regen(reg, &key, false) {
             Ok(said) => print!("{said}"),
             Err(e) => {
@@ -168,35 +170,9 @@ fn scaffold(project: &str, facts: &block::Facts, auto: &str) -> String {
     )
 }
 
-/// `text` with its one `AUTO:START` line through the next `AUTO:END` line (or the end of the file)
-/// replaced by `auto`; every other line kept byte for byte. No marker, or a second one after the
-/// block, is an error: the file being overwritten is the only copy, so a guess is never made.
+/// [`md_splice::splice`] of the anchor's block. An anchor with no marker is an error here: it was
+/// edited out, and the block's home in the file is not a guess to make.
 pub(super) fn splice(text: &str, auto: &str) -> Result<String, String> {
-    let (mut out, mut skip, mut blocks) = (String::new(), false, 0);
-    for line in text.lines() {
-        if line.contains("AUTO:START") {
-            blocks += 1;
-            out.push_str(auto);
-            skip = true;
-        } else if skip && line.contains("AUTO:END") {
-            skip = false;
-        } else if !skip {
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    match blocks {
-        0 => Err("no AUTO:START marker; append one or delete the file to re-scaffold".into()),
-        1 => Ok(out),
-        _ => Err("a second AUTO:START marker; refusing to splice".into()),
-    }
-}
-
-/// Put `text` at `file` durably, keeping the file's mode; a link is followed, so it stays a link.
-pub(super) fn save(file: &Path, text: &str) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-    let target = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-    let mode = std::fs::metadata(&target).map_or(0o644, |m| m.permissions().mode() & 0o7777);
-    agent_core::files::replace_durable(&target, text.as_bytes(), mode)
-        .map_err(|e| format!("could not write {}: {e}", file.display()))
+    md_splice::splice(text, "AUTO:START", "AUTO:END", auto)?
+        .ok_or_else(|| "no AUTO:START marker; append one or delete the file to re-scaffold".into())
 }

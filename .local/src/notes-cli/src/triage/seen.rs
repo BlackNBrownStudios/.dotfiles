@@ -21,7 +21,6 @@ use crate::ingest::Event;
 use agent_core::day;
 use fleet_base::ere::Ere;
 use std::collections::{HashMap, HashSet};
-use std::process::Command;
 
 /// `(row <id>)` or `(row <id>, <words>)` at the end of a line, before its tags and marker only.
 const ROW_REF: &str = "[(]row ([a-z][a-z0-9]*-[0-9]+)(,[^)]*)?[)]([[:space:]]+#[^[:space:]]+)*[[:space:]]*(<!--.*-->)?[[:space:]]*$";
@@ -188,7 +187,7 @@ impl Pass {
                 rest.push(l);
                 continue;
             }
-            match validate_item_why(&l.text, &l.details) {
+            match self.validate_item_why(&l.text, &l.details) {
                 Ok(Some(why)) => {
                     if !self.drop_session(&l.from, &l.raw, &l.text, &why) {
                         self.kept += 1;
@@ -236,51 +235,53 @@ fn validate_line(l: &Line) -> bool {
             }))
 }
 
-/// Why a validate line is dropped: its item, else any item reviewing its PR, live or done in
-/// agent-queue. Ok(None): none is; Err: agent-queue did not read, so the line is held.
-fn validate_item_why(text: &str, details: &[String]) -> Result<Option<String>, String> {
-    let (slug, pr) = validate_refs(text, details);
-    let q = |args: &[&str]| super::run_cmd(Command::new("agent-queue").args(args), None);
-    if !slug.is_empty() {
-        let o: Out = q(&["show", &slug, "--json"]);
-        match o.code {
-            0 => {
-                let v: serde_json::Value = serde_json::from_str(&o.out)
-                    .map_err(|_| format!("agent-queue show {slug} did not parse"))?;
-                if pr_ok(&v, &pr) {
-                    return Ok(Some(why_line(&v)));
+impl Pass {
+    /// Why a validate line is dropped: its item, else any item reviewing its PR, live or done in
+    /// agent-queue. Ok(None): none is; Err: agent-queue did not read, so the line is held.
+    fn validate_item_why(&self, text: &str, details: &[String]) -> Result<Option<String>, String> {
+        let (slug, pr) = validate_refs(text, details);
+        let q = |args: &[&str]| super::run_cmd(self.tool("agent-queue").args(args), None);
+        if !slug.is_empty() {
+            let o: Out = q(&["show", &slug, "--json"]);
+            match o.code {
+                0 => {
+                    let v: serde_json::Value = serde_json::from_str(&o.out)
+                        .map_err(|_| format!("agent-queue show {slug} did not parse"))?;
+                    if pr_ok(&v, &pr) {
+                        return Ok(Some(why_line(&v)));
+                    }
                 }
+                1 => {}
+                c => return Err(format!("agent-queue show {slug} failed (exit {c})")),
             }
-            1 => {}
-            c => return Err(format!("agent-queue show {slug} failed (exit {c})")),
         }
-    }
-    if pr.is_empty() {
-        return Ok(None);
-    }
-    let o = q(&[
-        "list",
-        "--json",
-        "--state",
-        "all",
-        "--since",
-        "2000-01-01",
-        "--keys",
-        "slug,status,review_pr",
-    ]);
-    if !o.ok() {
-        return Err(format!("agent-queue list failed (exit {})", o.code));
-    }
-    let mut items = Vec::new();
-    for v in serde_json::Deserializer::from_str(&o.out).into_iter::<serde_json::Value>() {
-        match v.map_err(|_| "agent-queue list did not parse".to_string())? {
-            serde_json::Value::Array(a) => items.extend(a),
-            v => items.push(v),
+        if pr.is_empty() {
+            return Ok(None);
         }
+        let o = q(&[
+            "list",
+            "--json",
+            "--state",
+            "all",
+            "--since",
+            "2000-01-01",
+            "--keys",
+            "slug,status,review_pr",
+        ]);
+        if !o.ok() {
+            return Err(format!("agent-queue list failed (exit {})", o.code));
+        }
+        let mut items = Vec::new();
+        for v in serde_json::Deserializer::from_str(&o.out).into_iter::<serde_json::Value>() {
+            match v.map_err(|_| "agent-queue list did not parse".to_string())? {
+                serde_json::Value::Array(a) => items.extend(a),
+                v => items.push(v),
+            }
+        }
+        items.retain(|v| pr_ok(v, &pr));
+        items.sort_by_key(|v| v["state"] == "done");
+        Ok(items.first().map(why_line))
     }
-    items.retain(|v| pr_ok(v, &pr));
-    items.sort_by_key(|v| v["state"] == "done");
-    Ok(items.first().map(why_line))
 }
 
 /// Does item `v` review `pr` (any PR when empty) and stand queued, running, in review or done?
@@ -383,6 +384,8 @@ fn parse_events(text: &str) -> Vec<Event> {
         .collect()
 }
 
+#[cfg(test)]
+mod steps;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -532,5 +535,107 @@ mod tests {
         let ev = parse_events(&format!("{ok}\n{{\"ts\":\"t\",\"act\n\n{ok}\n"));
         assert_eq!(ev.len(), 2);
         assert_eq!(ev[0].text, "a");
+    }
+
+    /// A pass reading the event log `events` (action, from, to, text, why, near), all at `ts`, and
+    /// its seen map for a router changed at `since`. Board `off` is paused and its dispatch held.
+    fn seen_of(name: &str, ts: &str, since: i64, events: &[[&str; 6]]) -> Seen {
+        let dir = std::env::temp_dir().join(format!("triage-seen-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let record = dir.join("ingest.jsonl");
+        let text: String = events
+            .iter()
+            .map(|[action, from, to, text, why, near]| {
+                let e = serde_json::json!({"ts": ts, "action": action, "from": from, "to": to, "text": text, "why": why, "near": near});
+                format!("{e}\n")
+            })
+            .collect();
+        std::fs::write(&record, text).unwrap();
+        let mut p = Pass {
+            record,
+            paused: vec!["off".into()],
+            ..Default::default()
+        };
+        p.held.insert("off".into(), "off".into());
+        let s = p.record_seen(since);
+        std::fs::remove_dir_all(&dir).unwrap();
+        s
+    }
+
+    const OLD: &str = "2026-12-01T00:00:00Z";
+    const OLD_S: i64 = 1_796_083_200; // OLD in epoch seconds
+
+    #[test]
+    fn a_line_waits_by_the_reason_it_was_left_for() {
+        let left = |text, why| ["left", "b", "", text, why, ""];
+        let events = [
+            left("paused", "paused: off: x"),
+            left("reopened", "paused: on: x"),
+            left("unfiled", "unfiled: off: x"),
+            left("switched on", "unfiled: on: x"),
+            left("the planner's", "plan: x"),
+            left("refused long ago", "the board refused it: x"),
+            left("left", "no such work"),
+        ];
+        let waits = |s: &Seen| {
+            let t = events.iter().map(|e| e[3]);
+            t.filter(|t| s.has("b", t)).collect::<Vec<_>>()
+        };
+        let reasons = ["paused", "unfiled", "the planner's"];
+        let newer = seen_of("newer", OLD, OLD_S + 1, &events);
+        assert_eq!(waits(&newer), reasons);
+        // no newer router: what it passed over is passed over still
+        let same = seen_of("same", OLD, OLD_S, &events);
+        assert_eq!(waits(&same), [&reasons[..], &["left"]].concat());
+        assert!(!same.has("outbox", "left"));
+    }
+
+    #[test]
+    fn a_line_the_board_refused_waits_out_the_day() {
+        let today = format!("{}T00:00:00Z", day::text(day::today()));
+        let why = "the board refused it: x";
+        let s = seen_of(
+            "today",
+            &today,
+            i64::MAX,
+            &[["refused", "b", "", "t", why, ""]],
+        );
+        assert!(s.has("b", "t"));
+    }
+
+    #[test]
+    fn a_line_waits_on_its_vague_ask_until_it_is_dropped_or_planned() {
+        let events = [
+            ["asked", "b", "vague", "asked", "a-1", ""],
+            ["asked", "b", "", "which project", "a-2", ""],
+            ["asked", "b", "vague", "dropped", "a-1", ""],
+            ["dropped", "b", "", "dropped", "", ""],
+            ["left", "b", "", "planned", "plan: x", ""],
+            ["planned", "b", "", "planned", "", ""],
+        ];
+        let s = seen_of("asked", OLD, i64::MAX, &events);
+        assert_eq!(s.seen, HashSet::from(["b\tasked".to_string()]));
+    }
+
+    #[test]
+    fn only_a_left_outbox_line_remembers_where_its_neighbours_went() {
+        let events = [
+            ["left", "outbox", "", "a", "x", "p,,q"],
+            ["left", "outbox", "", "none", "x", ""],
+            ["refused", "outbox", "", "refused", "x", "p"],
+            ["left", "b", "", "inbox", "x", "p"],
+        ];
+        let s = seen_of("near", OLD, i64::MAX, &events);
+        assert_eq!(s.near, HashMap::from([("a".to_string(), d(&["p", "q"]))]));
+    }
+
+    #[test]
+    fn a_slug_is_lower_case_words_that_end_in_a_letter_or_digit() {
+        for ok in ["validate-a.b_1", "a"] {
+            assert!(slug_ok(ok), "{ok}");
+        }
+        for bad in ["", "-a", "a-", "a/b", "aBc"] {
+            assert!(!slug_ok(bad), "{bad}");
+        }
     }
 }

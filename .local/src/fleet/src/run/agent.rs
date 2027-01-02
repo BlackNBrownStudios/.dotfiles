@@ -229,7 +229,7 @@ impl Agent {
         }
         let otel = env.get("OTEL_RESOURCE_ATTRIBUTES");
         if !otel.is_empty() {
-            let a = crate::core_cli::telemetry::set_attr(&otel, "agentctl.runner", &self.name);
+            let a = crate::telemetry::set_attr(&otel, "agentctl.runner", &self.name);
             env.set("OTEL_RESOURCE_ATTRIBUTES", &a);
         }
     }

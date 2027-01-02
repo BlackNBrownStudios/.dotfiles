@@ -1,8 +1,8 @@
 [Unit]
 Description=Publish this machine's local Unity gates and agent sessions for node_exporter
 # The collector dir is the workstation's (home-config's node-exporter-linux role) or a k3s node's
-# (its node-disk-metrics role); fleet-assess picks the one that exists (prom-textfile.sh,
-# PROM_TEXTFILE_DIRS, which tests/unit/prom_textfile.bats pins these two lines to). A `|`
+# (its node-disk-metrics role); fleet-assess picks the one that exists (DIRS in fleet-base
+# promtext.rs, which tests/unit/prom_textfile.bats pins these two lines to). A `|`
 # condition is an OR, so with neither there is nowhere to write and the unit skips, not fails.
 ConditionPathIsDirectory=|/var/lib/node_exporter/textfile
 ConditionPathIsDirectory=|/var/lib/node-exporter-textfile

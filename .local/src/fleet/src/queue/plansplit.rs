@@ -6,9 +6,9 @@
 //! released when it closed on P239a and ran before P239f landed (ar-12634). A split row keeps its old brief
 //! until each of its waiters is gated, so a later add still sees the split ([`Run::write_narrows`]).
 
-use super::plan::Label;
 use super::planhold::word_in;
 use super::planrun::Run;
+use crate::queue_item::Label;
 use fleet_base::json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 

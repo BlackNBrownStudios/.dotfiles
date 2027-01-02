@@ -76,7 +76,7 @@ fn deploy_check(c: &Ctx, bin: &str) {
 fn panes(c: &Ctx, runs: &[String]) {
     let want: Vec<PathBuf> = runs
         .iter()
-        .filter_map(|t| crate::acct::link::readlink_f(Path::new(t)))
+        .filter_map(|t| crate::fs_path::readlink_f(Path::new(t)))
         .collect();
     if want.is_empty() {
         return;

@@ -108,7 +108,7 @@ fn kept(c: &Costs) -> bool {
 /// The one kept read, the tab's and the Overview's Costs card's.
 pub async fn read() -> Result<Arc<Costs>, String> {
     let read = off(|| {
-        let now = chrono::Utc::now().timestamp();
+        let now = agent_core::now();
         costs::read(&System, &costs::Paths::from_env(), now)
     });
     LAST.get_if((), read, kept).await

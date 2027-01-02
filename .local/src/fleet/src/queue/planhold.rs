@@ -19,6 +19,7 @@ use super::story::{self, Notes};
 use super::whereis;
 use super::writers;
 use crate::plans;
+use crate::queue_item::Item;
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;
 use std::collections::HashSet;
@@ -81,7 +82,7 @@ pub(super) fn named_phases(body: &str, b: &str) -> Vec<String> {
 /// when the line carries no row or no such item works it.
 fn marked_holder(
     list: &[plan::Phase],
-    items: &[owners::Item],
+    items: &[Item],
     planf: &str,
     phases: &str,
     n: &str,
@@ -727,9 +728,11 @@ impl Run<'_> {
 /// A row's `details` with its brief line (one naming phases of plan file `p`) swapped for `brief`;
 /// none when no line names them. The row's goal: and check: lines that plan::goal_check wrote go
 /// with it, so a narrowed row's goal names its phases now; a goal or check written by hand stays,
-/// and then the brief's line of that key is left out.
+/// and then the brief's line of that key is left out. A taken row's own words, above its mark line, stay as
+/// they are (ar-12351: a rewrite dropped the goal it had before the plan took it).
 pub(super) fn narrowed(d: &Value, p: &str, brief: &str) -> Option<String> {
-    let lines = planscan::detail_lines(d);
+    let all = planscan::detail_lines(d);
+    let (own, lines) = planscan::split_taken(&all);
     let hand = |k: &str| {
         lines
             .iter()
@@ -748,8 +751,8 @@ pub(super) fn narrowed(d: &Value, p: &str, brief: &str) -> Option<String> {
         crate::planlinks::PHASE_SENTENCE
     ));
     let mut hit = false;
-    let mut out = Vec::new();
-    for l in &lines {
+    let mut out = own.to_vec();
+    for l in lines {
         if !hit && re.is_match(l) && l.contains(p) {
             out.push(kept.join("\n"));
             hit = true;
@@ -779,17 +782,17 @@ mod tests {
         }
     }
 
-    fn item(slug: &str, row: &str, plan: &str, phases: &str) -> owners::Item {
-        owners::Item {
+    fn item(slug: &str, row: &str, plan: &str, phases: &str) -> Item {
+        Item {
             slug: slug.into(),
             row: format!("agent-runtime:{row}"),
             plan: plan.into(),
             phases: phases.into(),
-            ..owners::Item::default()
+            ..Item::default()
         }
     }
 
-    fn held(list: &[plan::Phase], items: &[owners::Item], group: &str, n: &str) -> Option<String> {
+    fn held(list: &[plan::Phase], items: &[Item], group: &str, n: &str) -> Option<String> {
         marked_holder(list, items, "/p/plan.md", group, n)
     }
 
@@ -806,7 +809,7 @@ mod tests {
             "no line has that label"
         );
         assert_eq!(held(&list, &[], "9", "9"), None, "no item works the row");
-        let resume = owners::Item {
+        let resume = Item {
             from: "ask:ar-11840".into(),
             ..item("resume", "ar-11840", "", "")
         };

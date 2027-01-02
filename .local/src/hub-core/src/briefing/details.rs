@@ -43,11 +43,11 @@ impl Details {
         for c in i.calls.iter().flatten() {
             *cost.entry(c.runner.as_str()).or_default() += c.cost.unwrap_or(0.0);
         }
-        self.section(&format!("Runners since {}", clock(i.since)));
+        self.section(&format!("Runners since {}", local_clock(i.since)));
         self.markdown += "| Runner | Runs | Last | Ended | Spent |\n|---|---|---|---|---|\n";
         for (name, j) in &last {
             let n = count[name];
-            let finished = j.finished.map(clock).unwrap_or_default();
+            let finished = j.finished.map(local_clock).unwrap_or_default();
             let spent = cost.get(name).map_or_else(|| "-".into(), |c| usd(*c));
             self.markdown += &format!("| {name} | {n} | {finished} | {} | {spent} |\n", j.result);
             self.notes.push(Shown::note(&format!(
@@ -82,7 +82,7 @@ pub(super) fn build(i: &Inputs, areas: &[Area]) -> (Vec<Shown>, Document) {
         if !back.is_empty() {
             also.push(format!(
                 "Back to OK since {}: {}.",
-                clock(i.since),
+                local_clock(i.since),
                 names(&back, 6)
             ));
         }

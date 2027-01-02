@@ -17,10 +17,6 @@ set -uo pipefail
 
 # shellcheck source=../lib/store-apps.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-apps.sh"
-# shellcheck source=../lib/prom-textfile.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/prom-textfile.sh"
-# shellcheck source=../lib/agent-proof.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-proof.sh"
 
 # Timeout guard on every external call, in seconds.
 PROBE_TIMEOUT=15 # mechanism: a guard on each external call
@@ -46,7 +42,7 @@ PLAY_OUT_DAYS=3
 # A die in a $( ) subshell leaves the outcome to its caller's die, so a pass declares once.
 die() {
   echo "store-sales: $*" >&2
-  [ "$BASHPID" != "$$" ] || [ "${MODE:-}" != publish ] || proof_runner_outcome FAILED "$*"
+  [ "$BASHPID" != "$$" ] || [ "${MODE:-}" != publish ] || "$AGENT_CORE" proof runner-outcome FAILED "$*"
   exit 2
 }
 usage() { sed -n '4,5p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
@@ -62,7 +58,7 @@ case "${1:-}" in
   "") DAY="$(date -d yesterday +%F)" ;;
   *) [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && date -d "$1" >/dev/null 2>&1 || usage; DAY="$1" ;;
 esac
-prom_tool_scratch
+tool_scratch
 
 # The report parser: <asc|play|steam> <day> <file> -> {made: [{currency, amount}], sales, titles,
 # apps}. made sums by currency (an App Store or Steam refund subtracts; Play counts charges only,
@@ -236,7 +232,7 @@ doc="$(jq -sc --arg d "$DAY" --argjson now "$(now_epoch)" '{date: $d, generated_
 # product that is not wired in project-map shows up instead of vanishing.
 prom_lines() {
   # bounded: an epoch second or a count
-  jq -r --slurpfile apps <(printf '%s\n' "$(jq -sc . <<<"$2")") --argjson day "$(date -d "$DAY" +%s)" "$PROM_JQ"'
+  jq -c --slurpfile apps <(printf '%s\n' "$(jq -sc . <<<"$2")") --argjson day "$(date -d "$DAY" +%s)" "$GAUGE_JQ"'
     def lc: ascii_downcase;
     def cents: (. * 100 | round) / 100;
     (.sources | map(select(.error == null) | {store: ({"App Store": "app_store", "Google Play": "play", "Steam": "steam"}[.name]), apps: (.apps // [])})) as $read
@@ -266,16 +262,13 @@ if [ "$MODE" = publish ]; then
   # The runner's outcome. A store that could not be read is in the file (store_sales_up 0), so a
   # locked vault or a day Apple has not published is not a failed pass; a pass that published
   # nothing, found no store app to map, or read no store at all is.
-  why=""
   read -r read_n total_n < <(jq -r '[([.sources[] | select(.error == null)] | length), (.sources | length)] | @tsv' <<<"$doc")
-  if [ ! -d "$PROM_TEXTFILE_DIR" ]; then why="no textfile directory $PROM_TEXTFILE_DIR"
-  elif ! prom_textfile store_sales.prom prom_lines "$doc" "$APPS"; then
-    why="could not write store_sales.prom"
+  if ! why="$(tool_publish store_sales.prom prom_lines "$doc" "$APPS" 2>&1)"; then
     echo "store-sales: $why" >&2
   elif [ "${read_n:-0}" = 0 ]; then why="no store could be read"
   fi
-  if [ -n "$why" ]; then proof_runner_outcome FAILED "$why"; jq . <<<"$doc"; exit 1; fi
-  proof_runner_outcome WORKED "${read_n:-0} of ${total_n:-0} stores read"
+  if [ -n "$why" ]; then "$AGENT_CORE" proof runner-outcome FAILED "$why"; jq . <<<"$doc"; exit 1; fi
+  "$AGENT_CORE" proof runner-outcome WORKED "${read_n:-0} of ${total_n:-0} stores read"
 fi
 jq . <<<"$doc"
 # Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

@@ -11,6 +11,7 @@ use super::conf;
 use super::io::{self, Cache};
 use super::reads;
 use crate::bench::{board, chain_local, dry, lead, pipeline, prio, ready, routes, sources_read};
+use crate::queue::redclose;
 use fleet_base::call::strs;
 use fleet_base::call::Call;
 use fleet_base::clock;
@@ -39,7 +40,7 @@ pub(super) fn op(c: &Call) -> Option<i32> {
 /// Every KPI_CHAIN line counted at `t` under the fix watermark SENTINEL_SINCE names, over the
 /// reads of `cache`.
 pub(super) fn counts_now(t: i64, cache: &Cache) -> String {
-    counts_at(t, cache, conf::fix_since(), false)
+    counts_at(t, cache, crate::fix_since(), false)
 }
 
 /// The count under the fix watermark `fix`; `fix_only` counts only the lines that read it (the links
@@ -235,14 +236,17 @@ pub(super) fn feed_text(cache: &Cache) -> Option<String> {
     )
 }
 
-/// The active items (chain_local's items_owned), none when they cannot be read, so a caller reads ?
+/// The active items (chain_local's items_owned and mark_red_held), none when they cannot be read, so a caller reads ?
 /// and never a false ownerless count off a transient fault.
 pub(super) fn owned(cache: &Cache) -> Option<Vec<Value>> {
     let (rc, items) = cache.read(&io::words(&conf::get("BENCH_ITEMS_CMD")));
     if rc != 0 {
         return None;
     }
-    crate::bench::chain_local::items_owned(&json::slurp(&items, "a read").ok()?).ok()
+    let mut items =
+        crate::bench::chain_local::items_owned(&json::slurp(&items, "a read").ok()?).ok()?;
+    chain_local::mark_red_held(&mut items, &redclose::Real, &redclose::sentinel_state());
+    Some(items)
 }
 
 fn board(r: &Run) -> String {
@@ -358,7 +362,7 @@ fn ready_inputs(dir: &Path, t: i64) -> ready::Inputs<'_> {
 /// line): what does not start then is on purpose.
 fn dispatch_held() -> bool {
     let held = |res: &str| super::bottleneck::hold_line(res).is_some();
-    held("dispatch") || crate::agentctl::unit::holds().iter().any(|r| held(r))
+    held("dispatch") || crate::runners_hold::holds().iter().any(|r| held(r))
 }
 
 /// The ready_unstarted_h and dry_room_h lines, keeping the sightings in `chain.ready.tsv` and `chain.dry.tsv` of

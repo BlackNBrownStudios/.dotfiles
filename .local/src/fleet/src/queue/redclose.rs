@@ -49,7 +49,12 @@ use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod held;
 mod unit;
+#[cfg(test)]
+pub(crate) use held::NoRoutes;
+pub(crate) use held::{red_held, watch_close_held};
+
 pub(crate) const OPS: [(&str, &[&str]); 4] = [
     ("red-close-check", &["--slug", "--held"]),
     ("watch-gate", &["--pr"]),
@@ -221,7 +226,7 @@ enum Said {
 /// line saying under whom (ar-5973). First, never refusing: an item that took over another red's cause (fix-red
 /// section 6 tags it cause:) resolves that red's watch with this PR too, so a watch probed daily reads the fix now
 /// (ar-9891); and an item adopt-prs filed (tag adopt) rechecks each of ADOPT_WATCHES, so the watch drops the PR it
-/// owned now (ar-9842); a recheck, since that merge is no fix of the watch. A failed unit's red refuses (redclose/unit.rs).
+/// owned now (ar-9842); a recheck, since that merge is no fix of the watch. A failed unit's fix refuses, red tag or not (redclose/unit.rs).
 /// Returns the refusal, if any, and the notes.
 fn watch_gate(
     item: &Value,
@@ -243,7 +248,7 @@ fn watch_gate(
             });
         }
     }
-    if let Some(why) = unit::gate(&tags, &json_red(item).1, p, &mut said) {
+    if let Some(why) = unit::gate(&json_red(item).1, p, &mut said) {
         return (Some(why), said);
     }
     if own.is_empty() {
@@ -674,41 +679,6 @@ pub(crate) fn sentinel_state() -> PathBuf {
         Some(d) => PathBuf::from(d),
         None => agent_core::paths::home_or_empty().join(".local/state/watch-companion"),
     }
-}
-
-/// watch_close_held: true while watch `w` would refuse its red item's close: its state reads TRIP or ERROR (a probe
-/// that errors refuses it too; only ERROR for an `errored` item, whose probe reading again clears it), from a run at or after `epoch` when one is given, and triage routes it to neither
-/// `alert` nor `owned:` and no owner holds it in quarantine. A trip older than `epoch` is the one a fix already
-/// answered.
-pub(crate) fn watch_close_held(
-    p: &dyn Progs,
-    st: &Path,
-    w: &str,
-    errored: bool,
-    epoch: &str,
-) -> bool {
-    let read =
-        |ext: &str| std::fs::read_to_string(st.join(format!("{w}.{ext}"))).unwrap_or_default();
-    let held: &[&str] = if errored {
-        &["ERROR"]
-    } else {
-        &["TRIP", "ERROR"]
-    };
-    if !held.contains(&read("state").trim_end_matches('\n')) {
-        return false;
-    }
-    if !epoch.is_empty() {
-        let num = |s: &str| {
-            (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-                .then(|| s.parse::<u128>().ok())
-                .flatten()
-        };
-        match (num(read("lastrun").trim_end_matches('\n')), num(epoch)) {
-            (Some(at), Some(e)) if at >= e => {}
-            _ => return false,
-        }
-    }
-    route_owned(p, w).is_none() && quarantine(p, w).is_none()
 }
 
 /// cause_needs of a queue item's JSON: the red-cause-needs op, which causes_file reads for fleet-dispatch's reap closes.

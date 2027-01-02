@@ -90,6 +90,16 @@ fn the_board_is_one_address_for_every_org() {
     }
 }
 
+/// The list an unknown target prints once named `scheduled` and `recurring`, which never resolved.
+#[test]
+fn every_listed_path_target_resolves() {
+    let mut p = profile("/vault");
+    p.projects = Some(PathBuf::from("/vault/projects/current"));
+    for target in PATH_TARGETS.split(", ") {
+        assert!(resolve_path(&p, target).is_some(), "{target}");
+    }
+}
+
 /// `lab-roots.sh` builds the whole set of org bus roots out of this one target, so it is a
 /// cross-repo contract, not an editor convenience. If this target regresses, that file has
 /// no other way to find the roots and every org's bus goes quiet.

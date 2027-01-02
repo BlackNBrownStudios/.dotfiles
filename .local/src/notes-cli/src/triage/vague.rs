@@ -10,11 +10,10 @@
 //! and an outbox edit write the first themselves, an inbox edit has vague_edit write it, and
 //! vague_answer leaves the line with the second.
 
-use super::line::{is_session, post_ask};
+use super::line::is_session;
 use super::model::clean;
 use super::{now, run_cmd, Line, Pass};
 use std::collections::{BTreeMap, HashSet};
-use std::process::Command;
 
 /// The project of a vague ask whose lines are all the outbox's: this runner's own.
 const ASK_PROJECT: &str = "agent-runtime";
@@ -220,7 +219,7 @@ impl Pass {
         let opts =
             "drop=drop every line listed|reply=answer one entry per line: its new words, or drop";
         let why = "a line nobody can read is cheaper dropped than guessed at";
-        let o = post_ask(&proj, opts, "drop", why, &ctx, &q);
+        let o = self.post_ask(&proj, opts, "drop", why, &ctx, &q);
         let id = o.out.lines().last().unwrap_or("").to_string();
         if !o.ok() || id.is_empty() {
             self.say(&format!(
@@ -374,7 +373,7 @@ impl Pass {
             println!("would close ask {id} ({why})");
             return true;
         }
-        let o = run_cmd(Command::new("agent-ask").args(["drop", id, why]), None);
+        let o = run_cmd(self.tool("agent-ask").args(["drop", id, why]), None);
         if !o.ok() {
             self.say(&format!(
                 "ask {id}: not closed: {}",
@@ -404,7 +403,7 @@ impl Pass {
             return;
         }
         let o = run_cmd(
-            Command::new("agent-ask").args(["list", "--all", "--open"]),
+            self.tool("agent-ask").args(["list", "--all", "--open"]),
             None,
         );
         if !o.ok() {
@@ -429,7 +428,7 @@ impl Pass {
     /// answer names no entry for, or repeats the words of, is left with why. 1 when a line could
     /// not be settled; the next sweep's vague_expire tries it again.
     pub(super) fn vague_answer(&mut self, id: &str) -> i32 {
-        let o = run_cmd(Command::new("agent-ask").args(["show", id]), None);
+        let o = run_cmd(self.tool("agent-ask").args(["show", id]), None);
         if !o.ok() {
             self.say(&format!("ask {id}: cannot read it"));
             return 1;
@@ -490,7 +489,7 @@ impl Pass {
             if !r.open || !done.insert(r.id.clone()) {
                 continue;
             }
-            let show = run_cmd(Command::new("agent-ask").args(["show", &r.id]), None).out;
+            let show = run_cmd(self.tool("agent-ask").args(["show", &r.id]), None).out;
             let mut status = agent_core::line_value(&show, "status").to_string();
             if status == "cancelled"
                 && agent_core::line_value(&show, "closed_reason")
@@ -553,6 +552,8 @@ impl Pass {
     }
 }
 
+#[cfg(test)]
+mod steps;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -649,6 +650,84 @@ mod tests {
             ..p
         };
         assert_eq!(late.vague_wake(), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn held(from: &str, text: &str, why: &str) -> (String, String, String) {
+        (from.into(), text.into(), why.into())
+    }
+
+    #[test]
+    fn the_ask_numbers_each_line_and_cuts_a_long_one() {
+        let long = |n| "x".repeat(n);
+        let got = vague_entries(&[held("p", "a", "no verb"), held("outbox", &long(100), "")]);
+        let want = format!("1. [p] a (no verb); 2. [outbox] {}", long(100));
+        assert_eq!(got, want);
+        let got = vague_entries(&[held("p", &long(101), &long(70))]);
+        let want = format!("1. [p] {}... ({})", long(97), long(60));
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_skipped_line_is_dropped_held_or_left_by_who_wrote_it_and_why() {
+        let mut p = Pass {
+            dry: true,
+            ..Default::default()
+        };
+        let mut left = Vec::new();
+        let mut skip = |p: &mut Pass, text: &str, class: &str| {
+            let l = Line {
+                from: "p".into(),
+                text: text.into(),
+                ..Default::default()
+            };
+            let mut leave = |_: &mut Pass, why: &str| left.push(why.to_string());
+            assert!(p.route_skip(&l, "how", class, "why", &mut leave));
+            (p.dropped, p.vague.len())
+        };
+        assert_eq!(skip(&mut p, "#from/s1 done", "vague"), (1, 0));
+        assert_eq!(skip(&mut p, "the thing", "vague"), (1, 1));
+        assert_eq!(skip(&mut p, "the thing", "vague"), (1, 1)); // asked about once
+        assert_eq!(skip(&mut p, "the other", "vague"), (1, 2));
+        assert_eq!(skip(&mut p, "a note", ""), (1, 2));
+        assert_eq!(left, ["why"]);
+        assert!(p.vague_post());
+        assert_eq!(p.asked, 1); // one ask for both
+    }
+
+    #[test]
+    fn a_sweep_with_no_vague_line_asks_nothing() {
+        let mut p = Pass::default();
+        assert!(p.vague_post());
+        assert_eq!(p.asked, 0);
+    }
+
+    #[test]
+    fn an_asks_lines_are_its_own_and_go_to_the_ask_that_took_them_over() {
+        let dir = std::env::temp_dir().join(format!("triage-vague-own-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ev = |to: &str, why: &str, text: &str| {
+            let e = serde_json::json!({"ts": "2026-12-01T00:00:00Z", "action": "asked", "from": "p", "to": to, "text": text, "why": why});
+            format!("{e}\n")
+        };
+        let events = [
+            ev("vague", "a-1", "x"),
+            ev("", "a-3", "which project"),
+            ev("vague", "a-2", "x"),
+        ];
+        let p = Pass {
+            record: dir.join("ingest.jsonl"),
+            ..Default::default()
+        };
+        std::fs::write(&p.record, events.concat()).unwrap();
+        let of = |id| {
+            let r = p.vague_records(id).into_iter();
+            r.map(|a| (a.id, a.index, a.open)).collect::<Vec<_>>()
+        };
+        let (old, new) = (("a-1".to_string(), 1, false), ("a-2".to_string(), 1, true));
+        assert_eq!(of(None), [old, new.clone()]);
+        assert_eq!(of(Some("a-2")), [new]);
+        assert!(of(Some("a-3")).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

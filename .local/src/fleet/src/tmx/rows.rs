@@ -35,7 +35,7 @@ impl Fleet {
         let file = crate::env_set("FLEET_STATE_FILE")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| agent_core::paths::state_home().join("fleet/state.json"));
-        let max = crate::core_cli::state::stale_secs().ok()?;
+        let max = crate::state_doc::stale_secs().ok()?;
         Fleet::parse(
             &std::fs::read_to_string(file).ok()?,
             fleet_base::clock::now_f64() as i64,

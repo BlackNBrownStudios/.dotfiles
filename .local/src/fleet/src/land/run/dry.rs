@@ -305,4 +305,11 @@ mod tests {
         l.c.partial = true;
         assert!(!keys(&l.dry_lines().unwrap()).contains(&"loose"));
     }
+
+    #[test]
+    fn a_repo_not_known_yet_names_where_its_mirror_would_come_from() {
+        let said = mirror_line("").unwrap();
+        assert!(said.starts_with("<the forgejo_mirror the project map names"));
+        assert!(said.ends_with("none, no step>"));
+    }
 }

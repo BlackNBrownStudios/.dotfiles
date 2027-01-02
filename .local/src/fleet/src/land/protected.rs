@@ -12,6 +12,7 @@ use super::gate::ctx::{conflicted_paths, paths_in, told, trial_merge};
 use super::plumb::lastline;
 use super::pr::{self, Pr, PR_FLAGS};
 use crate::ask::consent::{self, Change, Refused};
+use crate::land::body::git;
 use fleet_base::call::{emit, Call};
 
 /// The flags the op takes.
@@ -51,6 +52,9 @@ fn gate(a: &Ask) -> Result<String, Refused> {
     }
     let diff = consent::change(&range, &hits).map_err(|why| format!("{what}: {why}"))?;
     let name = first.rsplit('/').next().unwrap_or(first);
+    // run at the PR's head (module doc), so HEAD is the commit a yes approves
+    let head =
+        git(&["rev-parse", "HEAD"]).map_err(|e| format!("{what}: git rev-parse HEAD: {e}"))?;
     let title = || told(pr::view(&Pr::new(a.of), a.token, "title", ".title"));
     // gate: al-protected-gate
     consent::approved(&Change {
@@ -61,6 +65,7 @@ fn gate(a: &Ask) -> Result<String, Refused> {
         item: a.item,
         project: a.project,
         diff: &diff,
+        head: head.trim(),
     })
     .map(|id| format!("protected: {what}, and the human approved it (ask {id})"))
 }

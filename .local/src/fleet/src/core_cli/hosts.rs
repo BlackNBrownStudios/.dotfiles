@@ -8,12 +8,12 @@
 //! - `fetch`: fetch the roster now, exit 1 on failure
 //! - `list`: the roster's workers, one JSON object a line (nothing when it does not read)
 //! - `ssh-why HOST STDERR`: why an ssh call failed; exit 0 when the cause is lasting, 1 when passing
-//! - `worker-panel`: this machine's agent-panel rows with their git and process facts, run over ssh
-//!   by the machine that reads them (`sessions/worker_panel.rs`)
+//!
+//! `worker-panel` is served before this group, by `sessions/worker_panel.rs` (`front`).
 
-use super::{print_lines, usage};
+use super::usage;
 use crate::hosts::{self, Cfg};
-use crate::sessions::worker_panel;
+use crate::print_lines;
 
 fn line(v: Option<String>) -> i32 {
     match v {
@@ -38,7 +38,6 @@ pub fn run(args: &[String]) -> i32 {
             print_lines([why]);
             i32::from(!lasting)
         }
-        ("worker-panel", []) => worker_panel::main(),
         (v, _) => usage(&format!("hosts: unknown verb or wrong arguments '{v}'")),
     }
 }

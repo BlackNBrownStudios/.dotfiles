@@ -17,6 +17,8 @@ mod burn;
 use burn::burn;
 mod budget;
 use budget::budget;
+#[cfg(test)]
+mod tests;
 
 /// The view keys the page reads past the board's own: the tokens section's window (`tw=day`) and
 /// the tool rows opened (`tok`, each a path like `Bash` or `Other/Edit`).
@@ -406,7 +408,6 @@ fn session_table(d: &crate::spend_history::DayView, st: &Summary) -> Part {
     Part::table(Table {
         pre: "d",
         id: "costs-day",
-        hint: "",
         view: Some(st.clone()),
         cols: vec![
             col("session", "session", false, 0),
@@ -693,7 +694,6 @@ fn table(b: &Board) -> Vec<Part> {
         "nothing spent in this window"
     };
     out.push(Part::table(Table {
-        pre: "",
         id: "costs",
         hint: "search, or harness:codex -model:opus project:dotfiles",
         view: Some(b.table.clone()),

@@ -13,7 +13,6 @@ use crate::reasons::Reason;
 use fleet_base::ere::Ere;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
-use std::process::Command;
 
 /// The longest row text route files, in characters.
 const ROW_CHARS: usize = 150; // mechanism: the row title length notes doctor holds rows to
@@ -100,8 +99,49 @@ struct Route<'a> {
 }
 
 impl Route<'_> {
+    /// `lines` on `board`, none of them answered yet.
+    fn new(lines: &[Line], board: Value) -> Route<'_> {
+        Route {
+            lines,
+            epics: epics_open(&board),
+            board,
+            done: vec![false; lines.len()],
+            n: 0,
+            line_id: HashMap::new(),
+            line_dest: HashMap::new(),
+            line_left: HashMap::new(),
+            left_why: BTreeMap::new(),
+            filed_board: None,
+        }
+    }
+
     fn line(&self) -> &Line {
         &self.lines[self.n - 1]
+    }
+
+    /// The projects the nearest outbox lines filed above and below line `n` went to, `a,b`; a line
+    /// asked again keeps what its first sweep named.
+    fn near(&self, n: usize) -> String {
+        let named = &self.lines[n - 1].near;
+        if !named.is_empty() {
+            return named.join(",");
+        }
+        let dest = |m: usize| {
+            (self.lines[m - 1].from == "outbox")
+                .then(|| self.line_dest.get(&m))
+                .flatten()
+                .filter(|d| !d.is_empty())
+        };
+        let up = (1..n).rev().find_map(dest);
+        let down = (n + 1..=self.lines.len())
+            .find_map(dest)
+            .filter(|d| Some(*d) != up);
+        let both: Vec<&str> = [up, down]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        both.join(",")
     }
 }
 
@@ -294,19 +334,7 @@ impl Pass {
                 Err(rc) => return rc,
             },
         };
-        let board = self.board_v.clone();
-        let mut r = Route {
-            lines,
-            epics: epics_open(&board),
-            board,
-            done: vec![false; lines.len()],
-            n: 0,
-            line_id: HashMap::new(),
-            line_dest: HashMap::new(),
-            line_left: HashMap::new(),
-            left_why: BTreeMap::new(),
-            filed_board: None,
-        };
+        let mut r = Route::new(lines, self.board_v.clone());
         let mut answers: Vec<Answer> = out.iter().filter_map(|l| Answer::parse(l)).collect();
         // A repeat of a line above sorts after every other answer, so the row it joins is filed first.
         answers.sort_by_key(|a| a.of.unwrap_or(0));
@@ -320,36 +348,8 @@ impl Pass {
                 self.route_one(&mut r, a);
             }
         }
-        // A left outbox line names the projects of the nearest outbox lines filed above and below
-        // it; one asked again keeps what its first sweep named.
-        let near_of = |n: usize, up: bool| {
-            let mut ms: Box<dyn Iterator<Item = usize>> = if up {
-                Box::new((1..n).rev())
-            } else {
-                Box::new(n + 1..=lines.len())
-            };
-            ms.find_map(|m| {
-                (lines[m - 1].from == "outbox")
-                    .then(|| r.line_dest.get(&m).cloned())
-                    .flatten()
-                    .filter(|d| !d.is_empty())
-            })
-            .unwrap_or_default()
-        };
         for (&n, why) in &r.left_why {
-            let mut near = lines[n - 1].near.join(",");
-            if near.is_empty() {
-                let (up, down) = (near_of(n, true), near_of(n, false));
-                near = up.clone();
-                if !down.is_empty() && down != up {
-                    near = if near.is_empty() {
-                        down
-                    } else {
-                        format!("{near},{down}")
-                    };
-                }
-            }
-            self.left_near("outbox", &lines[n - 1].text, why, &near);
+            self.left_near("outbox", &lines[n - 1].text, why, &r.near(n));
         }
         // A line with no answer is not recorded: the next sweep asks again.
         self.kept += r.done.iter().filter(|d| !**d).count() as u32;
@@ -420,25 +420,26 @@ impl Pass {
         (own, how)
     }
 
-    /// An ask verdict: an outbox line of no session asks the human which project, among at most
-    /// three on the board in the model's order.
+    /// The projects an ask offers: at most three on the board, in the model's order.
+    fn ask_projects(&self, a: &Answer) -> Vec<String> {
+        let mut cv: Vec<String> = Vec::new();
+        let named = a.projects.iter().flat_map(|p| p.split(','));
+        for p in named.map(|p| clean(p, 60)) {
+            if cv.len() < 3 && !p.is_empty() && !cv.contains(&p) && self.on_board(&p) {
+                cv.push(p);
+            }
+        }
+        cv
+    }
+
+    /// An ask verdict: an outbox line of no session asks the human which project it is for.
     fn ask_verdict(&mut self, r: &Route, a: &Answer, why: &str) {
         let (from, text) = (r.line().from.clone(), r.line().text.clone());
         if from != "outbox" || is_session(&text) {
             self.left(&from, &text, or(why, "skipped"));
             return;
         }
-        let mut cv: Vec<String> = Vec::new();
-        for p in a
-            .projects
-            .iter()
-            .flat_map(|p| p.split(','))
-            .map(|p| clean(p, 60))
-        {
-            if cv.len() < 3 && !p.is_empty() && !cv.contains(&p) && self.on_board(&p) {
-                cv.push(p);
-            }
-        }
+        let cv = self.ask_projects(a);
         let ctx = clean(&ask_context(r.lines, r.n, &text), 600);
         self.ask_project(&text, why, &ctx, &cv);
     }
@@ -1121,7 +1122,7 @@ impl Pass {
             String::new()
         };
         let epics: Vec<String> = epics_open(&board).into_iter().map(|e| e.line).collect();
-        let covered = run_cmd(Command::new("fleet-dispatch").arg("covered"), None);
+        let covered = run_cmd(self.tool("fleet-dispatch").arg("covered"), None);
         let unattended = covered
             .out
             .lines()
@@ -1134,7 +1135,7 @@ impl Pass {
         let (names, batch, systems, epics, shared) = (
             project_names(&board),
             route_batch(lines),
-            systems_of(&board, lines, wide),
+            self.systems_of(&board, lines, wide),
             epics.join("\n"),
             super::line::shared_repos(),
         );
@@ -1250,26 +1251,28 @@ fn newest_rows(board: &Value) -> String {
     open.join("\n")
 }
 
-/// The system lists of the projects a line can go to: its own, or every one for an outbox line.
-fn systems_of(board: &Value, lines: &[Line], wide: bool) -> String {
-    let mut sysp: Vec<String> = if wide {
-        let projects = board["projects"].as_array().into_iter().flatten();
-        projects.map(|p| field(p, "project").to_string()).collect()
-    } else {
-        let own = lines.iter().map(|l| l.from.clone());
-        own.filter(|f| f != "outbox").collect()
-    };
-    sysp.sort();
-    sysp.dedup();
-    let systems: Vec<String> = sysp
-        .iter()
-        .map(|p| {
-            let listed = crate::standing::systems(crate::standing::SYSTEMS_BIN, p);
-            systems_line(p, &listed.unwrap_or_default())
-        })
-        .filter(|s| !s.is_empty())
-        .collect();
-    systems.join("\n")
+impl Pass {
+    /// The system lists of the projects a line can go to: its own, or every one for an outbox line.
+    fn systems_of(&self, board: &Value, lines: &[Line], wide: bool) -> String {
+        let mut sysp: Vec<String> = if wide {
+            let projects = board["projects"].as_array().into_iter().flatten();
+            projects.map(|p| field(p, "project").to_string()).collect()
+        } else {
+            let own = lines.iter().map(|l| l.from.clone());
+            own.filter(|f| f != "outbox").collect()
+        };
+        sysp.sort();
+        sysp.dedup();
+        let systems: Vec<String> = sysp
+            .iter()
+            .map(|p| {
+                let listed = self.systems(p);
+                systems_line(p, &listed.unwrap_or_default())
+            })
+            .filter(|s| !s.is_empty())
+            .collect();
+        systems.join("\n")
+    }
 }
 
 /// The answer lines with any `by` removed: only --change (intake.rs) sets it, so a model's answer
@@ -1304,151 +1307,6 @@ fn ask_context(lines: &[Line], n: usize, text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn line(from: &str, text: &str) -> Line {
-        Line {
-            from: from.into(),
-            raw: format!("- {text}"),
-            text: text.into(),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn an_answer_reads_its_fields_and_only_a_human_by() {
-        let a = Answer::parse(r#"{"n": 2.5, "action": "dup", "line": 1, "plan": true, "by": "human", "rows": ["a", 3, "b\tc"], "why": "x\ny"}"#).unwrap();
-        assert_eq!(
-            (a.n, a.of, a.plan, a.by.as_str(), a.why.as_str()),
-            (2, Some(1), true, "human", "x y")
-        );
-        assert_eq!(a.rows, vec!["a", "b c"]);
-        let b = Answer::parse(r#"{"n": 1, "line": "1", "by": "me", "plan": "yes"}"#).unwrap();
-        assert_eq!((b.of, b.plan, b.by.as_str()), (None, false, "model"));
-    }
-
-    #[test]
-    fn a_lines_leading_tags_do_not_hide_its_row_type() {
-        let row = |t: &str| typed_row(t, "fix feat");
-        let tagged = "#agent #p:p #rbw/Key #from/sc-3 #high fix(x): y #size/s";
-        let moved = "fix(x): y #size/s #rbw/Key #high";
-        assert_eq!(row(tagged).as_deref(), Some(moved));
-        // A tag the board refuses would fail the whole filing.
-        let refused = "#medium #low fix(x): y #high";
-        assert_eq!(row(refused).as_deref(), Some("fix(x): y #high"));
-        let full = format!("fix(x): {}", "y".repeat(ROW_CHARS - 8));
-        let named = format!("#agent #from/a-long-plan-name-p1 {full}");
-        assert_eq!(row(&named), Some(full), "the line's own tags take no room");
-        assert_eq!(row("fix(x): y").as_deref(), Some("fix(x): y"));
-        assert_eq!(row("#agent #size/xl feat(x): y"), None, "to be split first");
-        let caused = "#high fix(x): y <!-- cause:runner:gc -->";
-        let kept = "fix(x): y #high <!-- cause:runner:gc -->";
-        assert_eq!(row(caused).as_deref(), Some(kept));
-        assert_eq!(row("#agent look at x"), None, "no type: the planner's");
-        assert_eq!(row(&format!("fix(x): {}", "y".repeat(ROW_CHARS))), None);
-    }
-
-    /// Folded in, the follow-up would close with the row its own session works.
-    #[test]
-    fn a_dup_of_the_row_its_own_session_works_files_as_its_own_row() {
-        let record =
-            std::env::temp_dir().join(format!("triage-own-row-{}.jsonl", std::process::id()));
-        let mut added = crate::ingest::Event::new("item-added", "p", "running", "x (P2)");
-        (added.id, added.item) = (Some("sc-7".into()), Some("my-plan-p2".into()));
-        std::fs::write(
-            &record,
-            format!("{}\n", serde_json::to_string(&added).unwrap()),
-        )
-        .unwrap();
-        let mut p = Pass {
-            record: record.clone(),
-            ..Default::default()
-        };
-        let board = json!({"rows": [
-            {"id": "sc-3", "state": "open", "project": "p", "owner": "agent"},
-            {"id": "sc-7", "state": "open", "project": "p", "owner": "agent"},
-        ]});
-        let mut own = |id: &str, from: &str| {
-            let a = Answer::parse(
-                &json!({"n": 1, "action": "dup", "id": id, "rows": ["fix(x): y"]}).to_string(),
-            );
-            let text = format!("#agent #from/{from} fix(x): y");
-            p.own_link_dup(1, &a.unwrap(), &text, &board, "").is_some()
-        };
-        assert!(own("sc-3", "sc-3"), "the session is named by its row");
-        assert!(
-            own("sc-7", "my-plan-p2"),
-            "by its item, which the record ties to the row"
-        );
-        assert!(
-            !own("sc-3", "sc-5"),
-            "another row's session: the dup stands"
-        );
-        assert!(
-            !own("sc-3", "my-plan-p2"),
-            "another row's item: the dup stands"
-        );
-        std::fs::remove_file(record).unwrap();
-    }
-
-    #[test]
-    fn the_item_of_a_line_is_its_from_word_unless_it_waits_on_it() {
-        assert_eq!(from_item("fix(a): b #from/Ar-12.x"), "ar-12");
-        assert_eq!(from_item("x #from/agent-ask-deliver.service"), "");
-        assert_eq!(follow_up_of("x #from/ar-1"), "ar-1");
-        assert_eq!(follow_up_of("x #from/ar-1 #outbox/ar-1"), "");
-        assert!(blocker_line("x #WHY/blocks-work"));
-        assert!(has_plan_word("a #plan b") && !has_plan_word("a #plan/slug"));
-    }
-
-    #[test]
-    fn a_blocker_files_at_high_with_its_reason_unless_its_own_is_high() {
-        let board = json!({"rows": [{"id": "ar-9", "project": "p", "state": "open", "tags": ["outbox/s1"]}], "inbox": {"lines": []}});
-        let text = "fix(a): b #from/s1";
-        assert_eq!(blocker_of(text, &board), Some(("p".into(), "ar-9".into())));
-        assert_eq!(
-            blocker_row("fix(a): b #why/tidy #normal", text, &board, None),
-            "fix(a): b #high #why/blocks-work"
-        );
-        assert_eq!(
-            blocker_row("fix(a): b #URGENT", text, &board, None),
-            "fix(a): b #urgent #why/blocks-work"
-        );
-        let list = vec![Reason {
-            slug: "red-main".into(),
-            priority: "high".into(),
-            only: false,
-        }];
-        assert_eq!(
-            blocker_row("fix(a): b #why/red-main", text, &board, Some(&list)),
-            "fix(a): b #why/red-main"
-        );
-        // a marked blocker of the same item waiting in the inbox takes the place of an unmarked one
-        let waits = json!({"rows": board["rows"], "inbox": {"lines": [{"raw": "- fix(a): c #from/s1 #why/blocks-work"}]}});
-        assert_eq!(blocker_of(text, &waits), None);
-        assert!(blocker_of("fix(a): c #from/s1 #why/blocks-work", &waits).is_some());
-    }
-
-    #[test]
-    fn the_context_names_the_outbox_lines_written_beside_it() {
-        let lines = [line("outbox", "a"), line("outbox", "b"), line("p", "c")];
-        assert_eq!(
-            ask_context(&lines, 2, "b"),
-            "Your outbox line: b. Written before it: a"
-        );
-        assert_eq!(
-            ask_context(&lines, 1, "a"),
-            "Your outbox line: a. Written after it: b"
-        );
-    }
-
-    #[test]
-    fn routed_args_need_both_halves_of_the_brief() {
-        assert_eq!(routed_args("agent", "g", ""), vec!["--owner", "agent"]);
-        assert_eq!(
-            routed_args("", "g", "c"),
-            vec!["--detail", "goal: g", "--detail", "check: c"]
-        );
-    }
-}
+mod steps;
+#[cfg(test)]
+mod tests;

@@ -531,7 +531,7 @@ impl Settle<'_> {
             context: ctx,
             resume: &format!("run: agent-queue settle-after {slug}"),
             question: q,
-            ..asktool::Post::to(&self.w.asks, &self.s.map)
+            ..asktool::Post::to(&self.w.asks, &self.s.map, "queue-settle-after")
         })
     }
 
@@ -871,15 +871,17 @@ impl Settle<'_> {
     }
 }
 
+/// Whether `tag` is an ask gate that can never release (asks::dead).
+pub(super) fn ask_tag_dead(ev: &Eval, tag: &str) -> bool {
+    super::gatetag::ask_spec(tag).is_some_and(|spec| super::asks::dead(&ev.ask_pending(&spec)))
+}
+
 /// The item's first own hold that can never release, and the PR of a dead review: an ask: tag whose ask is closed
 /// (asks.rs dead), else `after/<id>` for a board row in its after: that was dropped, else `after/<slug>` for a
 /// review in its after: whose PR closed unmerged (ar-11105), with that PR. Empty when it has none.
 fn own_dead(ev: &mut Eval, f: &Path) -> (String, String) {
     let tags = store::field(f, "tags");
-    let ask = tags.split_whitespace().find(|t| {
-        crate::queue::gatetag::ask_spec(t).is_some_and(|spec| asks::dead(&ev.ask_pending(&spec)))
-    });
-    if let Some(t) = ask {
+    if let Some(t) = tags.split_whitespace().find(|t| ask_tag_dead(ev, t)) {
         return (t.to_string(), String::new());
     }
     let row = store::field(f, "after")
@@ -961,7 +963,7 @@ fn cause(slug: &str, st: &str, end: &str) -> String {
 /// failed, or cancelled by a return (`returned`), whose row runs again, so their rows can wait on it, and which
 /// reopen can queue again (its retry). A drop or another cancel closed its row for good: an `after/<row>` on it
 /// would never clear and reopen refuses it, so its chain stays for the cleanup loop (a drop cancels it, cause kept).
-fn dead_close(st: &str, end: &str) -> bool {
+pub(super) fn dead_close(st: &str, end: &str) -> bool {
     st == "failed" || (st == "cancelled" && end == "returned")
 }
 

@@ -45,7 +45,7 @@ pub(crate) enum Cmd {
         all: bool,
     },
     /// Print a resolved profile path for editor/shell integration.
-    /// target: daily (default) | daily-dir | archive | refs | refs-today | root | backlog | scheduled | recurring | zettel | meetings | index | captures | captures-today | inbox
+    /// target: daily (default), or one of the list an unknown target prints
     Path {
         #[arg(default_value = "daily")]
         target: String,
@@ -520,8 +520,8 @@ pub(crate) struct ProjectsArgs {
     #[arg(long)]
     pub(crate) stages: bool,
     /// Print the file the project in DIR declares its stage and priority on: its working
-    /// sheet, else, for a game its parent versions, its README, else its summary.md. The
-    /// shell's head-tag readers (lab-feed.sh `lab_front_page`) take the path from here
+    /// sheet, else, for a game its parent versions, its README, else its summary.md.
+    /// `agent-core lab front-page` takes the path from here
     #[arg(long, value_name = "DIR")]
     pub(crate) front_page: Option<std::path::PathBuf>,
     /// Print a project's index group; with --set, declare it. Unset means the

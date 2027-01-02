@@ -333,7 +333,7 @@ SH
     ev 1500 '{stage: "queue", action: "item-cancelled", item: "i2", why: "returned: made room"}'
     ev 1600 '{stage: "queue", action: "item-cancelled", item: "i3", why: "cancelled by the human"}'
     ev 1700 '{stage: "queue", action: "item-cancelled", item: "i4", why: "cancelled by the human"}'
-    for a in dropped dup refused capped; do ev 1800 "{stage: \"intake\", action: \"$a\"}"; done
+    for a in dropped dup refused; do ev 1800 "{stage: \"intake\", action: \"$a\"}"; done
     ev 1900 '{stage: "intake", action: "filed", lane: "human"}'
     ev 1950 '{stage: "intake", action: "filed", lane: "agent"}'
     ev 1960 '{stage: "intake", action: "planned", id: "p1"}'
@@ -353,7 +353,7 @@ SH
   # every registry id, in its order, and nothing else
   assert_equal "$(jq -c '[.loops, .exits | keys_unsorted]' <<<"$json")" "$(jq -c '.pipeline | [[.loops[].id], [.exits[].id]]' "$AGENT_FACTORY_DIR/factory.json")"
   assert_equal "$(jq -c '.loops' <<<"$json")" '{"requeue":2,"back-to-queue":1,"ask":2,"reopen":1,"restore":1,"follow-up":1,"return":1}'
-  assert_equal "$(jq -c '.exits' <<<"$json")" '{"dropped":1,"dup":1,"refused":1,"capped":1,"to-sheet":1,"cancelled":2}'
+  assert_equal "$(jq -c '.exits' <<<"$json")" '{"dropped":1,"dup":1,"refused":1,"to-sheet":1,"cancelled":2}'
   # an arrow counts its own forward moves only (its ledger forward): a capture that only reached the inbox (an added
   # with no item, a held promote, a settle) is none, and dispatch counts an item once however often it started
   assert_equal "$(jq -c '[.stages[] | [.stage, .moves_24h]]' <<<"$json")" '[["intake",2],["promote",1],["dispatch",3],["land",1]]'
@@ -365,7 +365,7 @@ SH
   AGENT_FACTORY_DIR=$fixture
   run "$SUBJECT" pipeline
   assert_line 'loops 24h: requeue 2, back-to-queue 1, ask 2, reopen 1, restore 1, follow-up 1, return 1'
-  assert_line 'exits 24h: dropped 1, dup 1, refused 1, capped 1, to-sheet 1, cancelled 2'
+  assert_line 'exits 24h: dropped 1, dup 1, refused 1, to-sheet 1, cancelled 2'
   # NEGATIVE CONTROL: a loop planted in the registry is counted by its own ledger, so the list is the registry's
   factory_with '.loops += [{"id": "planted", "from": ["queued"], "to": ["queued"], "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["queued -> running"]}}}]'
   run "$SUBJECT" pipeline --json
@@ -543,7 +543,7 @@ $(item p2 queued high plan:x '{"hold":"after p1"}')"
   assert_line --regexp '^dispatch +-'
 }
 
-# ar-4387: any start ends the hold (agent-proof.sh), so a hold that stands is stopped. It once read "held,
+# ar-4387: any start ends the hold (`agent-core proof`), so a hold that stands is stopped. It once read "held,
 # floors started N" while floor starts kept it standing (ar-4985).
 @test "pipeline: a standing hold reads dispatch stopped, from the live hold even with no dispatch record (ar-4985, ar-4387)" {
   pipeline_fixture
@@ -638,7 +638,7 @@ $(item p2 queued high plan:x '{"hold":"after p1"}')"
   run "$SUBJECT" pipeline --json
   run jq -r '.headline.step' <<<"$output"
   assert_output 'dispatch'
-  # NEGATIVE CONTROL: a pass that works ends the hold (agent-proof removes held_since), so intake is no longer stopped
+  # NEGATIVE CONTROL: a pass that works ends the hold (`agent-core proof` removes held_since), so intake is no longer stopped
   rm "$BENCH_INTAKE_DIR/held_since" "$BENCH_INTAKE_DIR/held_why"
   run "$SUBJECT" pipeline --json
   run jq -c '.stages[] | select(.stage == "intake") | [.measure, .score, .verdict, .held]' <<<"$output"

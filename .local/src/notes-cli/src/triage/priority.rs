@@ -11,7 +11,7 @@
 //! `--reasons` adds every open or started row with no `#why/` and keeps the priority it has.
 
 use super::model::{answered, jstr, numbered};
-use super::{by_line, field, grouped, Pass, READ_RC};
+use super::{by_line, field, grouped, Pass};
 use crate::reasons;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -123,6 +123,14 @@ impl Pass {
         let Some(board) = self.board(&["--later", "--waiting"]) else {
             return 1;
         };
+        let list = match reasons::load() {
+            Ok(l) => l,
+            Err(e) => {
+                self.fail(&format!("{e:#}"));
+                self.failed += 1;
+                return 1;
+            }
+        };
         let rows = self.priority_rows(&board);
         let key = |r: &Value| ["project", "owner"].map(|k| field(r, k)).join("\0");
         let mut pairs = grouped(&rows, key);
@@ -134,7 +142,9 @@ impl Pass {
                 continue;
             }
             self.report_item(p);
-            let (f, stop) = self.walk(&by_line(v), |s, b| s.priority_batch(p, lane, b, false));
+            let (f, stop) = self.walk(&by_line(v), |s, b| {
+                s.priority_batch(p, lane, b, false, &list)
+            });
             failed |= f;
             if stop {
                 return self.verdict(failed);
@@ -156,14 +166,10 @@ impl Pass {
         lane: &str,
         batch: &[Value],
         again: bool,
+        list: &[reasons::Reason],
     ) -> Result<(), i32> {
-        let list = reasons::load().map_err(|e| {
-            self.fail(&format!("{e:#}"));
-            self.failed += 1;
-            READ_RC
-        })?;
         let rows: Vec<Asked> = batch.iter().map(Asked::of).collect();
-        let listing = self.listing(batch, &rows, &list);
+        let listing = self.listing(batch, &rows, list);
         let label = format!(
             "{p} ({lane}) priority{}",
             if again { ", asked again" } else { "" }
@@ -176,7 +182,7 @@ impl Pass {
         for (i, v) in given {
             let (prio, why) = (jstr(v.get("priority")), jstr(v.get("why")));
             let a = &rows[i];
-            match self.settle(&list, a, (prio, why), (p, lane), again) {
+            match self.settle(list, a, (prio, why), (p, lane), again) {
                 Settled::Ask => redo.push(i),
                 Settled::Skip => {}
                 Settled::Write(why) => {
@@ -198,8 +204,8 @@ impl Pass {
         // on it is not the batch's, whose answers are written: its rows wait for the next pass.
         // Only a budget stop carries up, so the walk stops there.
         let again_batch: Vec<Value> = redo.iter().map(|i| batch[*i].clone()).collect();
-        match self.priority_batch(p, lane, &again_batch, true) {
-            Err(r) if r == fleet_base::EX_TEMPFAIL || r == READ_RC => Err(r),
+        match self.priority_batch(p, lane, &again_batch, true, list) {
+            Err(r) if r == fleet_base::EX_TEMPFAIL => Err(r),
             _ => Ok(()),
         }
     }
@@ -294,6 +300,8 @@ enum Settled {
     Ask,
 }
 
+#[cfg(test)]
+mod steps;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,5 +448,105 @@ mod tests {
             settled(&mut p, &human, ("low", "upkeep"), "human", false),
             Settled::Skip
         ));
+    }
+
+    #[test]
+    fn closest_reason_crosses_kinds_only_where_a_level_has_none_of_its_own() {
+        let l = list();
+        for (why, target, want) in [
+            ("outage", "normal", "fault"),
+            ("live-exposure", "high", "access-hole"),
+            ("live-exposure", "normal", "fault"),
+            ("live-exposure", "low", "minor-fault"),
+            ("fault", "urgent", "outage"),
+            ("feature", "urgent", "outage"),
+            ("upkeep", "normal", "feature"),
+        ] {
+            let got = closest_reason(why, target, &l);
+            assert_eq!(got.as_deref(), Some(want), "{why} at {target}");
+        }
+        assert_eq!(closest_reason("fault", "someday", &l), None);
+        // a list without the closest reason gives the first of that level
+        let without: Vec<_> = list().into_iter().filter(|r| r.slug != "fault").collect();
+        let first = without.iter().find(|r| r.priority == "normal").unwrap();
+        let got = closest_reason("outage", "normal", &without);
+        assert_eq!(got.as_ref(), Some(&first.slug));
+    }
+
+    #[test]
+    fn a_row_is_asked_by_its_id_else_by_its_line() {
+        let a = Asked::of(
+            &json!({"id": "s-1", "raw": "- [ ] x", "state": "open", "priority": "high", "prio_why": "requested"}),
+        );
+        assert_eq!((a.id.as_str(), a.raw.as_str()), ("s-1", ""));
+        assert_eq!((a.cur.as_str(), a.cur_why.as_str()), ("high", "requested"));
+        assert!(a.open);
+        // the board gives an untriaged row a default priority: it is none the row was given
+        let b = Asked::of(
+            &json!({"id": null, "line": 7, "text": "y".repeat(50), "raw": "- [ ] y",
+                                  "state": "doing", "priority": "normal", "untriaged": true}),
+        );
+        assert_eq!(b.id, format!("line 7 ({})", "y".repeat(40)));
+        assert_eq!((b.raw.as_str(), b.cur.as_str()), ("- [ ] y", ""));
+        assert!(!b.open);
+    }
+
+    #[test]
+    fn the_listing_says_what_a_row_keeps() {
+        let batch = [
+            json!({"id": "s-1", "text": "a", "state": "open", "priority": "urgent"}),
+            json!({"id": "s-2", "text": "b", "state": "doing"}),
+            json!({"text": "c", "state": "open"}),
+        ];
+        let rows: Vec<Asked> = batch.iter().map(Asked::of).collect();
+        let l = list();
+        let shown = |p: &Pass| p.listing(&batch, &rows, &l);
+        let bare = "1. [s-1] a\n2. [s-2] (started, never below #normal) b\n3. [-] c";
+        assert_eq!(shown(&pass(false, "")), bare);
+        let urgent: Vec<&str> = l
+            .iter()
+            .filter(|r| r.priority == "urgent")
+            .map(|r| r.slug.as_str())
+            .collect();
+        let keeps = format!("1. [s-1] (keeps #urgent: {}) a", urgent.join(", "));
+        assert_eq!(shown(&pass(true, "")).lines().next(), Some(keeps.as_str()));
+        // the level being re-judged is not kept
+        assert_eq!(shown(&pass(true, "urgent")), bare);
+    }
+
+    #[test]
+    fn a_row_moves_up_and_an_open_agent_row_moves_down() {
+        let mut p = pass(true, "high");
+        let mut wrote = |a: &Asked, ans: (&str, &str), lane: &str| matches!(settled(&mut p, a, ans, lane, false), Settled::Write(w) if w == ans.1);
+        let open = asked("s-5", "high", true);
+        assert!(wrote(&open, ("urgent", "outage"), "human"));
+        assert!(wrote(&open, ("high", "requested"), "human")); // its level kept, a reason added
+        assert!(wrote(&open, ("low", "upkeep"), "agent"));
+        let started = asked("s-6", "high", false);
+        assert!(!wrote(&started, ("low", "upkeep"), "agent"));
+        assert!(wrote(&started, ("urgent", "outage"), "agent"));
+        // an untagged started row counts as normal
+        let untagged = asked("s-7", "", false);
+        assert!(wrote(&untagged, ("normal", "feature"), "agent"));
+    }
+
+    #[test]
+    fn settle_writes_nothing_a_row_already_says() {
+        let mut p = pass(false, "high");
+        let mut a = asked("s-8", "high", true);
+        a.cur_why = "requested".into();
+        let mut got = |ans| settled(&mut p, &a, ans, "agent", false);
+        assert!(matches!(got(("high", "requested")), Settled::Skip));
+        assert!(matches!(got(("high", "red-main")), Settled::Write(w) if w == "red-main"));
+    }
+
+    #[test]
+    fn a_reason_off_the_list_twice_becomes_the_closest_at_the_rows_level() {
+        let mut p = pass(true, "");
+        let keeps = asked("s-9", "high", true);
+        let first = settled(&mut p, &keeps, ("high", "because"), "agent", false);
+        assert!(matches!(first, Settled::Ask));
+        let again = settled(&mut p, &keeps, ("high", "because"), "agent", true);
+        assert!(matches!(again, Settled::Write(w) if w == "blocks-work"));
     }
 }

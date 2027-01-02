@@ -55,6 +55,9 @@ pub fn today_refs_dir(p: &Profile) -> PathBuf {
     p.refs.join(today)
 }
 
+/// Every target `resolve_path` knows, as `notes path` lists them for an unknown one.
+pub const PATH_TARGETS: &str = "daily, daily-dir, archive, refs, refs-today, root, backlog, schedule, zettel, meetings, index, knowledge, projects, captures, captures-today, inbox";
+
 /// Resolve a named profile path for editor/shell integration (`notes path <target>`).
 /// This is the single source of truth that nvim, the `ref`/`refs` aliases, and the
 /// hub landing session (`tmx root hub`) all consume — so no consumer hardcodes a vault path. Returns

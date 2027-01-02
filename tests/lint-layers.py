@@ -27,6 +27,12 @@ A fourth check reads every file of fleet and fleet-base, a tool's or not: a prog
 names, whose filter is data written in jq's own language. Why: each run is an exec and a second reading of a time or a
 record the crate already reads, and `date -d` is GNU's alone, so the mac-mini read no time at all (ar-11094).
 
+A fifth check reads every top module of fleet (a dir or file under .local/src/fleet/src/, a tool's or not): two or more
+that import each other in a circle fail, each edge of the circle named with its count and first site. Test code is left
+out, and no conf line allows one. Why: a circle inside one layer passes the import check, and Cargo builds no crate
+split out of one (ar-12927: queue, acct and 11 more, and bench with triage). A path through a function or `pub use` of lib.rs
+(`crate::print_lines`) names no module, so an edge behind one is a known gap.
+
 With --base <ref> the conf is the base's, which the head may only tighten (`stricter`), so a PR cannot loosen its own
 check; a spawn or sourced line counts only once the base names its kind on a `ratchet` line. Why: once each tool is
 its own crate (epic ar-10964) an import up a layer is a dependency cycle Cargo cannot build, and a spawn or a sourced
@@ -171,6 +177,49 @@ def program_runs(root):
     return problems
 
 
+def module_imports(root):
+    """{module: {imported module: [site]}} over fleet's top modules, test code left out."""
+    files = tool_files(root, '')
+    top = {path: os.path.relpath(path, os.path.join(root, SRC)).split(os.sep)[0].removesuffix('.rs') for path in files}
+    for entry in ('lib', 'main', 'bin'):
+        top = {path: mod for path, mod in top.items() if mod != entry}
+    mods, skip, graph = set(top.values()), test_files(files), {}
+    for path, mod in top.items():
+        if path in skip:
+            continue
+        with open(path, encoding='utf-8', errors='replace') as f:
+            text = f.read()
+        code = rust_code(text)[0]
+        lines = text.split('\n')
+        tests = [(code.count('\n', 0, a) + 1, code.count('\n', 0, b) + 1) for a, b in test_spans(code)[0]]
+        for n, name in imports(code):
+            if name in mods and name != mod and not any(a <= n <= b for a, b in tests):
+                graph.setdefault(mod, {}).setdefault(name, []).append(
+                    f'{os.path.relpath(path, root)}:{n}: {lines[n - 1].strip()}')
+    return graph
+
+
+def module_circles(root):
+    """The problems as lines to print: each set of top modules that reach each other, then each import between them."""
+    graph = module_imports(root)
+
+    def reach(start):
+        seen, todo = set(), [start]
+        while todo:
+            new = set(graph.get(todo.pop(), ())) - seen
+            seen |= new
+            todo += new
+        return seen
+    reached = {mod: reach(mod) for mod in graph}
+    circles = {tuple(sorted(m for m in reached[mod] if mod in reached.get(m, ()))) for mod in graph if mod in reached[mod]}
+    problems = []
+    for circle in sorted(circles):
+        problems.append(f'{", ".join(circle)}: these modules import each other in a circle')
+        problems += [f'  {src} -> {dst} ({len(sites)}): {sites[0]}' for src in circle
+                     for dst, sites in sorted(graph[src].items()) if dst in circle]
+    return problems
+
+
 def tool_files(root, mod, src=SRC):
     """The .rs files of the module dir <mod>: `<mod>.rs` and everything under `<mod>/`, sorted; the crate's for ''."""
     base = os.path.join(root, src, mod).rstrip(os.sep)
@@ -225,7 +274,8 @@ def stricter(head, old):
 
 
 def upward_imports(root, base=None):
-    """The problems as lines to print: each upward import over its cap, and each conf error."""
+    """The problems as lines to print: each upward import over its cap, each conf error, each run
+    of a program the crate replaces and each circle of modules."""
     try:
         with open(os.path.join(root, COUPLING_CONF)) as f:
             conf = parse_coupling_conf(f.read())
@@ -268,7 +318,7 @@ def upward_imports(root, base=None):
                else f'no {kind} line covers it')
         problems.append(f'{what}: {why}')
         problems += [f'  {s}' for s in found]
-    return problems + program_runs(root)
+    return problems + program_runs(root) + module_circles(root)
 
 
 def write_tree(root, files):
@@ -288,7 +338,9 @@ def planted_controls():
     blanked into comments and strings, a sideways and a downward import, a tool's own name, a tool name as data, in
     a later argv slot or after an env name that is no `_CMD`, a non-tool command default, a `jq . "$1"`, a `. {age} ago`, and edges in a `#[cfg(test)] mod` block or file.
     Programs the crate replaces: a `Command::new("sleep")` in a tool, a `["date", ...]` argv in a file of no tool and a
-    `jq` outside JQ_DATA each fail, as does one in fleet-base and one in a module under a cfg that is no test's; a `jq` in it, a `date` in a test or a `fixtures` module, one as a record's key and a file of the name pass. Against a base, a head conf
+    `jq` outside JQ_DATA each fail, as does one in fleet-base and one in a module under a cfg that is no test's; a `jq` in it, a `date` in a test or a `fixtures` module, one as a record's key and a file of the name pass.
+    Circles: two modules of one layer, and three of no tool through a submodule, a path and a group, each fail; one that closes
+    only through a `#[cfg(test)] mod` block or file passes. Against a base, a head conf
     that drops the importer's module line, moves the imported tool down a layer, raises a max or drops the ratchet line
     still fails its planted edge, and a head adding the spawn kind with its debt passes over a base without it."""
     conf = ('layer 1 agent-queue fleet-store\nlayer 2 agent-ask claude-acct\nlayer 3 fleet-bench\n'
@@ -302,15 +354,15 @@ def planted_controls():
              'queue/own.rs': 'fn s() { Command::new("agent-queue"); if t == "agent-ask" {} let w = ["--by", "fleet-bench"];\n'
              '    // Command::new("claude-acct")\n    let j = "jq -r . \\"$1\\""; let d = cmd_or("Q_CMD", "notes board");\n'
              '    let n = ("Q_NAME", "agent-ask list"); s += &format!(". {age} ago"); }\n',
-             'ask/b.rs': 'use crate::{clock, acct::x};\nuse crate::queue::y;\n',
-             'ask/mod.rs': '#[cfg(test)]\nmod tests;\n', 'ask/tests.rs': 'fn t() { Command::new("agent-queue"); }\n',
-             'store/mod.rs': 'use crate::queue::item;\n',
+             'ask/b.rs': 'use crate::{clock, acct::x};\nuse crate::store::y;\n',
+             'ask/mod.rs': '#[cfg(test)]\nmod tests;\n', 'ask/tests.rs': 'use crate::queue::y;\nfn t() { Command::new("agent-queue"); }\n',
+             'store/mod.rs': 'use crate::clock::now;\n',
              'runtypes/mod.rs': 'fn m() { run(&["jq", "-e", f]); let d = r.fields(&["date"]).at("date"); p.join("jq"); }\n'
              '#[cfg(test)]\nmod tests {\n    fn t() { Command::new("date"); }\n}\n',
              '../../fleet-base/src/lib.rs': '#[cfg(any(test, feature = "fixtures"))]\npub mod test_util {\n    fn t() { Command::new("date"); }\n}\n'
              '#[cfg(any(test, feature = "fixtures"))]\npub mod lent;\n',
              '../../fleet-base/src/lent.rs': 'fn t() { Command::new("sleep"); }\n',
-             'acct/c.rs': 'use crate::queue::item;\nfn q() { Command::new("agent-queue"); }\n',
+             'acct/c.rs': 'use crate::store::item;\nfn q() { Command::new("agent-queue"); }\n#[cfg(test)]\nmod tests {\n    use crate::ask::x;\n}\n',
              'report/mod.rs': 'use crate::bench::f;\n',
              'bench.rs': 'fn f() { crate::queue::z(); crate::ask::w(); }\nconst L: &str = r#". "$1" && f"#;\n'
              '#[cfg(test)]\nmod tests {\n    fn t() { Command::new("agent-queue"); let s = r#". "$1" && g"#; }\n}\n'}
@@ -331,6 +383,9 @@ def planted_controls():
                'program-jq': ({'json.rs': 'fn j() { Command::new("jq"); }\n'}, f'{SRC}/json.rs:1: runs jq'),
                'program-base': ({'../../fleet-base/src/clock.rs': 'fn d() { Command::new("date"); }\n'}, f'{BASE_SRC}/clock.rs:1: runs date'),
                'program-cfg': ({'../../fleet-base/src/sha1.rs': '#[cfg(unix)]\nmod x {\n    fn d() { Command::new("date"); }\n}\n'}, f'{BASE_SRC}/sha1.rs:3: runs date'),
+               'circle': ({'acct/z.rs': 'use crate::ask::x;\n'}, 'acct, ask: these modules import each other'),
+               'circle-long': ({'wa.rs': 'use crate::wb::x;\n', 'wb/mod.rs': 'mod y;\n', 'wb/y.rs': 'fn f() { crate::wc::z(); }\n',
+                                'wc.rs': 'use crate::{clock, wa::x};\n'}, 'wa, wb, wc: these modules import each other'),
                'sourced': ({'ask/so.rs': 'const S: &str = r#"set -u; . "$1" && f"#;\n'}, 'agent-ask sources'),
                'sourced-line': ({'ask/so.rs': 'const S: &str = "set -u\\n. \\"$1\\"";\n'}, 'agent-ask sources'),
                'sourced-then': ({'ask/so.rs': 'const S: &str = r#"if x; then . "$1"; fi"#;\n'}, 'agent-ask sources'),

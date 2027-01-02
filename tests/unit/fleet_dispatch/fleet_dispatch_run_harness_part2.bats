@@ -177,7 +177,7 @@ INV
   git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
   git -C "$SANDBOX/repos/game" remote add origin https://git.example.test/o/game.git
   export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
-  printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
+  export FORGEJO_TOKEN=sekret-token
   stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"
 case "$url" in */repos/o/game/collaborators/fleet-worker/permission) cat "$NOTES_FIXTURE/fj.grant" ;; *) exit 22 ;; esac'
   echo '{"permission": "read"}' > "$NOTES_FIXTURE/fj.grant"

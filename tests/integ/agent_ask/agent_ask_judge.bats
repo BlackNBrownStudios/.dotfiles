@@ -100,7 +100,7 @@ human_hold() {
   "$AGENT_ASK" sweep demo >/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
   assert_called "agent-panel send --pane %7 Answer to ask $id: fix (the judge, ship_deploy: rules say fix failing CI yourself; the human can override in this session)"
   # negative control: a human answer keeps the plain text
-  id="$(CLAUDE_CODE_SESSION_ID=sid-7 "$AGENT_ASK" post --project demo --options 'a=a|b=b' 'pick?')"
+  id="$(CLAUDE_CODE_SESSION_ID=sid-7 "$AGENT_ASK" post --no-recommend knowledge --project demo --options 'a=a|b=b' 'pick?')"
   "$AGENT_ASK" answer "$id" b 2>/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
   assert_called "agent-panel send --pane %7 Answer to ask $id: b"
 }
@@ -288,7 +288,7 @@ drop_items() {
   assert_line 'kind: question'; assert_line 'answered_by: judge'; assert_line 'answer: drop'
   # PVqj0D's a|b options: no answer of the human's could pass cancel_guard, so post refuses it and files nothing.
   local n; n="$(find "$HOME/.agent/asks" -name '*.md' | wc -l)"
-  run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-ab "$AGENT_ASK" post --project demo --options 'a=drop it|b=keep it' \
+  run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-ab "$AGENT_ASK" post --no-recommend knowledge --project demo --options 'a=drop it|b=keep it' \
     --context 'mine is a queue item' --resume 'run: agent-queue drop mine --why moot --ask <id>' 'drop mine?'
   assert_failure 2
   [[ "$stderr" == *"post it again with --options 'drop="* ]]
@@ -345,10 +345,10 @@ drop_items() {
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
   sandbox_runner_on ask-judge
   local first second third opts='done=I logged it in|later=not now'
-  first="$(SETTINGS_OVERRIDES="$(judge_off)" CLAUDE_CODE_SESSION_ID=sid-a "$AGENT_ASK" post --project demo --options "$opts" 'log Codex in on razer?')"
+  first="$(SETTINGS_OVERRIDES="$(judge_off)" CLAUDE_CODE_SESSION_ID=sid-a "$AGENT_ASK" post --no-recommend knowledge --project demo --options "$opts" 'log Codex in on razer?')"
   aged "$first" '-1 hour'
   fake_judge "$(score knowledge "" | jq -c --arg t "ask:$first" '.settled_by = $t')"
-  run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-b "$AGENT_ASK" post --project other --options "$opts" 'sign Codex in on razer?'
+  run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-b "$AGENT_ASK" post --no-recommend knowledge --project other --options "$opts" 'sign Codex in on razer?'
   assert_success
   assert_output "$first"
   [[ "$stderr" == *"the same question is already ask $first"* ]]
@@ -359,7 +359,7 @@ drop_items() {
   grep -qx 'status: cancelled' "$second"
   grep -qx "closed_reason: joined $first: the same question" "$second"
   # sweep: a session that closed over its ask (reopen-on-answer) is reopened by the one it joined.
-  third="$(SETTINGS_OVERRIDES="$(judge_off)" CLAUDE_CODE_SESSION_ID=sid-c "$AGENT_ASK" post --project third --options "$opts" 'codex login on razer?')"
+  third="$(SETTINGS_OVERRIDES="$(judge_off)" CLAUDE_CODE_SESSION_ID=sid-c "$AGENT_ASK" post --no-recommend knowledge --project third --options "$opts" 'codex login on razer?')"
   CLAUDE_CODE_SESSION_ID=sid-c "$AGENT_ASK" reopen-on-answer "$third" 2>/dev/null
   run "$AGENT_ASK" sweep third
   assert_line --regexp "^third	$third	joined $first	"
@@ -371,7 +371,7 @@ drop_items() {
   grep -qx 'status: pending' "$(ask_file "$output")"
   # Negative control: an ask that is no longer pending takes no one.
   "$AGENT_ASK" answer "$first" done 2>/dev/null
-  run env CLAUDE_CODE_SESSION_ID=sid-d "$AGENT_ASK" post --project fourth --options "$opts" 'codex on razer again?'
+  run env CLAUDE_CODE_SESSION_ID=sid-d "$AGENT_ASK" post --no-recommend knowledge --project fourth --options "$opts" 'codex on razer again?'
   refute_output "$first"
   grep -qx 'status: pending' "$(ask_file "$output")"
 }
@@ -410,7 +410,7 @@ drop_items() {
   assert_line --regexp '^judge_call: [0-9a-f]{12}$'
 }
 
-@test "judge: every human criterion beats the type, however safe the type looks" {
+@test "judge: every human criterion beats the type, but an earlier answer alone yields to the recommendation on an undoable act" {
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
   sandbox_runner_on ask-judge
   fake_judge "$(SCORE_TYPE=ship_deploy score external)"
@@ -426,6 +426,51 @@ drop_items() {
   run "$AGENT_ASK" show "$id"
   assert_line 'status: answered'
   assert_line 'judge_evidence: q grounded'
+  # an undoable act that only goes against an earlier answer takes the recommendation
+  local past c; past="$(score against-precedent)"
+  fake_judge "$past"
+  id="$("$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' --recommend yes 'move the check?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'answered_by: judge'
+  assert_line 'answer: yes'
+  assert_line 'judge_rule: ship_deploy'
+  assert_line --regexp '^judge_met: .*against-precedent'
+  # once the human turns that down, the same choice is theirs again, by the disagreement's id
+  "$AGENT_ASK" answer --by human "$id" no
+  sed -i 's/^judge_override_at: .*/judge_override_at: 2026-11-01T10:00:00-0800/' "$(ask_file "$id")"
+  local again; again="$(jq -c --arg e "$id: the human chose no" '.decisions[0]["against-precedent"].evidence = $e' <<<"$past")"
+  # held <rule> <verdict> [post flags]: the ask stays the human's under that rule
+  held() {
+    local rule="$1"; fake_judge "$2"; shift 2
+    id="$("$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' "$@" "case $((++n)) of $rule?" 2>/dev/null)"
+    run "$AGENT_ASK" show "$id"
+    assert_line 'status: pending'
+    assert_line "judge_rule: $rule"
+  }
+  local n=0
+  held against-precedent "$again" --recommend yes
+  # a machine added, CI resized or a production delete stays theirs, with an earlier answer in the way or not
+  for c in fleet-scope ci-capacity external; do
+    held "$c" "$(score "$c")" --recommend yes
+  done
+  held external "$(jq -c '.decisions[0].external = {evidence: "q", met: true}' <<<"$past")" --recommend yes
+  held against-precedent "$(jq -c '.decisions[0]["fleet-scope"] = {evidence: "q", met: true}' <<<"$past")" --recommend yes
+  held against-precedent "$(jq -c '.decisions[0]["ci-capacity"] = {evidence: "q", met: true}' <<<"$past")" --recommend yes
+  held against-precedent "$(jq -c '.decisions[0].reversible = {evidence: "q", met: false}' <<<"$past")" --recommend yes
+  # so does one with no recommendation, a different answer of the judge's own, or a type with no cell
+  held against-precedent "$past"
+  held against-precedent "$(score against-precedent no)" --recommend yes
+  held against-precedent "$(SCORE_TYPE=product_taste score against-precedent)" --recommend yes
+  assert_line 'judge: human'
+  # one that waits on its delay leans to the recommendation, and an agent may not answer it meanwhile
+  export AGENT_ASK_DELAY_RULES=ship_deploy@repo=240
+  held ship_deploy "$past" --recommend yes
+  assert_line 'judge: take-recommend'
+  run "$AGENT_ASK" answer --by agent "$id" no
+  assert_failure
+  assert_output --partial 'it goes against what the human decided before'
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
 }
 
 @test "post runs the judge before it returns, unless runner.ask-judge.ENABLED is no" {

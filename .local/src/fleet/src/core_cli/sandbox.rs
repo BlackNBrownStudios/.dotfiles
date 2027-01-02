@@ -47,13 +47,13 @@ impl<'a> Lane<'a> {
 fn load(lane: &Lane) -> i32 {
     let (name, token) = (var("SANDBOX_PROFILE"), var("GH_TOKEN_FILE"));
     match sandbox::load_lane(&name, &token, Path::new(".")) {
-        Ok(profile) => super::print_lines([profile.map(|(file, _)| file).unwrap_or_default()]),
+        Ok(profile) => crate::print_lines([profile.map(|(file, _)| file).unwrap_or_default()]),
         Err(why) => lane.refuse(&why),
     }
 }
 
 fn why(text: &str) -> i32 {
-    super::print_lines([text.to_string()]);
+    crate::print_lines([text.to_string()]);
     1
 }
 
@@ -67,7 +67,7 @@ fn over(file: &str, then: impl FnOnce(&Value) -> Answer) -> i32 {
         None => Err(format!("{file} is not a valid sandbox profile")),
     };
     match answer {
-        Ok(lines) => super::print_lines(lines),
+        Ok(lines) => crate::print_lines(lines),
         Err(text) => why(&text),
     }
 }
@@ -97,7 +97,7 @@ fn harness_verb(verb: &str, args: &[String]) -> Option<i32> {
     Some(match (verb, args) {
         ("claude-settings", [file]) => over(file, |p| {
             refused(sandbox::claude_refusal())?;
-            Ok(vec![sandbox::claude_settings(p, here).to_json()])
+            Ok(vec![sandbox::claude_settings(p, here)?.to_json()])
         }),
         ("srt-settings", [file, rest @ ..]) => {
             let (ro, rw) = mounts(rest)?;
@@ -119,7 +119,7 @@ pub(super) fn run(args: &[String]) -> i32 {
             Some(lane) => load(&lane),
             None => super::usage(USAGE),
         },
-        ("env-clear", []) => super::print_lines([sandbox::env_clear()]),
+        ("env-clear", []) => crate::print_lines([sandbox::env_clear()]),
         ("hold", cmd) => sandbox::hold(cmd),
         ("commondir-release", [common, lock]) => {
             sandbox::commondir_release(common, lock);

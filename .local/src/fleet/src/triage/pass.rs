@@ -21,11 +21,11 @@ const TRIAGE_USAGE: &str = "usage: fleet-triage triage [--dry-run|--causes|--cov
 const BACKS_USAGE: &str =
     "usage: fleet-triage triage --backs <cause> <before epoch> [<watch> | <alert key>]";
 
-/// fleet-triage's `main`: `store` is fleet-bench's ops, which its bash callers use; the rest are verbs.
+/// fleet-triage's `main`: `store` is its own board ops and fleet-bench's, which its bash callers use; the rest are verbs.
 pub fn cli(args: &[String]) -> i32 {
     let rest = args.get(1..).unwrap_or_default();
     match args.first().map(String::as_str) {
-        Some("store") => crate::bench::cli::run(rest),
+        Some("store") => crate::bench::cli::run_with(rest, super::op),
         Some("improve") => super::verb(rest),
         Some("retro") => super::retro(rest),
         Some("triage") => triage(rest),
@@ -477,7 +477,11 @@ fn act(
 fn file(p: &Pass, s: &Snap, rows: &str, did: &str, laps: &mut Laps) -> i32 {
     let filed = promote_run::filed(p, rows);
     laps.lap("filed");
-    let members = s.members.clone();
+    let members = format!(
+        "{}{}",
+        s.members,
+        family::joins(&s.board, &s.members, &filed)
+    );
     // A held lock fails this pass's filing (the report says so) but not the human sheet, twins or red
     // fixes after it.
     let state = if filed.is_empty() {

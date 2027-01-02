@@ -8,7 +8,7 @@ use super::{field, run_cmd, Out, Pass, EX_NO_PROJECT};
 use agent_core::day;
 use fleet_base::ere::Ere;
 use serde_json::Value;
-use std::process::Command;
+use std::path::Path;
 
 /// A session's own follow-up: a `#from/<by>` word.
 pub(super) const SESSION_RE: &str = "(^|[[:space:]])#from/[^[:space:]]";
@@ -234,7 +234,7 @@ impl Pass {
             return;
         }
         let show = run_cmd(
-            Command::new("agent-queue").args(["show", &slug, "--json"]),
+            self.tool("agent-queue").args(["show", &slug, "--json"]),
             None,
         );
         let had = serde_json::from_str::<Value>(&show.out)
@@ -258,7 +258,7 @@ impl Pass {
         let prof = self.profile_arg(p);
         let mut a = vec!["link".to_string(), slug.clone(), here.clone()];
         a.extend(prof.clone());
-        let o = run_cmd(Command::new("agent-queue").args(&a), None);
+        let o = run_cmd(self.tool("agent-queue").args(&a), None);
         if o.ok() {
             self.say(&format!("{p}: {id} is the row of item {slug}"));
         } else {
@@ -287,7 +287,7 @@ impl Pass {
         if super::route::blocker_line(raw) {
             a.push("blocker=yes".into());
         }
-        let o = run_cmd(Command::new("agent-queue").args(&a), None);
+        let o = run_cmd(self.tool("agent-queue").args(&a), None);
         if !o.ok() {
             self.say(&format!(
                 "{p}: rows gated #outbox/{slug} not moved to #after/{id} ({}): agent-queue {}",
@@ -556,7 +556,7 @@ impl Pass {
             return;
         }
         let why = or(why, "the likeliest of the projects it could be");
-        let o = post_project_ask(first, why, context, projects, &q);
+        let o = self.post_project_ask(first, why, context, projects, &q);
         let id = o.out.lines().last().unwrap_or("").to_string();
         if o.ok() && !id.is_empty() {
             self.note("asked", "outbox", &id, text, "");
@@ -672,7 +672,7 @@ pub(super) fn shared_repos() -> String {
 
 /// The project of the asks a line names by id (six letters and digits, found in the store),
 /// when all of them are on that one project; None when it names none, or asks on two projects.
-pub(super) fn ask_project_of(text: &str) -> Option<String> {
+pub(super) fn ask_project_of(root: &Path, text: &str) -> Option<String> {
     let words: String = text
         .chars()
         .map(|c| {
@@ -683,13 +683,12 @@ pub(super) fn ask_project_of(text: &str) -> Option<String> {
             }
         })
         .collect();
-    let root = agent_core::asks::root();
     let mut p: Option<String> = None;
     for w in words
         .split_whitespace()
         .filter(|w| w.len() == 6 && w.chars().all(|c| c.is_ascii_alphanumeric()))
     {
-        let Some(f) = agent_core::asks::find(&root, w) else {
+        let Some(f) = agent_core::asks::find(root, w) else {
             continue;
         };
         let dir = f
@@ -738,42 +737,64 @@ fn project_question(text: &str) -> String {
     format!("Which project is this outbox line for: \"{t}\"?")
 }
 
-/// Posts the which-project ask, recommending the first project; resumed by `--answer`.
-fn post_project_ask(first: &str, why: &str, context: &str, projects: &[String], q: &str) -> Out {
-    let mut opts: String = projects
-        .iter()
-        .map(|p| format!("{p}=file it on {p}|"))
-        .collect();
-    opts += "drop=take the line out of the outbox, it needs no row";
-    // Names every option's project, so a name like zmk_config is not refused as an undefined term.
-    let sep = if context.is_empty() { "" } else { ". " };
-    let context = format!(
-        "{context}{sep}The projects it could go to: {}",
-        projects.join(" ")
-    );
-    post_ask(first, &opts, first, why, &context, q)
-}
+/// Who the ask is from. Never the runner's own name: a runner with a pending ask under its name reads
+/// as blocked on it (fleet `proof.rs`).
+const ASKER: &str = "inbox-triage-ask";
 
-/// `agent-ask post` of an approval the sweep resumes with `--answer`. Not this runner's session or
-/// pane: the ask is the lines', and the runner must not read as blocked on it.
-pub(super) fn post_ask(p: &str, opts: &str, rec: &str, why: &str, context: &str, q: &str) -> Out {
-    let mut c = Command::new("agent-ask");
-    c.env_remove("CLAUDE_CODE_SESSION_ID")
-        .env_remove("TMUX")
-        .env_remove("TMUX_PANE")
-        .env_remove("AGENTCTL_NAME");
-    c.args([
-        "post",
-        "--kind",
-        "approval",
-        "--project",
-        p,
-        "--options",
-        opts,
-    ]);
-    c.args(["--recommend", rec, "--why", why, "--context", context]);
-    c.args(["--resume", "run:notes inbox-triage --answer", "--", q]);
-    run_cmd(&mut c, None)
+impl Pass {
+    /// Posts the which-project ask, recommending the first project; resumed by `--answer`.
+    fn post_project_ask(
+        &self,
+        first: &str,
+        why: &str,
+        context: &str,
+        projects: &[String],
+        q: &str,
+    ) -> Out {
+        let mut opts: String = projects
+            .iter()
+            .map(|p| format!("{p}=file it on {p}|"))
+            .collect();
+        opts += "drop=take the line out of the outbox, it needs no row";
+        // Names every option's project, so a name like zmk_config is not refused as an undefined term.
+        let sep = if context.is_empty() { "" } else { ". " };
+        let context = format!(
+            "{context}{sep}The projects it could go to: {}",
+            projects.join(" ")
+        );
+        self.post_ask(first, &opts, first, why, &context, q)
+    }
+
+    /// `agent-ask post` of an approval the sweep resumes with `--answer`. Not this runner's session or
+    /// pane: the ask is the lines', and the runner must not read as blocked on it.
+    pub(super) fn post_ask(
+        &self,
+        p: &str,
+        opts: &str,
+        rec: &str,
+        why: &str,
+        context: &str,
+        q: &str,
+    ) -> Out {
+        let mut c = self.tool("agent-ask");
+        c.env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .env_remove("AGENTCTL_NAME");
+        c.args([
+            "post",
+            "--kind",
+            "approval",
+            "--project",
+            p,
+            "--options",
+            opts,
+        ]);
+        c.args(["--recommend", rec, "--why", why, "--context", context]);
+        c.args(["--agent", ASKER]);
+        c.args(["--resume", "run:notes inbox-triage --answer", "--", q]);
+        run_cmd(&mut c, None)
+    }
 }
 
 /// The answer between INBOX-ANSWER-START and -END, cleaned to printable lines of 300 characters,
@@ -790,6 +811,8 @@ fn answer_block(out: &str, lines: usize) -> String {
         .join("\n")
 }
 
+#[cfg(test)]
+mod steps;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -826,5 +849,127 @@ mod tests {
         let out = "x\nINBOX-ANSWER-START\na \u{2014} b\nc\nd\nINBOX-ANSWER-END\ny";
         assert_eq!(answer_block(out, 2), "a  -  b\nc");
         assert_eq!(answer_block("none", 2), "");
+    }
+
+    /// A dry pass on a board of project `p` (profile home) and `q` (no profile).
+    fn dry() -> Pass {
+        Pass {
+            dry: true,
+            board_v: serde_json::json!({"projects": [{"project": "p", "profile": "home"}, {"project": "q"}]}),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_improvement_is_a_sessions_and_goes_to_a_project_of_the_board() {
+        let mut p = dry();
+        let mut dest = |from: &str, text: &str, d: &str| p.improvement_dest(from, text, d);
+        let mine = "nicer colors #from/s1";
+        assert_eq!(dest("outbox", mine, "p").as_deref(), Some("p"));
+        // an inbox line with no project named is its own project's
+        assert_eq!(dest("q", mine, "").as_deref(), Some("q"));
+        assert_eq!(dest("q", mine, "p").as_deref(), Some("p"));
+        assert_eq!(dest("outbox", mine, ""), None);
+        assert_eq!(dest("outbox", mine, "gone"), None);
+        assert_eq!(dest("p", "nicer colors", "p"), None); // a person's own words
+        assert_eq!(p.kept, 3);
+    }
+
+    #[test]
+    fn an_idea_is_kept_from_the_outbox_for_a_project_of_the_board() {
+        let mut p = dry();
+        assert!(p.keep_idea("outbox", "- x", "x", "p"));
+        assert_eq!(p.kept, 0);
+        assert!(!p.keep_idea("p", "- x", "x", "p"));
+        assert!(!p.keep_idea("outbox", "- x", "x", "gone"));
+        assert!(!p.keep_idea("outbox", "- x", "x", ""));
+        assert_eq!(p.kept, 3);
+    }
+
+    #[test]
+    fn a_projects_profile_is_named_only_when_it_has_one() {
+        let p = dry();
+        assert_eq!(p.profile_arg("p").as_deref(), Some("profile=home"));
+        assert_eq!(p.profile_arg("q"), None);
+        assert_eq!(p.profile_arg("gone"), None);
+    }
+
+    #[test]
+    fn a_line_that_answers_a_row_joins_it_only_while_the_row_is_open() {
+        let board = serde_json::json!({"rows": [
+            {"id": "ar-1", "project": "p", "owner": "agent", "type": "fix"},
+            {"id": "ar-2", "project": "p", "owner": null, "type": "fix"},
+            {"id": "ar-3", "project": "q", "owner": "human", "type": "decide"}
+        ]});
+        let mut p = dry();
+        for (id, moved, left) in [
+            ("ar-1", 1, 0),
+            ("ar-2", 1, 1),
+            ("ar-9", 1, 2),
+            ("ar-3", 2, 2),
+        ] {
+            assert!(p.answer(id, "- x", "x", &board), "{id}");
+            assert_eq!((p.routed, p.filed, p.kept), (moved, moved, left), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_long_line_is_cut_in_its_which_project_question() {
+        let quoted = |n: usize| {
+            let q = project_question(&"x".repeat(n));
+            q.split('"').nth(1).unwrap().to_string()
+        };
+        assert_eq!(quoted(100), "x".repeat(100));
+        assert_eq!(quoted(101), format!("{}...", "x".repeat(97)));
+    }
+
+    #[test]
+    fn an_investigation_gets_more_turns_and_lines_than_a_quick_look() {
+        let turns = |investigate| {
+            let (cmd, lines) = look_cmd(investigate);
+            (cmd.last().unwrap().clone(), lines)
+        };
+        assert_eq!(turns(true), ("25".to_string(), 30));
+        assert_eq!(turns(false), ("8".to_string(), 12));
+    }
+
+    #[test]
+    fn a_refusals_reason_is_its_last_line_else_the_default() {
+        assert_eq!(last_clean("one\ntwo", "d"), "two");
+        assert_eq!(last_clean("one\n\n", "d"), "d");
+        assert_eq!(last_clean("", "d"), "d");
+        assert_eq!((or("", "d"), or("s", "d")), ("d", "s"));
+    }
+
+    #[test]
+    fn a_look_with_no_question_is_refused_and_one_with_words_is_answered() {
+        let mut p = dry();
+        assert_eq!(p.ask_line("ask", "- x", " \t ", "x", ""), 1);
+        assert_eq!((p.failed, p.answered), (1, 0));
+        for look in ["ask", "investigate"] {
+            assert_eq!(p.ask_line(look, "- x", "why is it red", "x", ""), 0);
+        }
+        assert_eq!((p.failed, p.answered), (1, 2));
+    }
+
+    #[test]
+    fn a_sweep_asks_which_project_up_to_its_cap_and_holds_the_rest_for_the_next() {
+        let mut p = dry();
+        p.ask_project("nobody knows", "", "", &[]);
+        assert_eq!((p.asked, p.kept, p.deferred.len()), (0, 1, 0));
+        for n in 0..=ASK_PROJECT_MAX {
+            p.ask_project(&format!("line {n}"), "", "", &s(&["p", "q"]));
+        }
+        assert_eq!((p.asked, p.kept), (ASK_PROJECT_MAX, 2));
+        assert!(p.deferred.contains(&format!("line {ASK_PROJECT_MAX}")) && p.deferred.len() == 1);
+    }
+
+    #[test]
+    fn every_free_text_value_is_skipped_when_an_option_is_read() {
+        for free in ["--as", "--want", "--why"] {
+            let args = s(&[free, "--dup", "--dup", "ar-1"]);
+            assert_eq!(opt_arg("--dup", &args), "ar-1", "{free}");
+        }
+        assert_eq!(opt_arg("--dup", &s(&["--dup"])), "");
     }
 }

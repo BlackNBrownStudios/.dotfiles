@@ -136,9 +136,14 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .merged] | join("|")')" "review|$OID"
   # It ended with the item still in review: one try per merge, then a hold on an ask, never a close without its steps (ar-11665).
+  # Its `pr:` names a second PR: the hold's command names the one it awaits, not both, which no shell could run (ar-5591).
+  agent-queue set fix-crash 'pr=o/game#11 o/game#12' >/dev/null
   rm "$NOTES_FIXTURE/land-unit.active"
   run cmd_reap
   assert_success
+  run cat "$FLEET_DISPATCH_DIR/stuck/fix-crash"
+  assert_output --partial 'run agent-land 12 --repo o/game --item fix-crash to record them'
+  agent-queue set fix-crash pr=o/game#12 >/dev/null
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
   run grep -c 'queue item fix-crash held, not closed: PR o/game#12 merged and agent-land never recorded its merge' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
@@ -296,65 +301,115 @@ load 'fleet_dispatch_reap_pr'
 
 
 
+# login_clone -- pr_item's clone with PR 12 on branch work, changing a line of f; gh answers the PR's base too.
+# login_push edit <text> | base -- a push to the PR, its new head in PR_HEAD: its own line of f edited, or main moved on in
+# the same file and merged in.
+login_clone() {
+  local g=(git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t)
+  printf '%s\n' one two three four five > "$SANDBOX/repos/game/f"
+  "${g[@]}" add f; "${g[@]}" commit -q -m base
+  "${g[@]}" push -q origin main
+  "${g[@]}" checkout -q -b work
+  login_push edit FIVE
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
+case "$*" in *"--json baseRefName "*) [ ! -e "$NOTES_FIXTURE/base.down" ] || exit 1; echo "{\"baseRefName\":\"main\"}" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
+}
+login_push() {
+  local g=(git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t)
+  if [ "$1" = edit ]; then
+    sed -i "\$s/.*/$2/" "$SANDBOX/repos/game/f"
+    "${g[@]}" commit -q -a -m "$2"
+  else
+    "${g[@]}" checkout -q main
+    sed -i '1i zero' "$SANDBOX/repos/game/f"
+    "${g[@]}" commit -q -a -m zero
+    "${g[@]}" push -q origin main
+    "${g[@]}" checkout -q work
+    "${g[@]}" merge -q --no-edit main
+  fi
+  PR_HEAD=$("${g[@]}" rev-parse HEAD)
+  "${g[@]}" push -q origin work:refs/pull/12/head
+}
+
 # ar-10621: platform#1896, a legal-pr Terms fix, sat 28h green after the human approved its text in a question ask, since
-# human_merges_pr barred a lander whatever the approval. Now dispatch asks once per head, and the human's approve lands it.
-@test "reap: a legal-pr item's green PR gets one merge ask per head, and the human's approve at that head gives it a lander (ar-10621)" {
-  local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222 h3=3333333333333333333333333333333333333333 id id2 id3 at f
+# human_merges_pr barred a lander whatever the approval. ar-13521: each push then asked again, 21 of 73 PRs more than once.
+@test "reap: a legal-pr item's green PR has one open merge ask, and its yes holds across a merge of the base until the PR's own lines change (ar-10621, ar-13521)" {
+  local id id2 id3 at f
   pr_item OPEN
+  login_clone
   run cmd_reap
   agent-queue set fix-crash tags=legal-pr pr_owner=human >/dev/null
-  fix_ended "$h1" PASS
+  fix_ended "$PR_HEAD" PASS
   run cmd_reap
   assert_success
   assert_output --partial "merge ask "
   refute_output --partial 'land queue item fix-crash'
   read -r id at <<<"$(agent-queue show fix-crash --json | jq -r .merge_ask)"
-  assert_equal "$at" "$h1"
+  assert_equal "$at" "$PR_HEAD"
   f=$(ls "$HOME"/.agent/asks/*/"$id".md) || fail "no file for ask $id"
   grep -qx 'kind: approval' "$f" || fail 'the merge ask is no approval, so the judge could answer it'
-  grep -q "Merge PR o/game#12 at ${h1:0:12}?" "$f" || fail 'the ask lacks the PR and its head'
+  grep -q "Merge PR o/game#12?" "$f" || fail 'the ask lacks the PR'
   grep -q '^task: .' "$f" && fail 'a task: would park the review item on the ask (item_ask)'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
   # pending: no second ask at the same head, and no lander
   run cmd_reap
   refute_output --partial 'merge ask'
   refute_output --partial 'land queue item fix-crash'
-  # cancelled at the same head (expire, or by hand), it asked nobody: the next pass asks again, still no lander
+  # cancelled (expire, or by hand), it asked nobody: the next pass asks again, still no lander
   agent-ask drop "$id" "idle" >/dev/null
   run cmd_reap
   assert_output --partial "merge ask "
   refute_output --partial 'land queue item fix-crash'
   read -r id2 at <<<"$(agent-queue show fix-crash --json | jq -r .merge_ask)"
-  assert_equal "$at" "$h1"
-  [ "$id2" != "$id" ] || fail 'the cancelled ask still stands for its head'
+  [ "$id2" != "$id" ] || fail 'the cancelled ask still stands'
   id=$id2
-  # a push while it is pending: the new head is asked about and the old head's ask is cancelled
-  fix_ended "$h2" PASS
+  # a push that only merges the base while it is pending: the same ask, now at the new head
+  login_push base
+  fix_ended "$PR_HEAD" PASS
+  # NEGATIVE CONTROL: a pass the forge does not answer neither asks again nor moves the stamp
+  touch "$NOTES_FIXTURE/base.down"
+  at=$(agent-queue show fix-crash --json | jq -r .merge_ask)
+  run cmd_reap
+  refute_output --partial 'merge ask'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .merge_ask)" "$at"
+  rm "$NOTES_FIXTURE/base.down"
+  run cmd_reap
+  refute_output --partial 'merge ask'
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .merge_ask)" "$id $PR_HEAD"
+  grep -qx 'status: pending' <<<"$(agent-ask show "$id")" || fail "ask $id did not stay open"
+  # a push that edits the PR's own line: a new ask, and the old one is cancelled
+  login_push edit SIX
+  fix_ended "$PR_HEAD" PASS
   run cmd_reap
   assert_output --partial "merge ask "
   read -r id2 at <<<"$(agent-queue show fix-crash --json | jq -r .merge_ask)"
-  assert_equal "$at" "$h2"
-  [ "$id2" != "$id" ] || fail 'the new head joined the old head'"'"'s ask'
-  grep -qx 'status: cancelled' <<<"$(agent-ask show "$id")" || fail "ask $id still pending for a head no lander can merge"
-  # the human answers approve at h2: a lander, told the approval
+  assert_equal "$at" "$PR_HEAD"
+  [ "$id2" != "$id" ] || fail 'the new lines joined the old ask'
+  grep -qx 'status: cancelled' <<<"$(agent-ask show "$id")" || fail "ask $id still pending beside ask $id2"
+  # the human answers approve, and the base is merged in after it: their yes holds, so a lander, told the approval
   f=$(ls "$HOME"/.agent/asks/*/"$id2".md)
   sed -i -e '/^status: /d' -e '/^answer: /d' -e '/^answered_by: /d' "$f"
   printf 'status: answered\nanswer: approve\nanswered_by: human\n' >> "$f"
+  login_push base
+  fix_ended "$PR_HEAD" PASS
   reap_to_lander
-  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
+  refute_output --partial 'merge ask'
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${PR_HEAD:0:12}, try 1 of 2)"
   run item_brief "$(agent-queue show fix-crash --json)"
-  assert_output --partial "they approved its merge at ${h2:0:12} in ask $id2"
+  assert_output --partial "they approved its merge at ${PR_HEAD:0:12} in ask $id2"
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash'
-  # NEGATIVE CONTROL: that approval is for h2 alone; a push to h3 is asked about again, with no lander
-  fix_ended "$h3" PASS
+  # NEGATIVE CONTROL: that yes is for those lines alone; an edit after it is asked about again, with no lander
+  login_push edit SEVEN
+  fix_ended "$PR_HEAD" PASS
   run cmd_reap
   assert_output --partial "merge ask "
   refute_output --partial 'land queue item fix-crash'
   read -r id3 at <<<"$(agent-queue show fix-crash --json | jq -r .merge_ask)"
-  assert_equal "$at" "$h3"
+  assert_equal "$at" "$PR_HEAD"
   grep -qx 'status: answered' <<<"$(agent-ask show "$id2")" || fail "the answered ask $id2 was touched"
   # the human merges it by hand: the item closes and its pending merge ask goes with it
-  printf 'MERGED %s %s PASS\n' "$OID" "$h3" > "$NOTES_FIXTURE/pr.state"
+  printf 'MERGED %s %s PASS\n' "$OID" "$PR_HEAD" > "$NOTES_FIXTURE/pr.state"
   run cmd_reap
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" done
   grep -qx 'status: cancelled' <<<"$(agent-ask show "$id3")" || fail "ask $id3 still asks about a merged PR"

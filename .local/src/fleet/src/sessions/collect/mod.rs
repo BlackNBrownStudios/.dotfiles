@@ -416,7 +416,7 @@ fn shards(ctx: &row::Ctx, panel: &str, prof: &Prof) -> Result<Vec<String>, Strin
         // close --self reads one row: the others' git, gh and transcript reads cost a minute (54 rows).
         let mut send = |text: &str| {
             text.lines()
-                .filter(|l| cfg.close_self.is_empty() || l.contains(cfg.close_self))
+                .filter(|l| wanted(cfg.close_self, l))
                 .for_each(&mut *send)
         };
         send(panel);
@@ -435,6 +435,12 @@ fn shards(ctx: &row::Ctx, panel: &str, prof: &Prof) -> Result<Vec<String>, Strin
         eprintln!("fleet-sessions: {e}");
     }
     Ok(rows)
+}
+
+/// Whether a pass builds the row of this panel `line`: every one, or with a `close_self` session only
+/// the line that names it.
+fn wanted(close_self: &str, line: &str) -> bool {
+    close_self.is_empty() || line.contains(close_self)
 }
 
 /// `build`'s row, or None, its session blind, when it panics: one row's bad input costs that row,
@@ -656,7 +662,51 @@ impl Prof {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sessions::fills::tests::pass;
     use crate::sessions::landing;
+    use fleet_base::test_util::{write, Scratch};
+
+    /// A pass's settings with every optional source empty, its caches and ledger all in `dir`.
+    pub(super) fn cfg<'a>(pass: Pass<'a>, dir: &'a Path) -> Cfg<'a> {
+        Cfg {
+            pass,
+            rules: Rules {
+                partial: "",
+                stale_hours: 24.0,
+                deploy_probes: "",
+            },
+            rule: Rule {
+                idle_min: 30,
+                stale_min: 60,
+                hung: String::new(),
+                ended: String::new(),
+            },
+            ledger: Ledger {
+                dir,
+                closed: dir,
+                nudges: dir,
+                labels: dir,
+                state: dir,
+            },
+            close_self: "",
+            conf: "",
+            finished: "",
+            tops: "",
+            kinds: "",
+            gates: "",
+            asks: "",
+            plans: "",
+            edit_re: "",
+            logs: "",
+            assess: "",
+            panel: "",
+            parked: "",
+            checkouts: ["", ""],
+            panel_secs: "",
+            shared_own: "",
+            failures: ["", ""],
+        }
+    }
 
     fn queue(lines: &[&str]) -> QueueIndex {
         let all: Vec<Value> = lines.iter().filter_map(|l| json::parse(l)).collect();
@@ -796,5 +846,64 @@ mod tests {
         let v =
             json::parse(r#"{"tags":" x ask:a1=yes ask:b2 #size/s","sessions":"hub:1"}"#).unwrap();
         assert_eq!(held_asks(&v), ["a1\thub:1", "b2\thub:1"]);
+    }
+
+    #[test]
+    fn a_close_self_pass_builds_only_the_line_that_names_its_session() {
+        assert!(wanted("", "any line"));
+        assert!(wanted("s1", r#"{"session_id":"s1"}"#));
+        assert!(!wanted("s1", r#"{"session_id":"s2"}"#));
+    }
+
+    #[test]
+    fn a_doc_ask_item_is_handed_off_once_both_its_report_and_its_ask_are_filed() {
+        let s = Scratch::new("collect-doc-asks");
+        let kinds = s.0.join("kinds.json");
+        write(
+            &kinds,
+            r#"{"research":{"exit":"doc+ask"},"code":{"exit":"pr"}}"#,
+        );
+        let all: Vec<Value> = [
+            r#"{"slug":"both","type":"research","report":"r.md","ask":"a1"}"#,
+            r#"{"slug":"no-ask","type":"research","report":"r.md","ask":""}"#,
+            r#"{"slug":"no-report","type":"research","ask":"a1"}"#,
+            r#"{"slug":"other-kind","type":"code","report":"r.md","ask":"a1"}"#,
+            r#"{"slug":"no-kind","report":"r.md","ask":"a1"}"#,
+        ]
+        .iter()
+        .filter_map(|l| json::parse(l))
+        .collect();
+        assert_eq!(all.len(), 5);
+        let got = handed_doc_asks(&kinds.to_string_lossy(), &all);
+        assert_eq!(slugs(&got.join("\n")), "both");
+        // no kinds file hands nothing off
+        assert!(handed_doc_asks(&s.0.join("none").to_string_lossy(), &all).is_empty());
+    }
+
+    #[test]
+    fn a_shared_red_is_read_only_from_a_failure_ledger_that_changed_within_the_window() {
+        let s = Scratch::new("collect-shared");
+        let dir = s.0.to_string_lossy().into_owned();
+        let file = s.0.join("failures.tsv");
+        let at = clock::now() - 60;
+        let text: String = ["b1", "b2", "b3"]
+            .iter()
+            .map(|b| format!("{at}\t/w/{b}\t{b}\tT\n"))
+            .collect();
+        write(&file, &text);
+        let path = file.to_string_lossy().into_owned();
+        let c = Cfg {
+            failures: [&path, ""],
+            ..cfg(pass(&dir, ""), &s.0)
+        };
+        let rows = shared_rows(&c);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].contains("T red on 3 branches"), "{rows:?}");
+        // the same lines in a file untouched for longer than the window are not read
+        let old = std::time::SystemTime::now()
+            - std::time::Duration::from_secs(SHARED_RED_MIN as u64 * 60);
+        let ledger = std::fs::File::options().write(true).open(&file).unwrap();
+        ledger.set_modified(old).unwrap();
+        assert!(shared_rows(&c).is_empty());
     }
 }

@@ -275,12 +275,12 @@ load 'common'
   assert_equal "$(field "$(done_item s5)" end_reason)" ""
 }
 
-@test "requeue --hold puts a started item back in queued/ behind the resource, row or none, and is not a model redo (ar-613)" {
+@test "requeue --hold returns a paused item to its row and is not a model redo (ar-613, ar-12092)" {
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   printf '#!/usr/bin/env bash\necho "model-lane $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/model-lane"
   chmod +x "$SANDBOX/bin/model-lane"
   "$AQ" add --project game --running --slug forms --tags "ui" "fill the store forms" >/dev/null
-  "$AQ" set forms "lane_run=r-forms" row=game:gm-4 >/dev/null
+  "$AQ" set forms "lane_run=r-forms" row=game:gm-4 open_pr=o/game#42 >/dev/null
   run "$AQ" requeue forms --hold "../x"
   assert_failure
   run "$AQ" requeue forms
@@ -289,23 +289,39 @@ load 'common'
   run "$AQ" requeue forms --hold mac-desktop
   assert_failure; assert_output --partial "claim it"
   "$REPO_ROOT/.local/bin/agent-hold" claim mac-desktop --by other "steam forms" >/dev/null
-  # The wait is the item's own: with no board row it waits in queued/ on its hold: tag.
+  # The shared selection returns this paused item to its row with its hold, from the item's own session too.
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" requeue forms --hold mac-desktop
+  AGENT_QUEUE_ITEM=forms run "$AQ" requeue forms --hold mac-desktop
   assert_success
-  f="$(item queued forms)"
-  [ -n "$f" ] || fail "forms is not queued"
+  assert_output --partial "it waits on its board row"
+  f="$(done_item forms)"
+  [ "$(field "$f" end_reason)" = returned ]
   [ "$(field "$f" tags)" = "ui hold/mac-desktop" ]
-  [ -z "$(ls "$AGENT_QUEUE_DIR"/done/*/*-forms.md 2>/dev/null)" ] || fail "forms closed instead of waiting"
-  # No board gate, and the model is not charged a redo.
-  assert_not_called "tag --add hold/"
-  # Its row goes back to Next up: the move runs in a subshell, and its mark still reaches the row.
+  [ "$(field "$f" open_pr)" = "o/game#42" ]
+  assert_called "tag --add hold/mac-desktop gm-4"
+  # The row mark still reaches the row, and the model is not charged a redo.
   assert_called "ptask game --owner agent start gm-4"
   run grep '^model-lane' "$NOTES_FIXTURE/calls.log"
   assert_failure
+  # NEGATIVE CONTROL: a machine-filed item with no row cannot return, so it waits in queued/.
+  "$AQ" add --project game --running --slug norow "fix(menu): finish the credits page" >/dev/null
+  "$AQ" set norow row= from=auto:plans >/dev/null
+  run "$AQ" requeue norow --hold mac-desktop
+  assert_success
+  assert_output --partial "it waits in the queue"
+  [ -n "$(item queued norow)" ] || fail "norow is not queued"
+  # A board write that fails after the item closes stays an error.
+  "$AQ" add --project game --running --slug broken "fix(audio): repair the mixer" >/dev/null
+  "$AQ" set broken row=game:gm-5 from=board:game:gm-5 >/dev/null
+  printf '#!/usr/bin/env bash\necho "notes $*" >> "$NOTES_FIXTURE/calls.log"\ncase "$*" in *" tag "*) exit 1 ;; esac\n' > "$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  AGENT_QUEUE_ITEM=broken run "$AQ" requeue broken --hold mac-desktop
+  assert_failure
+  assert_output --partial "did not take its gates"
+  [ "$(field "$(done_item broken)" end_reason)" = returned ]
 }
 
-@test "requeue --hold of a hand-queued item with no board row files no row and waits in queued/ (ar-4237)" {
+@test "requeue --hold files a row for a hand item when the shared selection allows it (ar-4237, ar-12092)" {
   story_notes
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   # The row write is refused at add (a failed notes), so the item starts with none.
@@ -317,11 +333,11 @@ load 'common'
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" requeue hand --hold mac-desktop
   assert_success
-  assert_not_called "ptask level --owner agent add"
-  f="$(item queued hand)"
-  [ -n "$f" ] || fail "hand is not queued"
+  assert_called "ptask level --owner agent add"
+  assert_called "hold/mac-desktop"
+  f="$(done_item hand)"
+  [ "$(field "$f" end_reason)" = returned ]
   [ "$(field "$f" tags)" = hold/mac-desktop ]
-  [ -z "$(field "$f" row)" ] || fail "a requeue filed a row"
 }
 
 @test "one waiter per release: the best desk class starts, the rest wait behind it, desk:auth only while the human is here" {
@@ -415,14 +431,14 @@ load 'common'
   assert_failure; assert_output --partial "usage"
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" requeue forms --hold mac-desktop --class legal >/dev/null
-  assert_not_called "tag --add hold/"
-  [ "$(field "$(item queued forms)" tags)" = "hold/mac-desktop desk:legal" ]
+  assert_called "tag --add hold/mac-desktop --add desk/legal gm-9"
+  [ "$(field "$(done_item forms)" tags)" = "hold/mac-desktop desk:legal" ]
   # One class per item: a --class replaces the one it had.
   "$AQ" add --project game --running --slug legal --tags desk:legal "sign the terms" >/dev/null
   "$AQ" set legal row=game:gm-8 >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" requeue legal --hold mac-desktop --class auth >/dev/null
-  [ "$(field "$(item queued legal)" tags)" = "hold/mac-desktop desk:auth" ]
+  [ "$(field "$(done_item legal)" tags)" = "hold/mac-desktop desk:auth" ]
 }
 
 # ar-900: reap failed a live item on one agent-panel read, and the shepherd had to mv its file back by hand.
@@ -532,22 +548,28 @@ notes ptask game --owner agent run gm-8"
   # that item to queued with its work instead of filing a new one.
   printf '{"rows":[{"project":"game","id":"gm-9","state":"open","tags_cased":["after/gm-1"]}]}' > "$NOTES_FIXTURE/board.json"
   "$AQ" add --project game --running --slug held "fix the look" >/dev/null
-  "$AQ" set held "row=game:gm-9" "pr=o/game#4" "branch=agent-1-look" "session=lab:game-agent-1" >/dev/null
+  mkdir -p "$AGENT_ASK_ROOT/game"
+  printf 'id: d1\nstatus: pending\noptions: approve|hold\n' > "$AGENT_ASK_ROOT/game/d1.md"
+  printf 'id: d2\nstatus: pending\noptions: approve|hold\n' > "$AGENT_ASK_ROOT/game/d2.md"
+  "$AQ" set held "row=game:gm-9" "pr=o/game#4" "branch=agent-1-look" "session=lab:game-agent-1" "tags=ask/d1/approve ask/d2/approve" >/dev/null
   "$AQ" return held --class hand --why "held in the queue (after gm-1): it waits on its board row" >/dev/null
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-held.md)" end_reason)" = returned ] || fail "the return did not close it returned"
   # By hand, --queue takes a row behind any gate once every gate clears, an ask or not; one still waiting is refused.
   run "$AQ" reopen held --queue
   assert_failure; assert_output --partial "behind gates that still wait"
   # The promote: the row's item comes back, PR and branch kept, the return's stamps off, the row started.
+  # A cancelled ask's gate comes off it, or its next pass returns it again (ar-12762); a pending ask's stays.
+  sed -i 's/^status: pending$/status: cancelled/' "$AGENT_ASK_ROOT/game/d1.md"
   : > "$NOTES_FIXTURE/calls.log"
   run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 "$AQ" add --project game --priority high --tags look --from board:game:gm-9 --slug gm-9 "fix the look"
   assert_success
   assert_output --partial "held: done -> queued (reopened, was returned)"
   assert_output --partial "queued held -> $AGENT_QUEUE_DIR/queued/"
+  assert_output --partial "held: dropped ask/d1/approve, an ask gate that never releases"
   f="$(item queued held)"
   assert_equal "$(field "$f" pr) $(field "$f" branch)" "o/game#4 agent-1-look"
   # The promote's tags (an ask: one is the answer the brief reads) and priority go on it.
-  assert_equal "$(field "$f" tags) $(field "$f" priority)" "look high"
+  assert_equal "$(field "$f" tags) $(field "$f" priority)" "ask/d2/approve look high"
   for k in status finished end_reason cancelled_by cancel_why session; do
     [ -z "$(field "$f" "$k")" ] || fail "$k: survived the reopen"
   done

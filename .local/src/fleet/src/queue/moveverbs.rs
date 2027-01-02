@@ -26,6 +26,7 @@ use super::{
     cli, closerows, gate, handplan, hold, outcome, owners, phaseresolve, plantick, redclose, store,
     story, takes, writers,
 };
+use crate::queue_item::Item;
 use crate::requeue::REQUEUE_DROPS;
 use crate::store::set::{pair, write_header, Pair};
 use fleet_base::call::{Call, EX_TEMPFAIL};
@@ -38,7 +39,7 @@ use std::process::{Command, Stdio};
 const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state] [--plan file]";
 /// The exit of a move whose `--if` state no longer holds: the caller read the item a moment ago, and it
 /// moved on since.
-const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers read
+pub(super) const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract the callers of move --if and drop --if read
 /// A store op's exit as the wrapper's store_rc ended the verb: a busy lock keeps its 75, any other is 1.
 pub(super) fn fatal(rc: i32) -> i32 {
     if rc == EX_TEMPFAIL {
@@ -117,6 +118,14 @@ impl Ends {
             returns: list("RETURN_CLASSES"),
             land_stops: list("LAND_STOPS"),
         }
+    }
+
+    /// The lists of this checkout, for a reader with no queue `Setting`.
+    pub(crate) fn local() -> Result<Ends, String> {
+        let p = fleet_base::checkout::local()?.join("lib/end-reasons.conf");
+        std::fs::read_to_string(&p)
+            .map(|t| Ends::parse(&t))
+            .map_err(|e| format!("cannot read {}: {e}", p.display()))
     }
 
     pub(super) fn read(s: &Setting) -> Result<Ends, i32> {
@@ -232,7 +241,7 @@ pub(super) fn start_held(
                 && j.rows == gate::taken_keys(&f.to_string_lossy()) =>
         {
             j.refused.clone().or_else(|| {
-                let mine = owners::Item::read("queued", f)?;
+                let mine = Item::read("queued", f)?;
                 let why = owners::row_wait(&owners::active_items(dir), &mine)?;
                 Some(format!("{} waits: {why}", mine.slug))
             })

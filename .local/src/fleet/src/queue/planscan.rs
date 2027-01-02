@@ -4,6 +4,8 @@
 
 use super::{closerows, owners, plan, store, story};
 use crate::plans;
+use crate::queue_item::Item;
+use crate::queue_item::Label;
 use fleet_base::json::Value;
 use std::collections::HashMap;
 use std::fs;
@@ -77,7 +79,7 @@ fn other_file(rest: &str, plan: &str) -> bool {
 #[derive(Debug, PartialEq)]
 pub(super) struct Landed {
     pub plan: String,
-    pub n: plan::Label,
+    pub n: Label,
     pub slug: String,
     /// The plan's lines carry other rows' ids and not its own, so this is the number it was filed with: add --plan
     /// still counts it landed, the close's tick leaves that line's box alone (row_phases).
@@ -209,7 +211,7 @@ fn rows_of(rec: &Rec, lists: &mut Lists) -> Vec<Landed> {
                 .collect()
         });
         for (p, kept) in phases {
-            let Some(n) = plan::Label::parse(&p) else {
+            let Some(n) = Label::parse(&p) else {
                 continue;
             };
             out.push(Landed {
@@ -239,7 +241,7 @@ pub(super) fn landed_by(text: &str) -> Vec<Landed> {
         .filter(|l| !l.kept)
         .map(|mut l| {
             if let Some((canon, n)) = plans::pointer(&l.plan, &home) {
-                (l.plan, l.n) = (realpath_m(&canon), plan::Label::num(n));
+                (l.plan, l.n) = (realpath_m(&canon), Label::num(n));
             }
             l
         })
@@ -271,7 +273,7 @@ fn landed_on(dir: &Path, plan: &str) -> Vec<Landed> {
 }
 
 /// plan_landed: `(phase, slug)` of each phase another item landed on `plan`, oldest file first.
-pub(super) fn plan_landed(dir: &Path, plan: &str) -> Vec<(plan::Label, String)> {
+pub(super) fn plan_landed(dir: &Path, plan: &str) -> Vec<(Label, String)> {
     landed_on(dir, plan)
         .into_iter()
         .map(|l| (l.n, l.slug))
@@ -331,8 +333,14 @@ pub(super) fn taken_mark(closes: &[&str]) -> String {
     }
 }
 
-fn is_mark(l: &str) -> bool {
+pub(super) fn is_mark(l: &str) -> bool {
     l.trim().starts_with(TAKEN_MARK)
+}
+
+/// A row's detail lines as its own words and the phase brief on it: apart after the last mark line, and with
+/// no mark all of them are the brief's.
+pub(super) fn split_taken(lines: &[String]) -> (&[String], &[String]) {
+    lines.split_at(lines.iter().rposition(|l| is_mark(l)).map_or(0, |i| i + 1))
 }
 
 /// The rows (space-separated ids) the last mark line in `task` says its phase closes, empty with none.
@@ -401,7 +409,7 @@ pub(super) fn brief_at(d: &str) -> Option<(String, &str)> {
         let mut end = 0;
         loop {
             let t = &r[end..];
-            let dg = plan::Label::len_at_start(t);
+            let dg = Label::len_at_start(t);
             if dg == 0 {
                 break;
             }
@@ -532,9 +540,9 @@ fn rows_for<'a>(
             continue;
         }
         let tags: Vec<String> = r.at("tags").items().iter().map(|t| t.text()).collect();
-        let holder = owners::Item {
+        let holder = Item {
             task: details_text(r),
-            ..owners::Item::default()
+            ..Item::default()
         };
         let d = &holder.task;
         let filed = if holder.names_plan(plan) {
