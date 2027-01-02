@@ -36,18 +36,40 @@ impl Ledger {
         )
     }
 
-    /// The ledger name and base branch of `repo`: a GitHub repo as listed, a Forgejo one as
-    /// `forgejo:owner/repo` (the name pr_ci uses), `prs-only` for a repo listed for its PRs alone
-    /// (a work or client repo whose runs the ledger never reads), else the repo and main.
+    /// The listed Forgejo repo that `repo` names as `host/owner/repo`, the form an item's `pr:`
+    /// records.
+    fn hosted(&self, repo: &str) -> Option<&Value> {
+        self.0.iter().flatten().find(|r| {
+            r.at("forge").as_str() == Some("forgejo")
+                && r.at("host").as_str().is_some_and(|host| {
+                    format!("{host}/{}", r.at("repo").text()).eq_ignore_ascii_case(repo)
+                })
+        })
+    }
+
+    /// `repo` as a checkout's remote names it (`origin_repo`): lowercased, a listed Forgejo host
+    /// dropped.
+    fn slug(&self, repo: &str) -> String {
+        self.hosted(repo)
+            .map_or(repo.to_string(), |r| r.at("repo").text())
+            .to_lowercase()
+    }
+
+    /// The ledger name and base branch of `repo`: a GitHub repo as listed, a Forgejo one, with its
+    /// host or without, as `forgejo:owner/repo` (the name pr_ci uses), `prs-only` for a repo listed
+    /// for its PRs alone (a work or client repo whose runs the ledger never reads), else the repo
+    /// and main.
     pub fn name(&self, repo: &str) -> (String, String) {
-        let want = repo.to_lowercase();
+        let want = self.slug(repo);
         let on = |forge: &str| {
             self.0.iter().flatten().find(|r| {
                 r.at("forge").as_str() == Some(forge) && r.at("repo").text().to_lowercase() == want
             })
         };
         let base = |r: &Value| r.at("base").text();
-        if let Some(r) = on("github") {
+        if let Some(r) = self.hosted(repo) {
+            (format!("forgejo:{want}"), base(r))
+        } else if let Some(r) = on("github") {
             (r.at("repo").text(), base(r))
         } else if let Some(r) = on("forgejo") {
             (format!("forgejo:{want}"), base(r))
@@ -437,11 +459,11 @@ fn liveness_reach() -> Option<Vec<(String, String)>> {
 
 /// Each merge that changed a file of the reach in its repo; the bool is a merge whose files could
 /// not be read.
-fn reaching(near: Vec<Value>, reach: &[(String, String)]) -> (Vec<Value>, bool) {
+fn reaching(ledger: &Ledger, near: Vec<Value>, reach: &[(String, String)]) -> (Vec<Value>, bool) {
     let (mut hits, mut unread) = (Vec::new(), false);
     for m in near {
         let (repo, msha) = (m.at("repo").text(), m.at("sha").text());
-        let lc = repo.to_lowercase();
+        let lc = ledger.slug(&repo);
         let want: BTreeSet<&str> = reach
             .iter()
             .filter(|(r, _)| *r == lc)
@@ -494,7 +516,7 @@ pub fn reds(
         }
     }
     let hold_s = (conf::whole("HOLD_HOURS").unwrap_or(24) * 3600) as f64;
-    let (mut out, mut unread) = liveness_hold(now, watch, &merges, hold_s);
+    let (mut out, mut unread) = liveness_hold(ledger, now, watch, &merges, hold_s);
     let stale = conf::get("MAIN_STALE_HOURS")
         .trim()
         .parse::<f64>()
@@ -511,6 +533,7 @@ pub fn reds(
 /// The fleet-liveness record, when it is tripped and a cleanup merge near its trip could reach a
 /// runner its probe names; the bool is true when a read failed.
 fn liveness_hold(
+    ledger: &Ledger,
     now: i64,
     watch: Option<&triage::WatchReds>,
     merges: &[Value],
@@ -537,7 +560,7 @@ fn liveness_hold(
         unread = true;
         Vec::new()
     });
-    let (hits, u) = reaching(near, &reach);
+    let (hits, u) = reaching(ledger, near, &reach);
     let out = if hits.is_empty() {
         Vec::new()
     } else {
@@ -597,6 +620,30 @@ fn repo_holds(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_forgejo_repo_is_named_alike_by_its_slug_and_by_its_host_form() {
+        let list = r#"[{"forge":"github","repo":"O/mirror","base":"main","host":null},
+            {"forge":"github","repo":"O/both","base":"main","host":null},
+            {"forge":"forgejo","repo":"O/both","base":"trunk","host":"git.example.test"},
+            {"forge":"forgejo","repo":"O/R","base":"master","host":"git.example.test"}]"#;
+        let Some(Value::Arr(rows)) = json::parse(list) else {
+            panic!("the fixture is a list")
+        };
+        let ledger = Ledger(Some(rows));
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        for repo in ["o/r", "git.example.test/o/r", "Git.Example.test/O/R"] {
+            assert_eq!(ledger.name(repo), pair("forgejo:o/r", "master"), "{repo}");
+        }
+        // a host names the Forgejo repo even where GitHub has one of the same slug
+        let both = ledger.name("git.example.test/o/both");
+        assert_eq!(both, pair("forgejo:o/both", "trunk"));
+        assert_eq!(ledger.slug("Git.Example.test/O/R"), "o/r");
+        // NEGATIVE CONTROL: another host's repo, or a GitHub repo under a host, is not listed
+        for repo in ["git.other.test/o/r", "git.example.test/o/mirror"] {
+            assert_eq!(ledger.name(repo), pair(repo, "main"), "{repo}");
+        }
+    }
 
     #[test]
     fn join_slugs_are_the_ledgers_repos_and_the_ones_the_items_name() {
