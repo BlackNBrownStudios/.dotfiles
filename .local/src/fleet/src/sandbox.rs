@@ -311,16 +311,63 @@ pub fn claude_refusal() -> Option<String> {
     missing.map(|b| format!("{b} is not installed, and claude's sandbox needs it"))
 }
 
+/// The settings files a sandboxed claude lane loads beside its --settings: not the user's. claude
+/// adds each Edit() allow rule it loads to what the sandboxed shell may write, and the user's file
+/// allows Edit everywhere.
+pub const CLAUDE_SOURCES: &str = "project,local";
+
+/// What a lane keeps of the user settings [`CLAUDE_SOURCES`] leaves out: the hooks, the env, the
+/// consent a bypass start needs, and, apart, the deny rules. Nothing that grants.
+fn user_settings() -> (Value, Vec<String>) {
+    let dir = env_set("CLAUDE_CONFIG_DIR").unwrap_or_else(|| format!("{}/.claude", home_dir()));
+    let user = parse(&format!("{dir}/settings.json"))
+        .ok()
+        .flatten()
+        .unwrap_or(Value::Null);
+    let mut kept = Value::Obj(vec![]);
+    for key in ["hooks", "env", "skipDangerousModePermissionPrompt"] {
+        if !matches!(user.at(key), Value::Null) {
+            kept.put(key, user.at(key).clone());
+        }
+    }
+    (kept, str_list(user.at("permissions").at("deny")))
+}
+
+/// Whether `dir` (a denyRead path) is `path` or holds it, as written or by what the two resolve to.
+fn covers(dir: &str, path: &str) -> bool {
+    let (dir, path) = (Path::new(dir), Path::new(path));
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    path.starts_with(dir) || real(path).starts_with(real(dir))
+}
+
 /// The --settings JSON for claude: the profile, with the switches that make it a hard gate forced
 /// on, and the git paths of `cwd` writable except those that would run code. The sandbox confines
 /// Bash only, so the in-process tools get the same bounds as permission settings: writes outside
 /// allowWrite are refused (blockWritesOutsideWorkingDirectories plus additionalDirectories), each
 /// denyWrite path is an Edit() deny, each denyRead path a Read() and Edit() deny. Rule paths: ~/
 /// passes through; an absolute path takes the // prefix rules need.
-pub fn claude_settings(profile: &Value, cwd: &Path) -> Value {
-    let (writes, denies) = git_paths(cwd);
+///
+/// A denyRead path that holds a path the lane keeps (its cwd, allowWrite, allowRead) cannot be a
+/// rule, since no rule carves an exception out of a deny. The lane then reads by allow-list: the
+/// shell gets those paths back through allowRead, and blockReadsOutsideWorkingDirectories holds
+/// every tool to the working directories. It also refuses a command that names a path outside them,
+/// so a directory in the profile's allowRead is made one, and denied for writing, since a working
+/// directory is writable; a file there is for what a command runs or opens itself. Err from a linked
+/// worktree: under that key claude makes the shared git dir writable whole, which [`Git::writes`]
+/// never allows.
+///
+/// A hidden /tmp would take the proxy's sockets and claude's own files with it, so the lane's temp
+/// dir is then `.tmp` in the cwd, made here.
+pub fn claude_settings(profile: &Value, cwd: &Path) -> Result<Value, String> {
+    let git = Git::at(cwd);
+    let (writes, denies) = git
+        .as_ref()
+        .map_or_else(Default::default, |g| (g.writes(), g.denies()));
     let home = home_dir();
-    let mut s = profile.clone();
+    let (mut s, user_deny) = user_settings();
+    for (key, v) in profile.entries() {
+        s.put(key, v.clone());
+    }
     let sandbox = child(&mut s, "sandbox");
     sandbox.put("enabled", Value::Bool(true));
     sandbox.put("failIfUnavailable", Value::Bool(true));
@@ -328,20 +375,55 @@ pub fn claude_settings(profile: &Value, cwd: &Path) -> Value {
     child(sandbox, "network").put("strictAllowlist", Value::Bool(true));
     let fs = child(sandbox, "filesystem");
     let allow_write = [str_list(fs.at("allowWrite")), writes].concat();
-    let deny_write = [str_list(fs.at("denyWrite")), denies].concat();
-    let deny_read = str_list(fs.at("denyRead"));
+    let mut deny_write = [str_list(fs.at("denyWrite")), denies].concat();
+    let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    let allow_read = [
+        vec![cwd.display().to_string()],
+        allow_write.clone(),
+        str_list(fs.at("allowRead")),
+    ]
+    .concat();
+    let kept: Vec<String> = allow_read.iter().map(|p| expand(p, &home)).collect();
+    let hidden = str_list(fs.at("denyRead"));
+    let no_tmp = hidden.iter().any(|d| covers(&expand(d, &home), "/tmp"));
+    let (masks, deny_read): (Vec<String>, Vec<String>) = hidden
+        .into_iter()
+        .partition(|d| kept.iter().any(|p| covers(&expand(d, &home), p)));
+    let masked = !masks.is_empty();
+    if masked && git.is_some_and(|g| g.linked.is_some()) {
+        return Err(format!(
+            "it hides {}, which holds paths the lane keeps, and from a linked worktree claude would then open the shared git dir for writing. Start the lane from a directory of its own",
+            masks.join(" ")
+        ));
+    }
+    let mut dirs: Vec<String> = allow_write.iter().map(|p| expand(p, &home)).collect();
+    if masked {
+        let read_dirs = str_list(fs.at("allowRead"))
+            .iter()
+            .map(|p| expand(p, &home).trim_end_matches('/').to_string())
+            .filter(|p| Path::new(p).is_dir())
+            .collect::<Vec<_>>();
+        dirs.extend(read_dirs.clone());
+        deny_write.extend(read_dirs);
+        fs.put("allowRead", arr(allow_read));
+    }
     fs.put("allowWrite", arr(allow_write.clone()));
     fs.put("denyWrite", arr(deny_write.clone()));
 
-    let rule = |p: &str| match p.starts_with('/') {
-        true => format!("/{p}"),
-        false => p.to_string(),
+    let rule = |p: &str| {
+        let p = p.trim_end_matches('/');
+        match p.starts_with('~') {
+            true => p.to_string(),
+            false => format!("/{p}"),
+        }
     };
     let permissions = child(&mut s, "permissions");
     permissions.put("blockWritesOutsideWorkingDirectories", Value::Bool(true));
-    let dirs = allow_write.iter().map(|p| expand(p, &home)).collect();
+    if masked {
+        permissions.put("blockReadsOutsideWorkingDirectories", Value::Bool(true));
+    }
     permissions.put("additionalDirectories", arr(dirs));
-    let mut deny = str_list(permissions.at("deny"));
+    let mut deny = [user_deny, str_list(permissions.at("deny"))].concat();
     for p in deny_read.iter().map(|p| rule(p)) {
         for tool in ["Read", "Edit"] {
             deny.extend([format!("{tool}({p})"), format!("{tool}({p}/**)")]);
@@ -351,7 +433,16 @@ pub fn claude_settings(profile: &Value, cwd: &Path) -> Value {
         deny.extend([format!("Edit({p})"), format!("Edit({p}/**)")]);
     }
     permissions.put("deny", arr(deny));
-    s
+    if no_tmp {
+        let tmp = cwd.join(".tmp");
+        std::fs::create_dir_all(&tmp)
+            .map_err(|e| format!("it hides /tmp, and {} cannot be made: {e}", tmp.display()))?;
+        let env = child(&mut s, "env");
+        for key in ["TMPDIR", "CLAUDE_CODE_TMPDIR"] {
+            env.put(key, Value::Str(tmp.display().to_string()));
+        }
+    }
+    Ok(s)
 }
 
 /// Why codex cannot hold `profile`: codex confines writes only, so a profile that also hides paths
