@@ -502,11 +502,6 @@ pub struct ReleaseOpts<'a> {
 /// [`NO_PLANNED_ROWS`] and the sheet stays open where it is.
 pub fn release(p: &Profile, log: &Logger, name: &str, opts: &ReleaseOpts) -> Result<()> {
     let _lock = p.lock(crate::project_tasks::LOCK)?;
-    close_version(p, log, name, opts)
-}
-
-/// [`release`] under the sheet lock: every read and save below is one change to the sheet.
-fn close_version(p: &Profile, log: &Logger, name: &str, opts: &ReleaseOpts) -> Result<()> {
     let ReleaseOpts {
         level,
         force,
