@@ -113,7 +113,7 @@ fn body_refs<'a>(i: &Value, prs: &'a [Value]) -> impl Iterator<Item = &'a str> {
 /// or queued, and the PRs it lands as a land step, but for those it only waits for the merge of (`awaits`). A validate item lands the PR it reviews on a pass
 /// (agent-land --verdict), so a live one owns the PR its author's agent-land handed over by exit 5 (ar-9842); in
 /// any other state its `review_pr:` owns nothing, since nobody will run it.
-fn item_refs(i: &Value) -> Vec<String> {
+pub(crate) fn item_refs(i: &Value) -> Vec<String> {
     let fields: &[&str] = if live(i) {
         &["pr", "open_pr", "review_pr"]
     } else {
@@ -204,7 +204,7 @@ fn human_merges(i: &Value) -> bool {
 
 /// What a parked item waits on besides an agent, onto its owner: the approval ask dispatch files for it
 /// (merge_ask, `<id> <head>`), the pending approval ask filed for a review
-/// item (native/prs.rs asked), the agent-hold in force a hold: tag of one names (native/prs.rs held), and
+/// or running item (native/prs.rs approval_asks: `approval_ask`), the agent-hold in force a hold: tag of one names (native/prs.rs held), and
 /// the returned item a keeper keeps the PR mergeable for (`keeps`, fleet-dispatch adopt.rs).
 fn waits_on(i: &Value, back: &HashSet<&str>, who: &mut Value) {
     if !fleet_base::json::field(i, "merge_ask").is_empty() {
@@ -213,7 +213,7 @@ fn waits_on(i: &Value, back: &HashSet<&str>, who: &mut Value) {
     if back.contains(fleet_base::json::field(i, "keeps")) {
         who.put("keeps", i.at("keeps").clone());
     }
-    for k in ["asked", "held"] {
+    for k in ["approval_ask", "held"] {
         if let Value::Str(_) = i.at(k) {
             who.put(k, i.at(k).clone());
         }
@@ -245,7 +245,7 @@ fn ran_h(p: &Value, t: i64) -> Value {
 /// item the human merges, with the merge ask dispatch filed for it (`merge_ask: <id>
 /// <head>`), waits on the human, not an agent (ar-11823: #6855, auth-pr, read stranded 9 days while ask
 /// lJByYs sat parked with them); with no ask recorded nobody was asked, so it stays stranded. So does a
-/// review item a pending approval ask was filed for (`asked`, as agent-land's protected-file gate files one: ar-11823,
+/// review item a pending approval ask was filed for (`approval_ask`, as agent-land's protected-file gate files one: ar-11823,
 /// home-config#2736 waiting on ask HXlnO2). So does a review item a hold: tag holds (`held`): dispatch
 /// leaves its PR parked until the hold frees (ar-12197). So does a keeper (`keeps`): its green PR waits
 /// for the returned item it keeps to land it from its row (ar-12812).
@@ -253,10 +253,23 @@ fn orphan(p: &Value) -> bool {
     let o = p.at("owner");
     let merges = *o.at("human_merges") == Value::Bool(true) && *o.at("merge_ask") != Value::Null;
     let asked = merges
-        || ["asked", "held", "keeps"]
+        || ["approval_ask", "held", "keeps"]
             .iter()
             .any(|k| *o.at(k) != Value::Null);
     *o == Value::Null || o.at("state").as_str() == Some("review") && !asked
+}
+
+/// A green PR whose running item has not landed it past blocked_h is stuck too: a live item is no
+/// proof of progress. On 2026-12-15, 30 such PRs sat 1 to 6 days after a forge outage while every
+/// watch read their running item as the owner at work. One the human merges waits on them, and so
+/// does one whose merge waits on a pending approval ask (ar-12281: .dotfiles#7521 and
+/// .dotfiles-private#884 read blocked while asks N0xMTG and HGfflO waited on the human).
+fn unlanded(p: &Value, checks: Option<&str>, state: &str, t: i64, b: &Value) -> bool {
+    checks == Some("SUCCESS")
+        && state == "running"
+        && *p.at("owner").at("human_merges") != Value::Bool(true)
+        && *p.at("owner").at("approval_ask") == Value::Null
+        && json::cmp(&ran_h(p, t), b.at("blocked_h")) != Ordering::Less
 }
 
 /// One open PR with its idle hours, owner and class: mirror, off, aged, stranded, blocked or none.
@@ -283,13 +296,7 @@ fn class_pr(
     let orphan = !enqueued && orphan(&p);
     let worked = worked(&p);
     let checks = p.at("checks").as_str();
-    // A green PR whose running item has not landed it past blocked_h is stuck too: a live item is no
-    // proof of progress. On 2026-12-15, 30 such PRs sat 1 to 6 days after a forge outage while every
-    // watch read their running item as the owner at work. One the human merges waits on them.
-    let unlanded = checks == Some("SUCCESS")
-        && state == "running"
-        && *p.at("owner").at("human_merges") != Value::Bool(true)
-        && json::cmp(&ran_h(&p, t), b.at("blocked_h")) != Ordering::Less;
+    let unlanded = unlanded(&p, checks, state, t, b);
     // A PR in GitHub's merge queue is landing with no session, whatever its item or head's rollup
     // reads: #6074 sat at queue position 1 with its running item's session ended and was classed
     // blocked (ar-10350).
@@ -556,6 +563,41 @@ mod tests {
     }
 
     #[test]
+    fn a_green_pr_its_running_item_holds_on_an_approval_ask_is_not_blocked() {
+        let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#;
+        let class = |items: &str, at: i64| {
+            let r = PrsIn {
+                prs: vals(pr),
+                items: vals(items),
+                branches: Vec::new(),
+                lim: one("{}"),
+                off: Vec::new(),
+                forgejo: Vec::new(),
+                mergeable: Vec::new(),
+            };
+            prs(at, &r).unwrap().at("prs").items()[0]
+                .at("class")
+                .clone()
+        };
+        // a running item whose merge waits on a pending approval ask waits on the human (ar-12281)
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"running","pr":"o/a#1","approval_ask":"HGfflO"}"#,
+                1_796_688_000
+            ),
+            Value::Str("none".into())
+        );
+        // the item's own asked: (the day a human asked for its row) is no pending ask
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"running","pr":"o/a#1","asked":"2026-12-31"}"#,
+                1_796_688_000
+            ),
+            Value::Str("blocked".into())
+        );
+    }
+
+    #[test]
     fn a_returned_item_owns_its_pr_while_its_row_waits() {
         // idle 48h at as_of, green: past idle_h
         let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#;
@@ -646,7 +688,18 @@ mod tests {
         );
         // a review item a pending approval ask was filed for (agent-land's protected-file gate) waits on its answer
         assert_eq!(
-            class(r#"{"slug":"i","state":"review","pr":"o/a#1","asked":"HXlnO2"}"#),
+            class(r#"{"slug":"i","state":"review","pr":"o/a#1","approval_ask":"HXlnO2"}"#),
+            Value::Str("none".into())
+        );
+        // NEGATIVE CONTROL (ar-12281): an item's own asked: is the day a human asked for the row, no ask
+        assert_eq!(
+            class(r#"{"slug":"i","state":"review","pr":"o/a#1","asked":"2026-12-31"}"#),
+            Value::Str("stranded".into())
+        );
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"review","pr":"o/a#1","asked":"2026-12-31","approval_ask":"N0xMTG"}"#
+            ),
             Value::Str("none".into())
         );
         // a review item a hold tag holds waits on that hold, which dispatch's parked-PR owner honours (ar-12197)

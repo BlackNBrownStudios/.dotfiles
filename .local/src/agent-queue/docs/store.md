@@ -64,13 +64,15 @@ Pick the rule by how the file is written: `union` appended to, `derived` regener
 The `item` driver's full order, including requeues, two moves to one state and the append-only `sessions:` and `landed_by:` lists, is the module comment and tests of `merge_item.rs` and `twins.rs`. After the text merge, store-sync settles what git leaves conflicted on its own:
 
 - An item one host closed while another moved it to another open state keeps the closed copy whole (`settle_closes` in `settle.rs`).
-- An item both hosts moved where git paired only one move goes to the furthest state, done > review > running > queued (`move_winner`). A move back toward queued, or two copies in one state, still conflicts.
+- An item both hosts moved where git paired only one move goes to the furthest state, done > review > running > queued (`move_winner`). So does a closed item two hosts reopened to different states, with both sides' edits and the run's own headers kept (ar-13548). A move back toward queued, or two copies in one state, still conflicts.
 - An item one host requeued after the other host's run started stays in `queued/` (`keep_requeues` in `twins.rs`).
 - A close kept over an open copy is written to the chain record (`record_kept_closes`), so fleet-bench does not count the dropped move as pipeline drift.
 
 ## Kept out of the store
 
 `dispatch/panes/`, `compact/` and `spin-down/` are in the store's `.gitignore`: each names a pane or transcript on this machine only. Untracking a path is a commit on every peer before they next merge (`git rm -r --cached <dir>` plus the same `.gitignore` line), or each peer's adds meet the other's deletes as conflicts.
+
+A git checkout under the store (a worktree or a clone) is never committed: no peer holds the commit its gitlink would name. The commit step (`.local/src/fleet/src/store_sync/stage.rs`) leaves it on disk, takes out a gitlink a past sync committed, and logs `WARN: <path> is a nested git checkout, left out of the store`. It does not count as a change, so a background sync of an otherwise clean store still does nothing. Files at that path sync again once the checkout is gone.
 
 ## sync.log and the watch
 

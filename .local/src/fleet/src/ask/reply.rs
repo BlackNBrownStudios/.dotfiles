@@ -70,6 +70,30 @@ fn bare_yes(msg: &str) -> bool {
     !msg.contains('?') && words_only(msg, YES_WORDS, YES_FILLER)
 }
 
+/// The words that turn the rest of their clause from a go into an instruction or a question: "only show me
+/// what I have to answer", "dont do it". After the go they turn nothing: "do what you can, only ask me the rest".
+const GO_ENDS: &str =
+    "no not dont don nope nah never wait hold stop cancel only show need needs what whats";
+
+/// Whether a message says go: some clause has an approval word, or "answer" ("answer these and show me what
+/// is left"), with no [`GO_ENDS`] word before it. One that does not and names no option ("only show me the
+/// ones that need me") is no yes to a pile of asks, so the relay proof reads it for one at most.
+pub fn says_go(msg: &str) -> bool {
+    let go = |w: &str| {
+        let mut yes = YES_WORDS.split_whitespace().chain(["answer"]);
+        yes.any(|g| near(w, g))
+    };
+    let ends = |w: &str| GO_ENDS.split_whitespace().any(|e| e == w);
+    msg.split(['.', ',', ';', ':', '!', '?', '\n'])
+        .any(|clause| {
+            let ws = words(clause);
+            let first = ws.iter().position(|w| ends(w) || go(w));
+            // "do not go": a do right before such a word belongs to it.
+            let undone = |i: usize| ws[i] == "do" && ws.get(i + 1).is_some_and(|w| ends(w));
+            first.is_some_and(|i| !ends(&ws[i]) && !undone(i))
+        })
+}
+
 /// The words of a text: lower case, apostrophes dropped, split at every other character that is
 /// not a letter or digit.
 fn words(text: &str) -> Vec<String> {
@@ -265,6 +289,35 @@ pub fn quote_picks(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_go_is_an_approval_or_answer_word_typos_included() {
+        for m in [
+            "go off your recs",
+            "lets go off yorue rec for these",
+            "all reast can yog off you redc",
+            "answer thes eand show me whats left",
+            "ok do what can be done only ask me the human specific ones",
+            "no more questions, go ahead",
+            "yes",
+        ] {
+            assert!(says_go(m), "{m}");
+        }
+        // What one session read as a yes to about 100 asks on 2027-01-02 (ar-13537).
+        for m in [
+            "only show me the sonse tha ned me",
+            "i told YOu TOD ONLY SHOW ME THEONES IYOU END ME FOR",
+            "GET IT TO ONLY HAT NEEDS ME",
+            "only show me what I have to answer",
+            "show me the ones I need to go through",
+            "don't do it",
+            "no, do not go",
+            "do not merge those",
+            "",
+        ] {
+            assert!(!says_go(m), "{m}");
+        }
+    }
 
     #[test]
     fn not_an_answer_is_a_slash_command_a_question_or_a_question_lead() {

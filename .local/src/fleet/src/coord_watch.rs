@@ -18,6 +18,8 @@
 //! workstation's coordinator slept until 16:45, ar-7518). The feed also carries each intake-ledger
 //! line a pull brought in, so a peer's triage filing a coordinator's outbox line reaches it too
 //! (ar-10400), and each dispatch, promote or land step a peer wrote (ar-10587).
+//! A merge GitHub made wakes it before its lander records one: reap writes a `pr-merged` line when it
+//! first reads a review item's PR as MERGED (dispatch/merged_wake.rs, ar-12697).
 //!
 //! A cursor (the ts of the last event read) makes each re-arm replay what landed while unarmed.
 //! Follow mode also writes `session-<CLAUDE_CODE_SESSION_ID>.pid` (its pid and the plan) while it
@@ -713,6 +715,21 @@ mod tests {
             None
         );
         assert_eq!(judge("123", &t, &w, ""), None);
+    }
+
+    #[test]
+    fn a_merge_reap_read_wakes_the_coordinator_with_no_lander_record() {
+        // dispatch/merged_wake.rs's event: stage dispatch, by fleet-dispatch, the item, its row and the PR.
+        let ev = r#"{"ts":"2","action":"pr-merged","id":"hc-2466","item":"hc-2466","pr":"o/r#7727","by":"fleet-dispatch","stage":"dispatch","text":"perf(fleet)"}"#;
+        let (t, w) = (set(&["hc-2466"]), vec!["abc12345".to_string()]);
+        assert_eq!(
+            judge(ev, &t, &w, "1").and_then(|(_, l)| l),
+            Some("pr-merged hc-2466 item=hc-2466 pr=o/r#7727 | perf(fleet)".into())
+        );
+        // A coordinator tracking only the PR is woken too.
+        assert!(judge(ev, &set(&["o/r#7727"]), &w, "1").is_some_and(|(_, l)| l.is_some()));
+        // An untracked item's merge wakes nobody.
+        assert!(judge(ev, &set(&["ar-1"]), &w, "1").is_some_and(|(_, l)| l.is_none()));
     }
 
     #[test]

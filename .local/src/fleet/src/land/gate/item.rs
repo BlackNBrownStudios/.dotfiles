@@ -75,7 +75,7 @@ pub fn record_open(c: &Ctx, sup_ref: &str) {
 /// did not clear it, or waits on a deploy: re-running agent-land once it clears closes the item and its board row. The
 /// move to done that follows rechecks it once more (queue/moveverbs.rs). It also resolves the watch of each cause the
 /// item took over (ar-9891) and rechecks ADOPT_WATCHES for an item adopt-prs filed (ar-9842), never refusing on those.
-/// A red item for a failed unit is refused while systemctl still lists the unit as failed (ar-13034).
+/// A failed unit's fix, red tag or not, is refused while systemctl still lists the unit as failed (ar-13034, ar-13566).
 /// The rules, routes and quarantines: queue/redclose.rs watch_gate, whose last line is the refusal when it exits 1. Any
 /// other exit is no verdict, so it fails naming the op rather than a blank refusal.
 // gate: al-watch-gate

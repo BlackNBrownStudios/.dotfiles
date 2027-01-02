@@ -852,6 +852,9 @@ fn new_file(env: &Env, project: &str, body: impl Fn(&str) -> String) -> Res<Path
     no("agent-ask: mktemp failed", EX_MISSING)
 }
 
+/// What a resume writes for its own ask's id, which exists only once the file is made: [`body`] fills it in.
+pub(crate) const ASK_ID: &str = "{ask}";
+
 /// The ask file's text, in the order every reader expects.
 fn body(env: &Env, p: &Post, id: &str) -> String {
     let task = if p.task.is_empty() {
@@ -879,7 +882,7 @@ fn body(env: &Env, p: &Post, id: &str) -> String {
         ("answer", String::new()),
         ("answered_at", String::new()),
         ("answered_by", String::new()),
-        ("resume", oneline(&p.resume)),
+        ("resume", oneline(&p.resume).replace(ASK_ID, id)),
         ("resumed_at", String::new()),
     ];
     for (k, v) in [

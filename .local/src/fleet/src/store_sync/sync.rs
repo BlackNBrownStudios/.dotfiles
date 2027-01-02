@@ -202,9 +202,8 @@ impl Run {
 
     /// No change under the run's paths.
     fn clean(&self) -> bool {
-        let mut a = vec!["status", "--porcelain", "--"];
-        a.extend(self.paths.iter().map(String::as_str));
-        self.out(&a).unwrap_or_default().is_empty()
+        let paths: Vec<&str> = self.paths.iter().map(String::as_str).collect();
+        !super::stage::dirty(&self.ctx, &paths)
     }
 
     /// Set the clone up and commit the run's paths.

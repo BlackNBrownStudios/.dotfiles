@@ -4,10 +4,10 @@
 //! that takes the human's word for something no ask carries (agent-hold set --by human).
 
 use super::answer::{self, session_sets, BAD_BY, BY};
-use super::reply::quote_picks;
+use super::reply::{quote_picks, says_go};
 use super::sys::{self, Env, Opt, EX_NO_RUN};
 use super::{floor, session, EX_BAD_CALL, EX_MISSING};
-use agent_core::asks::named_options;
+use agent_core::asks::{self, named_options, Ask, Scope};
 use agent_core::lines::one_line;
 use fleet_base::json;
 use fleet_store::store::caller::Caller;
@@ -18,6 +18,9 @@ pub struct Hit {
     pub text: String,
     pub shown: String,
 }
+
+/// How a relay's `answer_note` marks the session's reading of words that name no option.
+const READING: &str = "the session's reading of their words as";
 
 /// Lowercase (ASCII), blanks run together, none at either end: the match the words are read by.
 fn norm(s: &str) -> String {
@@ -82,7 +85,7 @@ pub fn human_words(c: &Caller, quote: &str, since: &str) -> Result<Vec<Hit>, Str
 /// answer names one of the ask's options when it has any, and the words do not contradict it: neither the quote nor the human's whole
 /// entry names another option ("don't keep them, drop them" does not pick keep). Words that name no
 /// option ("yes, go off your recs") are the human answering in the session, which reads which
-/// option they mean. Only a pending ask, or one the
+/// option they mean (`reading_proof` bounds that). Only a pending ask, or one the
 /// judge or a hold answered, takes it.
 fn relay_proof(env: &Env, c: &Caller, id: &str, quote: &str, said: &str) -> Result<String, String> {
     let f = env.find(id).ok_or(format!("no ask '{id}'"))?;
@@ -113,7 +116,8 @@ fn relay_proof(env: &Env, c: &Caller, id: &str, quote: &str, said: &str) -> Resu
     // do it" given before the session showed it is no yes to a decision the human reserved.
     let text = format!("{} {opts}", ask.get("question"));
     let floor = floor::human_floor(env, &text, Some(&f), Some(said));
-    if floor.is_some() || super::consent::asks_for_one(&ask) {
+    let alone = floor.is_some() || super::consent::asks_for_one(&ask);
+    if alone {
         let n = norm(id);
         if !hits
             .iter()
@@ -122,11 +126,62 @@ fn relay_proof(env: &Env, c: &Caller, id: &str, quote: &str, said: &str) -> Resu
             return Err(format!("ask {id} is at the human floor: its id is in neither what the human was shown nor their words, so show it and take their yes"));
         }
     }
+    if reading {
+        reading_proof(env, c, id, quote, &hits, alone)?;
+    }
     Ok(if reading {
-        format!("the session's reading of their words as '{picked}': ")
+        format!("{READING} '{picked}': ")
     } else {
         String::new()
     })
+}
+
+/// Why the words QUOTE, which name no option of ask ID, may still be read as an answer to it. Words that
+/// say go ("go off your recs") or name the ask may, for as many asks as they cover. Any others are read for
+/// one ask, and for none that is the human's ALONE. Why: on 2027-01-02 a session recorded "only show me the
+/// ones that need me" as the human's yes to about 100 asks, merges and deletions among them (ar-13537).
+fn reading_proof(
+    env: &Env,
+    c: &Caller,
+    id: &str,
+    quote: &str,
+    hits: &[Hit],
+    alone: bool,
+) -> Result<(), String> {
+    let n = norm(id);
+    // The whole entry too: a session picks its quote, and "go" is in "only show me what I go through".
+    let goes = says_go(quote) && hits.iter().any(|h| says_go(&h.text));
+    if goes || hits.iter().any(|h| norm(&h.text).contains(&n)) {
+        return Ok(());
+    }
+    const SHOW: &str =
+        "show them each ask as an '<id> <option>' line and take their yes (or quote the words that say go)";
+    if alone {
+        return Err(format!(
+            "the words '{quote}' name no option and say no yes, and ask {id} is the human's alone: {SHOW}"
+        ));
+    }
+    let before = asks::files(&env.root, Scope::All)
+        .iter()
+        .filter_map(|f| Ask::read(f))
+        .find(|a| a.get("id") != id && a.get("relayed_by") == c.session && read_from(a, hits));
+    match before {
+        Some(a) => Err(format!(
+            "the words '{quote}' name no option and say no yes, and this session already read that message as the answer to ask {}: {SHOW}",
+            a.get("id")
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Whether the answer of ask A is a session's reading of words in one of HITS.
+fn read_from(a: &Ask, hits: &[Hit]) -> bool {
+    let words = a
+        .get("answer_note")
+        .split_once(READING)
+        .and_then(|(_, rest)| rest.split_once("': "))
+        .map(|(_, words)| norm(words));
+    words.is_some_and(|w| !w.is_empty() && hits.iter().any(|h| norm(&h.text).contains(&w)))
 }
 
 /// The option the answer `said` names and whether the session reads them (true when the quote
@@ -319,6 +374,14 @@ pub fn cli_as(env: &Env, c: &Caller, args: &[String]) -> i32 {
 /// answer is recorded, so a refused answer leaves no "relayed" note on a pending ask.
 fn relay(env: &Env, c: &Caller, id: &str, words: &[String], quote: &str) -> i32 {
     let said = oneline(&words.join(" "));
+    // Held to the end, so relays run at once each see the readings before them (`reading_proof`).
+    let _one = match agent_core::files::flock(&env.root.join(".relay.lock")) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("agent-ask: no lock to relay an answer under, so none was recorded: {e}");
+            return EX_NO_RUN;
+        }
+    };
     let note = match relay_proof(env, c, id, quote, &said) {
         Ok(n) => n,
         Err(why) => {
@@ -345,9 +408,14 @@ fn relay(env: &Env, c: &Caller, id: &str, words: &[String], quote: &str) -> i32 
     let sid = c.session.as_str();
     let note = format!(
         "relayed in session {sid}: {note}{}",
-        fleet_store::store::text::cut(quote, 300)
+        fleet_store::store::text::cut(&oneline(quote), 300)
     );
-    sys::fm_set(&f, &[("relayed_by", sid), ("answer_note", &note)]);
+    if !sys::fm_set(&f, &[("relayed_by", sid), ("answer_note", &note)]) {
+        eprintln!(
+            "agent-ask: {id} is answered, but the note of who relayed it could not be written"
+        );
+        return EX_NO_RUN;
+    }
     0
 }
 
@@ -368,6 +436,78 @@ mod tests {
         assert_eq!(h[0].shown, "ask Ab12");
         assert_eq!(hits_of(lines, "A").len(), 1);
         assert_eq!(hits_of(lines, "e").len(), 0);
+    }
+
+    #[test]
+    fn a_reading_is_matched_to_the_message_it_read() {
+        let hits = [Hit {
+            text: "Only show me the ones\nthat need me".into(),
+            shown: String::new(),
+        }];
+        let note = |n: &str| Ask::parse(&format!("id: a\nanswer_note: {n}\n"));
+        let read = |words: &str| format!("relayed in session s: {READING} 'yes': {words}");
+        assert!(read_from(
+            &note(&read("show me the ones that need me")),
+            &hits
+        ));
+        // NEGATIVE CONTROL: another message's words, and a relay that was no reading
+        assert!(!read_from(&note(&read("merge them")), &hits));
+        assert!(!read_from(&note("relayed in session s: need me"), &hits));
+    }
+
+    /// ar-13537: on 2027-01-02 one message that said no yes was recorded as the answer to about 100 asks.
+    #[test]
+    fn words_that_say_no_go_are_read_for_one_ask_and_none_the_human_alone_answers() {
+        use fleet_base::test_util::{write, Scratch};
+        let s = Scratch::new("ask-relay-reading");
+        let env = Env::for_test(s.0.join("asks"), &[]);
+        let c = Caller::parse(r#"{"kind":"human","session":"sid-r","claude":true}"#);
+        assert_eq!(c.session, "sid-r");
+        let hits = [Hit {
+            text: "only show me the sonse tha ned me".into(),
+            shown: "Asks aaaaaa and bbbbbb wait on you".into(),
+        }];
+        let read = |id: &str, quote: &str, hits: &[Hit], alone: bool| {
+            reading_proof(&env, &c, id, quote, hits, alone)
+        };
+        let said = "only show me the sonse tha ned me";
+        assert!(read("aaaaaa", said, &hits, false).is_ok());
+        let alone = read("aaaaaa", said, &hits, true).unwrap_err();
+        assert!(alone.contains("is the human's alone"), "{alone}");
+
+        let relayed = |sid: &str| {
+            let note = format!("relayed in session {sid}: {READING} 'park': {said}");
+            let ask =
+                format!("id: aaaaaa\nstatus: answered\nrelayed_by: {sid}\nanswer_note: {note}\n");
+            write(&s.0.join("asks/demo/aaaaaa.md"), &ask);
+        };
+        relayed("sid-r");
+        // another fragment of the same message is the same message
+        let twice = read("bbbbbb", "show me the sonse", &hits, false).unwrap_err();
+        assert!(twice.contains("as the answer to ask aaaaaa"), "{twice}");
+        // The same ask again is no second one.
+        assert!(read("aaaaaa", said, &hits, false).is_ok());
+
+        // NEGATIVE CONTROL: a go answers every ask it covers (ar-7270), words naming the ask answer it, and
+        // another session's reading is no reading of this message.
+        let go = [Hit {
+            text: "lets go off yorue rec for these".into(),
+            shown: String::new(),
+        }];
+        assert!(read("bbbbbb", "go off yorue rec", &go, true).is_ok());
+        let named = [Hit {
+            text: format!("{said}\nbbbbbb first one"),
+            shown: String::new(),
+        }];
+        assert!(read("bbbbbb", said, &named, true).is_ok());
+        // A go word the session cut out of an instruction is none.
+        let cut = [Hit {
+            text: "only show me the ones i need to go through".into(),
+            shown: String::new(),
+        }];
+        assert!(read("bbbbbb", "go", &cut, true).is_err());
+        relayed("sid-other");
+        assert!(read("bbbbbb", said, &hits, false).is_ok());
     }
 
     #[test]

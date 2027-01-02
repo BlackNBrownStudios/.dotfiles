@@ -1,14 +1,14 @@
-//! The unit check of red-close-check: a red item for triage's fix(unit) row (item_unit, `fix(unit): <unit> failed...`)
+//! The unit check of red-close-check: an item for triage's fix(unit) row (item_unit, `fix(unit): <unit> failed...`)
 //! closes ok only once systemctl no longer lists its unit as failed, merged: and proves_at: or not, since the cause
 //! check alone let one close while the unit still read failed (ar-13034). agent-land's watch-gate refuses on it too.
 //! The list is the one reader fleet-bench's triage reads too (failed_units.rs); one that cannot be read is said on
 //! stderr and lets the close through, as an unread cause list does.
 
-use super::{has_word, Progs, Red, Said, EX_WATCH_OPEN};
+use super::{Progs, Red, Said, EX_WATCH_OPEN};
 
-/// The unit check: a red item for a failed unit is refused while systemctl still lists the unit as failed.
+/// The unit check: an item for a failed unit is refused while systemctl still lists the unit as failed.
 pub(super) fn check(i: &Red, p: &dyn Progs, said: &mut Vec<String>) -> i32 {
-    let Some(u) = item_unit(&i.tags, &i.title) else {
+    let Some(u) = item_unit(&i.title) else {
         return 0;
     };
     match held(p, u) {
@@ -19,7 +19,7 @@ pub(super) fn check(i: &Red, p: &dyn Progs, said: &mut Vec<String>) -> i32 {
         }
         Ok(Some(why)) => {
             let slug = i.slug;
-            said.push(format!("agent-queue: {slug} is a red item for unit {u}, and done ok would say that red is gone: {why}. Start it again once its fix is live (systemctl --user start {u}) and close it once it no longer reads failed, or leave it in review (agent-queue move {slug} review) until then"));
+            said.push(format!("agent-queue: {slug} is the fix of failed unit {u}, and done ok would say that red is gone: {why}. Start it again once its fix is live (systemctl --user start {u}) and close it once it no longer reads failed, or leave it in review (agent-queue move {slug} review) until then"));
             // gate: aq-unit-close
             EX_WATCH_OPEN
         }
@@ -28,8 +28,8 @@ pub(super) fn check(i: &Red, p: &dyn Progs, said: &mut Vec<String>) -> i32 {
 
 /// watch_gate's unit check: the refusal while systemctl lists the item's unit as failed; a list that cannot be read is a
 /// note in `said`, and the landing goes on.
-pub(super) fn gate(tags: &str, title: &str, p: &dyn Progs, said: &mut Vec<Said>) -> Option<String> {
-    match held(p, item_unit(tags, title)?) {
+pub(super) fn gate(title: &str, p: &dyn Progs, said: &mut Vec<Said>) -> Option<String> {
+    match held(p, item_unit(title)?) {
         Ok(why) => why,
         Err(why) => {
             said.push(Said::Err(format!("agent-land: {why}")));
@@ -38,12 +38,10 @@ pub(super) fn gate(tags: &str, title: &str, p: &dyn Progs, said: &mut Vec<Said>)
     }
 }
 
-/// item_unit: the unit of a `red` item for triage's fix(unit) row, whose title is `fix(unit): <unit> failed...`
-/// (bench/triage.rs unit_rows), else none.
-fn item_unit<'a>(tags: &str, title: &'a str) -> Option<&'a str> {
-    if !has_word(tags, "red") {
-        return None;
-    }
+/// item_unit: the unit of an item for triage's fix(unit) row, whose title is `fix(unit): <unit> failed...`
+/// (bench/triage.rs unit_rows), else none. The title alone says so: a row promoted from the board carries no `red`
+/// tag, and one closed ok unchecked for it (ar-13044, ar-13566).
+fn item_unit(title: &str) -> Option<&str> {
     title.strip_prefix("fix(unit): ")?.split_whitespace().next()
 }
 
@@ -77,9 +75,12 @@ mod tests {
         let (rc, said) = check(&item, &failed, &no_file());
         assert_eq!(rc, EX_WATCH_OPEN);
         assert!(
-            said[0].starts_with("agent-queue: fix-w is a red item for unit git-sync-notes.service, and done ok would say that red is gone: systemctl --user still lists unit git-sync-notes.service as failed (exit-code)."),
+            said[0].starts_with("agent-queue: fix-w is the fix of failed unit git-sync-notes.service, and done ok would say that red is gone: systemctl --user still lists unit git-sync-notes.service as failed (exit-code)."),
             "{said:?}"
         );
+        // ar-13566: one promoted from the board, with no red tag, is refused the same.
+        let untagged = red("cleanup tier3", UNIT);
+        assert_eq!(check(&untagged, &failed, &no_file()), (rc, said));
         // The same item closes once the unit is off the list.
         let cleared = fake(
             &[],
@@ -92,10 +93,14 @@ mod tests {
             check(&item, &unread, &no_file()),
             (0, vec!["agent-queue: unit git-sync-notes.service not checked (systemctl --user cannot list the failed units)".to_string()])
         );
-        // NEGATIVE CONTROL: no red tag, or a red of another kind, never reads the list.
+        // NEGATIVE CONTROL: a red of another kind, or a fix that only names the unit, never reads the list.
         let quiet = fake(&[], &[("failed-units", 0, FAILED)]);
         assert_eq!(
-            check(&red("cleanup", UNIT), &quiet, &no_file()),
+            check(
+                &red("cleanup", "fix(notes): git-sync-notes.service failed"),
+                &quiet,
+                &no_file()
+            ),
             (0, vec![])
         );
         let runner = Red {
@@ -114,6 +119,7 @@ mod tests {
             why.as_deref(),
             Some("systemctl --user still lists unit git-sync-notes.service as failed (exit-code)")
         );
+        assert_eq!(gate("cleanup tier3", UNIT, "o/r#42", &failed).0, why);
         let cleared = fake(&[], &[("failed-units", 0, "")]);
         assert_eq!(gate("red", UNIT, "o/r#42", &cleared), (None, vec![]));
         let unread = fake(&[], &[("failed-units", 1, "")]);
