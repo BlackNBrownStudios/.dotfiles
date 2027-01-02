@@ -146,16 +146,6 @@ repo_of() {
   assert_equal "$(git config user.name)" kept
 }
 
-@test "store_name: a GitHub host (or none) gives owner/repo, any other host host/owner/repo, lower-cased" {
-  local h
-  for h in github.com GitHub.com ssh.github.com github.com-work ''; do
-    run store_name "$h" o/r
-    assert_output o/r
-  done
-  run store_name Git.Example.LAN o/r
-  assert_output git.example.lan/o/r
-}
-
 # checkout_fixture: $CLONE with one commit, a linked worktree $LINKED of it, a submodule $SUP/sub (its
 # own worktree $SUBWT), and a bare repo $BARE. file:// submodules are refused by default since git 2.38.1.
 checkout_fixture() {
@@ -207,55 +197,40 @@ checkout_fixture() {
   done
 }
 
-@test "is_linked_checkout: only a linked worktree, a submodule's included; no main checkout, bare repo or plain directory" {
+@test "fleet_forge repo-name reads the main checkout's name from a linked worktree" {
   checkout_fixture
-  mkdir "$BATS_TEST_TMPDIR/plain" "$CLONE/d"
-  run is_linked_checkout "$LINKED"
-  assert_success
-  run is_linked_checkout "$SUBWT"
-  assert_success
-  # NEGATIVE CONTROL: the main checkout and its subdirectory, a submodule's own checkout, a bare
-  # repo and a directory outside any repo are all rc 1.
-  for d in "$CLONE" "$CLONE/d" "$SUP/sub" "$BARE" "$BATS_TEST_TMPDIR/plain" "$BATS_TEST_TMPDIR/missing"; do
-    run is_linked_checkout "$d"
-    assert_failure
-  done
-}
-
-@test "forge_repo_name reads the main checkout's name from a linked worktree" {
-  checkout_fixture
-  run forge_repo_name "$LINKED"
+  run fleet_forge repo-name "$LINKED"
   assert_output clone
 }
 
-@test "forge_marked: the working tree's marker, or a fetched Forgejo branch's; never a GitHub remote's (hc-1694)" {
+@test "fleet_forge marked: the working tree's marker, or a fetched Forgejo branch's; never a GitHub remote's (hc-1694)" {
   local r="$BATS_TEST_TMPDIR/fm" gm=(git -c user.name=t -c user.email=t@t -c init.defaultBranch=master)
   "${gm[@]}" init -q "$r"
   git -C "$r" remote add origin https://github.com/o/r.git
   git -C "$r" remote add forgejo https://forgejo.example/o/r.git
   "${gm[@]}" -C "$r" commit -q --allow-empty -m pre
   git -C "$r" update-ref refs/remotes/origin/master HEAD
-  run forge_marked "$r"
+  run fleet_forge marked "$r"
   assert_failure
   mkdir -p "$r/.forgejo/workflows" && touch "$r/.forgejo/workflows/mirror-to-github.yaml"
   "${gm[@]}" -C "$r" add -A && "${gm[@]}" -C "$r" commit -q -m flip
-  run forge_marked "$r"
+  run fleet_forge marked "$r"
   assert_success
   git -C "$r" update-ref refs/remotes/origin/master HEAD
   "${gm[@]}" -C "$r" reset -q --hard HEAD~1
-  run forge_marked "$r"
+  run fleet_forge marked "$r"
   assert_failure
   git -C "$r" update-ref refs/remotes/forgejo/master origin/master
-  run forge_marked "$r"
+  run fleet_forge marked "$r"
   assert_success
-  run forge_marked ""
+  run fleet_forge marked ""
   assert_failure
 }
 
 @test "fleet_forge: an unbuilt fleet-forge exits 127 and names the build, never a quiet no" {
   local lib="$BATS_TEST_TMPDIR/unbuilt/.local/lib"
   mkdir -p "$lib"; cp "$REPO_ROOT/.local/lib/origin-repo.sh" "$lib/"
-  run -127 bash -c '. "$1"; forge_marked "$2"' _ "$lib/origin-repo.sh" "$CLONE"
+  run -127 bash -c '. "$1"; fleet_forge marked "$2"' _ "$lib/origin-repo.sh" "$CLONE"
   assert_output --partial 'fleet-forge is not built at'
 }
 
@@ -280,7 +255,7 @@ checkout_fixture() {
   git -C "$CLONE" remote add origin https://github.com/o/r.git
   printf 'tok\n' > "$BATS_TEST_TMPDIR/token"
   # A GitHub PR ref on a GitHub clone, then a token file, as autopull's fetch of the private repo has.
-  local ref_rc='. "$1/origin-repo.sh"; rc=0; so_forge_remote "$2" >/dev/null || rc=$?; echo "repo rc=$rc"'
+  local ref_rc='. "$1/origin-repo.sh"; rc=0; fleet_forge forge-remote "$2" >/dev/null || rc=$?; echo "repo rc=$rc"'
   local env_rc='. "$1/origin-repo.sh"; rc=0; FORGEJO_TOKEN_FILE=$3 so_forgejo_git_env || rc=$?; echo "env rc=$rc keys=${GIT_CONFIG_COUNT:-none}"'
   # NEGATIVE CONTROL: the built lib reads the clone as GitHub's (rc 1) and lists the host's helper keys
   SO_FORGEJO_HOSTS=git.example.test run bash -c "$ref_rc; $env_rc" _ "$REPO_ROOT/.local/lib" "$CLONE" "$BATS_TEST_TMPDIR/token"
@@ -289,7 +264,7 @@ checkout_fixture() {
   SO_FORGEJO_HOSTS=git.example.test run bash -c "$ref_rc; $env_rc" _ "$lib" "$CLONE" "$BATS_TEST_TMPDIR/token"
   assert_line 'repo rc=127'; assert_line 'env rc=127 keys=none'
   assert_output --partial 'fleet-forge is not built at'
-  run -127 bash -c '. "$1/origin-repo.sh"; forge_ready' _ "$lib"
+  run -127 bash -c '. "$1/origin-repo.sh"; fleet_forge hosts' _ "$lib"
   # host_creds says so and still runs git, so autopull's GitHub fetch pulls the commit that builds it
   # (NEGATIVE CONTROL: built, it runs with no warning)
   local creds='. "$1/origin-repo.sh"; gh_has_token() { return 1; }; FORGEJO_TOKEN_FILE=$2 host_creds echo ran'

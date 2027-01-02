@@ -46,35 +46,10 @@ const INFRA_TABLES = { space: "sp", machines: "m", pools: "p", runners: "r", que
 const MACHINE_TABLES = { devices: "hd", slots: "hs", running: "hr", pods: "hp", containers: "hc", processes: "hx", sessions: "ha", down: "hw", recent: "hj", alerts: "hl" };
 const POOL_TABLES = { machines: "om", waiting: "ow" };
 
-const ciRef = (x) => (x.pr ? `${x.repo}#${x.pr}` : x.branch || x.repo || "");
 const td = (cls, html) => `<td${cls ? ` class="${cls}"` : ""}>${html}</td>`;
 
-// Each table's cells by column, in the order the summary's columns come (hub_core Row::COLUMNS);
-// `l` is the row's links (tblLinks). A label's second field is its header's class.
 // hub_core::host_now::HOT_C, kept equal by its test: a sensor this hot or hotter shows amber.
 const HOT_C = 85;
-// A machine page's Running list, its CI slots from hub_core::ci (the one join the TUI and
-// fleet-bench share): each job, how long it ran against its usual; a late job (past an hour or its
-// usual p90) shows amber. The tab's Runners table is hub-core's (infra/page/ci.rs), drawn by page.js.
-const RUN_COLS = { slot: ["slot"], state: ["state"], pool: ["pool"], ran: ["ran", "n"], usual: ["usual", "n"], job: ["job"], ref: ["ref"] };
-const RUN_CELLS = {
-  slot: (r) => td("", esc(r.slot)),
-  state: (r) => td("", esc(r.state)),
-  pool: (r, l) => td("muted", tblLink(l.pool, r.pool)),
-  ran: (r) => td(`n${r.late ? " warn" : ""}`, secs(r.ran) + (r.late ? "!" : "")),
-  usual: (r) => td("n muted", secs(r.usual)),
-  job: (r) => td("wrap", esc(r.job || "-")),
-  ref: (r) => td("muted", esc(ciRef(r))),
-};
-
-// A table of the tab or of an open page: `read()` is its rows and summary, under the view keys
-// `pre`, read again with `refresh`. `empty` is said when it has no row at all.
-const infraTab = (pre, read, refresh, labels, cells, hint, empty) => tblTab({
-  tab: "infra", id: "infra-" + pre, el: "infra-main", pre, hint, state: { id: "infra-" + pre },
-  refresh, render: () => renderInfra(), table: () => read()?.table,
-  wrap: (h) => `<div data-tbl="${pre}">${h}</div>`,
-  body: () => tableRows(read(), labels, cells, empty),
-});
 // CI runs finished today: hub_core::ci::Day counts the passed, failed and cancelled runs since local
 // midnight (skipped and neutral count in none), so the tiles only draw its fields.
 // The cancelled share beside the pass rate, which leaves a cancel out; a small one reads "<1%", never 0.

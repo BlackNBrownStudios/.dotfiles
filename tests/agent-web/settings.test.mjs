@@ -447,10 +447,10 @@ test("every setting is drawn through setRow: no other file writes a setting's in
   const files = ["settings.js", "dispatch.js", "settings-live.js", "intake.js"].map((f) => [f, readFileSync(new URL(f, dir), "utf8")]);
   for (const [f, src] of files) {
     assert.doesNotMatch(src, /<(?:input|select|button)\b[^>]*data-sk=|cfold\("set:/, `${f} draws a setting's input or fold itself: draw the row with setRow`);
-    assert.doesNotMatch(src, /data-pp="\$\{esc\(/, `${f} draws a project's switch itself: use setrow.js setProj with setToggle, setSeg or setPick`);
+    assert.doesNotMatch(src, /data-pp="\$\{esc\(/, `${f} draws a project's switch itself: use setrow.js setProj with setSeg or setPick`);
   }
   // Switches and Watches are settings rows only; settings.js's one hand row is Recent changes, a log, not a setting.
-  assert.doesNotMatch(files.find(([f]) => f === "settings-live.js")[1], /<tr(?: [^>]*)?><td/, "settings-live.js builds a row by hand: draw it with setRowOf");
+  assert.doesNotMatch(files.find(([f]) => f === "settings-live.js")[1], /<tr(?: [^>]*)?><td/, "settings-live.js builds a row by hand: draw it with setRow");
   for (const gone of ["settingsItem", "settingsLocked", "settingsEditor", "settingsSchedule", "settingsHistory", "settingsSwitch", "settingsToggle", "settingsSeg", "settingsPrio", "settingsMode", "settingsLease"]) {
     assert.equal(run(`typeof ${gone}`), "undefined", `${gone} is gone`);
   }

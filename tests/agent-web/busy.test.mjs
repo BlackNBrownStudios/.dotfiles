@@ -102,9 +102,9 @@ test("Home: the sheet row's Close is pending through the read that comes before 
 
 test("Settings: a project's switch spins and locks the project's others; a setting's End, Renew lease and a mode pick spin", async () => {
   await midWrite({
-    id: "p:personal/demo:dispatch:off", lock: "p:personal/demo:intake",
+    id: "p:personal/demo:dispatch:off", lock: "p:personal/demo:intake:paused",
     start: `settingsProjectSet("personal/demo", "dispatch", "off", "p:personal/demo:dispatch:off")`,
-    draw: `setSeg("on", ["on", "backfill", "off"], setProj(${DEMO}, "dispatch"), "dispatch") + setToggle("open", ["open", "paused"], setProj(${DEMO}, "intake"), "intake")`,
+    draw: `setSeg("on", ["on", "backfill", "off"], setProj(${DEMO}, "dispatch"), "dispatch") + setSeg("open", ["open", "paused"], setProj(${DEMO}, "intake"), "intake")`,
   });
   await midWrite({
     id: "set:pace.X:end:", start: `settingsAct("pace.X", "setting-end", { target: "pace.X", from: "" }, null, "set:pace.X:end:")`,

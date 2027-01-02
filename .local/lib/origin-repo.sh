@@ -7,13 +7,12 @@
 # And the one test of which forge is a checkout's canonical one (fleet-dispatch, fleet-bench),
 # and the one way a headless runner reaches a GitHub origin (github_over_https) or a worker a Forgejo
 # one with its bot token (so_forgejo_git_env: wt; the fleet bins use git_creds::forgejo_env), both at once for one command
-# (host_creds: wt, dotfiles-autopull), the one fetch of wt and agent-land (repo_fetch), and the remote a
-# checkout lands on, so_forge_remote (agent-land, project-map, fleet-dispatch, project-stage-check).
-# The forge rules (forge_*, so_forgejo_hosts, so_forge_remote, so_forgejo_auth/get) are one-line calls of
+# (host_creds: wt, dotfiles-autopull), and the one fetch of wt and agent-land (repo_fetch).
+# The forge rules (so_forgejo_hosts, so_forgejo_auth/get, and the verbs a caller names itself) are calls of
 # fleet-forge (fleet_forge), found beside this file, so they answer only where it is sourced from disk,
 # never from text sent to a worker.
 # And the one reader of a checkout's place in its repo: main_checkout (its main checkout, the same
-# from a linked worktree) and is_linked_checkout (whether it is a linked worktree). sessionizer.sh,
+# from a linked worktree). sessionizer.sh,
 # tmx/worlds.rs, agent-ask, dotfiles-autopull, fleet-bench,
 # and fleet-dispatch read them here.
 
@@ -70,16 +69,6 @@ main_checkout() {
   esac
 }
 
-# is_linked_checkout <dir> -- rc 0 only inside a LINKED worktree. In a main checkout (a submodule's
-# too) --git-dir and --git-common-dir are the same path; in a linked one --git-dir is
-# <common>/worktrees/<name>. The guard that stops `reap` ever pointing at a main checkout. rc 1 for
-# a directory outside any repo.
-is_linked_checkout() {
-  local gitdir common
-  { read -r gitdir && read -r common; } < <(git -C "${1:-.}" rev-parse --path-format=absolute --git-dir --git-common-dir 2>/dev/null)
-  [ -n "${gitdir:-}" ] && [ -n "${common:-}" ] && [ "$gitdir" != "$common" ]
-}
-
 # origin_host <dir> -> the host of <dir>'s origin remote, lower-cased (url_host); nothing for a
 # path origin, and rc 1 with no origin.
 origin_host() {
@@ -99,20 +88,6 @@ url_host() {
 # host_is_github <host> -- exit 0 when <host> may serve a GitHub repo: github.com, ssh.github.com or a
 # github.com-<name> ssh alias, or no host at all (a path origin). The one list of them.
 host_is_github() { case "${1,,}" in ''|github.com|ssh.github.com|github.com-*) return 0 ;; *) return 1 ;; esac; }
-
-# origin_on_github <dir> -- exit 0 when <dir>'s origin may be a GitHub repo (host_is_github). rc 1 for
-# any other host, or no origin.
-origin_on_github() {
-  local host
-  host=$(origin_host "$1") || return 1
-  host_is_github "$host"
-}
-
-# store_name <host> <owner/repo> -> the PR store's key of a repo (`schedules-sync repos`): owner/repo on
-# GitHub (host_is_github), host/owner/repo anywhere else. The one host rule: agent-core git-release,
-# fleet-sessions and agent-land all build the key through it. A Forgejo host that is
-# an alias of the store's is mapped by agent-core forge::remote store_key, the caller's step.
-store_name() { if host_is_github "$1"; then printf '%s\n' "$2"; else printf '%s/%s\n' "${1,,}" "$2"; fi; }
 
 # fleet_forge <verb> [args...] -- the Forgejo client, one copy of its rules: the fleet crate's
 # fleet-forge bin over agent-core's forge module (its verbs: .local/src/fleet/src/forge.rs). Every
@@ -136,36 +111,10 @@ fleet_forge() (
   exec "$bin" "$@" < <(printf '%s\n' "${SO_FORGEJO_TOKEN-}")
 )
 
-# forge_ready -- exit 0 when fleet-forge answers; else its own message on stderr and its code (127:
-# unbuilt). A tool that steers by many forge answers checks it once first (fleet-dispatch, the canary
-# matrix), so an unbuilt client stops the tool rather than reading as "not Forgejo".
-forge_ready() { fleet_forge hosts >/dev/null; }
-
-# forge_marked <checkout> -- exit 0 when the checkout commits the mirror workflow, the marker that
-# says Forgejo is the repo's canonical forge (home-config), whether or not failover is on: in its
-# working tree, or on a fetched default branch of a non-GitHub remote (gungan-speak#16, hc-1694).
-# forge-guard.py's canonical() is the same rule.
-forge_marked() { fleet_forge marked "$1"; }
-
-# forge_repo_name <checkout> -> the repo's name on its GitHub mirror (the key of its failover state),
-# else the main checkout's directory name. forge-guard.py's repo_name is the same rule.
-forge_repo_name() { fleet_forge repo-name "$1"; }
-
-# forge_canonical <checkout> -- exit 0 when the repo's canonical forge is Forgejo: it commits the
-# mirror workflow and `agent-core forge failover` is not on. With failover on, every reader (agent-land,
-# forge-guard, fleet-dispatch, project-map) sees a GitHub repo.
-forge_canonical() { fleet_forge canonical "$1"; }
-
 # so_forgejo_hosts - the Forgejo hosts a lookup may send the token to, space-separated, no newline:
 # SO_FORGEJO_HOSTS when set (even empty), else the private nightly-measure runner conf's. A host
 # comes from transcript text, so one not listed is never called.
 so_forgejo_hosts() { fleet_forge hosts; }
-
-# so_forge_remote CHECKOUT - the forge CHECKOUT lands on, the one rule agent-land and `project-map
-# forges` share: "<remote> HOST/OWNER/REPO" when it is Forgejo (its checkout commits the mirror
-# marker, forge_canonical, or its name_remote is on a host so_forgejo_hosts lists). rc 1: GitHub (or any
-# other origin). rc 2: Forgejo-canonical, but no remote is on a listed host.
-so_forge_remote() { fleet_forge forge-remote "$1"; }
 
 # so_forgejo_auth HOST/OWNER/REPO - may the token go to this repo's host, and is it read? Sets
 # SO_FORGEJO_TOKEN (once per process, from forgejo-token; fleet_forge hands it to every later call) and,
