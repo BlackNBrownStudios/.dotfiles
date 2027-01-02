@@ -210,7 +210,7 @@ pub fn read_at(runner: &dyn Runner, paths: &Paths, now: i64) -> Live {
 }
 
 pub fn read(runner: &dyn Runner) -> Live {
-    read_at(runner, &Paths::from_env(), chrono::Utc::now().timestamp())
+    read_at(runner, &Paths::from_env(), agent_core::now())
 }
 
 fn reason_of(raw: &str) -> Result<String, String> {
@@ -423,18 +423,18 @@ pub fn unquarantine_argv(w: &[Watch], req: &UnquarantineReq) -> Result<Vec<Strin
 
 /// The holds in force now (`action_table`'s `hold-release` checks its target against them).
 pub fn holds_now() -> Holds {
-    holds_of(&Paths::from_env(), chrono::Utc::now().timestamp())
+    holds_of(&Paths::from_env(), agent_core::now())
 }
 
 /// Every watch now, paused and quarantined included: what a control checks its target against.
 fn watches_now() -> Result<Vec<Watch>, String> {
-    Paths::from_env().every_watch(chrono::Utc::now().timestamp())
+    Paths::from_env().every_watch(agent_core::now())
 }
 
 /// Park a red watch under its owner for a span.
 pub fn quarantine(runner: &dyn Runner, req: &QuarantineReq) -> Result<String, String> {
     let w = watches_now()?;
-    runner.run(&quarantine_argv(&w, req, chrono::Utc::now().timestamp())?)
+    runner.run(&quarantine_argv(&w, req, agent_core::now())?)
 }
 
 /// End a quarantine early.

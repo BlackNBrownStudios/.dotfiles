@@ -758,9 +758,7 @@ mod tests {
     fn the_cap_counts_this_senders_buzzes_in_the_last_day() {
         let now = 1_793_898_000;
         let line = |at: i64, prio: &str, title: &str| {
-            let t = chrono::DateTime::from_timestamp(at, 0)
-                .unwrap()
-                .to_rfc3339();
+            let t = fleet_base::clock::utc_iso(at);
             format!("{t}\t{prio}\t{title}\tmsg\task:x\n")
         };
         let ledger = [

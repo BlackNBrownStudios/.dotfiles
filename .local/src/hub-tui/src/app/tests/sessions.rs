@@ -826,7 +826,7 @@ fn logs_work_table_leads_takes_its_keys_and_steps_its_window() {
     let mut a = log_app(tx);
     a.runner = Arc::new(Fake::default());
     assert!(screen(&mut a, 160, 60).contains("Reading the work..."));
-    let today = chrono::Local::now().format("%Y-%m-%dT09:30").to_string();
+    let today = format!("{}T09:30", fleet_base::clock::today());
     let row = |status: &str, what: &str, when: String| hub_core::tasks::Row {
         wire: board_feed::Row {
             state: "done".into(),
@@ -1328,7 +1328,7 @@ fn work_read_in_line_draws_its_rows() {
     struct Done;
     impl Runner for Done {
         fn run(&self, _: &[String]) -> Result<String, String> {
-            let at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ");
+            let at = fleet_base::clock::utc_z(agent_core::now());
             Ok(format!(
                 r#"{{"slug":"d","project":"notes","state":"done","status":"ok","finished":"{at}","task":"row shipped"}}"#
             ))

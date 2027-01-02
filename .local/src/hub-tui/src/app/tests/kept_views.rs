@@ -2,14 +2,12 @@
 //! list of days (`h`). #7610 replaced both with bar charts on an assumption (2026-12-30).
 
 use super::*;
-use chrono::TimeZone;
+use fleet_base::clock::{epoch_of, local_is};
 
 /// A PR of `project` merged at `hour` local time.
 fn pr(project: &str, hour: u32) -> serde_json::Value {
-    let at = chrono::Local
-        .with_ymd_and_hms(2026, 11, 3, hour, 7, 0)
-        .unwrap();
-    serde_json::json!({"repo": project, "project": project, "area": project, "merged_at": at.to_rfc3339()})
+    let at = local_is(epoch_of(&format!("2026-11-03 {hour:02}:07")).unwrap());
+    serde_json::json!({"repo": project, "project": project, "area": project, "merged_at": at})
 }
 
 fn day_app(merged: Vec<serde_json::Value>) -> App {

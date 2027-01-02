@@ -408,7 +408,7 @@ impl Soon {
 /// not the report's `days_left`, so a file synced days ago still warns on the right day. A lane
 /// with `error` set keeps the numbers of an older read, so its rows are not listed as current:
 /// it is unreadable instead.
-pub fn ending(lanes: &[Lane], today: chrono::NaiveDate) -> Soon {
+pub fn ending(lanes: &[Lane], today: agent_core::day::Day) -> Soon {
     let (mut out, mut errors, mut unreadable) = (vec![], vec![], vec![]);
     for l in lanes {
         if let Some(e) = &l.error {
@@ -420,14 +420,14 @@ pub fn ending(lanes: &[Lane], today: chrono::NaiveDate) -> Soon {
             continue;
         }
         for r in l.rows() {
-            let Ok(end) = chrono::NaiveDate::parse_from_str(&r.ends, "%Y-%m-%d") else {
+            let Some(end) = agent_core::day::parse(&r.ends) else {
                 errors.push(format!(
                     "{}: row {} ends {:?}, not a date",
                     l.repo, r.row_id, r.ends
                 ));
                 continue;
             };
-            let days_left = (end - today).num_days();
+            let days_left = agent_core::day::between(today, end);
             if is_soon(days_left) {
                 out.push(Ending {
                     repo: l.repo.clone(),
@@ -651,7 +651,7 @@ mod tests {
 
     #[test]
     fn a_row_ending_within_soon_days_is_ending_and_one_further_out_or_ended_is_not() {
-        let day = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+        let day = |s: &str| agent_core::day::parse(s).unwrap();
         // the report's days_left is stale on purpose: days count from `ends`
         let l = lane(vec![
             row("ucp-1", 2, "2026-11-20", 9),
@@ -685,7 +685,7 @@ mod tests {
 
     #[test]
     fn a_lane_whose_last_read_failed_is_unreadable_and_its_old_rows_are_not_ending() {
-        let day = chrono::NaiveDate::parse_from_str("2026-11-21", "%Y-%m-%d").unwrap();
+        let day = agent_core::day::parse("2026-11-21").unwrap();
         let mut stale = lane(vec![row("ucp-1", 2, "2026-11-22", 1)]);
         stale.error = Some(Shown::note("quarantine.py report:\n  ModuleNotFoundError"));
         let mut fresh = lane(vec![row("ucp-2", 3, "2026-11-23", 2)]);

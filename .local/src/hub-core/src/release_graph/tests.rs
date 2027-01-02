@@ -377,7 +377,7 @@ fn a_live_reading_counts_as_reached_and_history_cells_carry_their_date() {
         ("live", None)
     );
     assert_eq!(h[0].reached_text, "steam-default (live)");
-    assert_eq!(h[0].at_text, dated(1_794_000_000).as_str());
+    assert_eq!(h[0].at_text, local_md_hm(1_794_000_000).as_str());
     assert_eq!(h[0].at_text.text().len(), "11-11 00:16".len());
     // negative control: an unread channel's reading, and another build live, never reach.
     prod.status = "unknown".into();
@@ -632,11 +632,7 @@ fn check_names_each_store_that_disagrees_and_nothing_it_cannot_judge() {
         item("c", "app", "Elsewhere/x#1", "lab:s", "r:3"),
     ];
     for it in &mut items {
-        it.finished = Some(
-            chrono::DateTime::from_timestamp(now - 10, 0)
-                .unwrap()
-                .to_rfc3339(),
-        );
+        it.finished = Some(fleet_base::clock::utc_iso(now - 10));
     }
     let reg = registry();
     let live = HashMap::new();
@@ -724,7 +720,7 @@ fn a_deploy_naming_a_run_older_than_the_ledger_holds_is_not_a_gap() {
         run_tags: &[],
     });
     let at = |repo, id, t: i64| {
-        let when = chrono::DateTime::from_timestamp(t, 0).unwrap().to_rfc3339();
+        let when = fleet_base::clock::utc_iso(t);
         run(repo, id, "main", "x", &when)
     };
     let check = |runs: &[Run]| {
@@ -837,7 +833,7 @@ fn app_links(since: i64) -> Links {
 fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
     let since = 1_794_384_000; // 2026-11-11
     let now = since + 5000;
-    let ts = |t: i64| chrono::DateTime::from_timestamp(t, 0).unwrap().to_rfc3339();
+    let ts = |t: i64| fleet_base::clock::utc_iso(t);
     let reg = Registry::parse(
         r#"{"trackers": {
                 "app": {"github": "Acme/app", "type": "app", "targets": [
@@ -1039,11 +1035,7 @@ fn a_pr_on_no_items_record_reaches_its_item_by_its_body() {
         "lab:s",
         "agent-runtime:ar-1",
     )];
-    items[0].finished = Some(
-        chrono::DateTime::from_timestamp(now - 10, 0)
-            .unwrap()
-            .to_rfc3339(),
-    );
+    items[0].finished = Some(fleet_base::clock::utc_iso(now - 10));
     let live = HashMap::new();
     let g = Graph::new(Inputs {
         lines: &lines,
@@ -1310,9 +1302,7 @@ fn a_train_member_lands_at_its_close_and_a_merge_wins_over_it() {
 #[test]
 fn a_deploy_run_on_the_proof_tag_that_recorded_no_deployment_is_no_red() {
     let since = 1_794_384_000;
-    let ts = chrono::DateTime::from_timestamp(since + 20, 0)
-        .unwrap()
-        .to_rfc3339();
+    let ts = fleet_base::clock::utc_iso(since + 20);
     let reg = Registry::parse(
         r#"{"trackers": {"app": {"github": "Acme/app", "type": "app",
                 "targets": [{"id": "app-prod", "pinned": {"deployed": true}}],
@@ -1374,9 +1364,7 @@ const STORE_WF: &str = ".github/workflows/mobile-local-release.yml";
 /// submit-ios and submit-android, read with the job archive at `jobs`.
 fn store_deploy_reds(ids: &[u64], jobs: Option<&crate::job_archive::JobArchive>) -> Vec<String> {
     let since = 1_794_384_000;
-    let ts = chrono::DateTime::from_timestamp(since + 20, 0)
-        .unwrap()
-        .to_rfc3339();
+    let ts = fleet_base::clock::utc_iso(since + 20);
     let reg = Registry::parse(&format!(
         r#"{{"trackers": {{"platform": {{"github": "{PLATFORM}", "type": "app",
                 "targets": [{{"id": "pmp-android-internal", "pinned": {{"deployed": true}}}}],
