@@ -619,9 +619,8 @@ fn sessions(state: &Value, queue: &Queue) -> Vec<BarSession> {
 }
 
 pub fn ready(queue: &Queue, now: i64) -> Ready {
-    let at = chrono::DateTime::from_timestamp(now, 0).unwrap_or_default();
     let ready: Vec<&queue::Item> = queue
-        .rows(at)
+        .rows(now)
         .into_iter()
         .filter(|r| r.start.is_some())
         .map(|r| r.item)
@@ -644,7 +643,7 @@ pub fn ready(queue: &Queue, now: i64) -> Ready {
                     kind: i.kind.clone().or(said.kind).unwrap_or_default(),
                     area: i.area.clone().or(said.area).unwrap_or_default(),
                     title: Shown::name(&i.title()),
-                    ready_min: i.ready_min(at),
+                    ready_min: i.ready_min(now),
                 }
             })
             .collect(),
@@ -685,7 +684,7 @@ pub fn gather() -> Bar {
             merged: crate::phone::merged_today(),
             fleet: crate::fleet_switch::FleetSwitch::now(),
         },
-        chrono::Utc::now().timestamp(),
+        agent_core::now(),
     )
 }
 
@@ -695,12 +694,7 @@ pub fn gather() -> Bar {
 /// builds it here (`gather`).
 pub fn document() -> Value {
     use crate::session_actions::System;
-    document_with(
-        &System,
-        holder::broker(),
-        gather,
-        chrono::Utc::now().timestamp(),
-    )
+    document_with(&System, holder::broker(), gather, agent_core::now())
 }
 
 /// `document` over a runner, the broker `host:port` (Err: why none) and the local build.

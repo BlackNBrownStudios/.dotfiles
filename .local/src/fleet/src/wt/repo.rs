@@ -466,7 +466,7 @@ pub fn heal_submodule_urls(path: &str) {
         let mut c = remote::git_cmd(path, &["submodule", "sync", "--quiet", "--", &sub]);
         // its output is a message to the reader, never this verb's answer
         c.stdin(Stdio::null()).stdout(std::io::stderr());
-        if !fleet_base::status(&mut c).is_ok_and(|s| s.success()) {
+        if !fleet_base::succeeds(&mut c) {
             crate::panel::warn("wt", &format!("could not restore the URL of {sub}"));
         }
     }
@@ -638,7 +638,7 @@ mod tests {
             &main,
             &["push", "--quiet", "origin", "main:agent-1-261110-120000-2"],
         );
-        run(&main, &["fetch", "--quiet", "origin"]);
+        run(&*main, &["fetch", "--quiet", "origin"]);
         assert_eq!(
             branch_name(m, "1", "261110-120000"),
             "agent-1-261110-120000-3"

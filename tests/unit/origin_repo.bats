@@ -156,44 +156,6 @@ repo_of() {
   assert_output git.example.lan/o/r
 }
 
-@test "pr_store: the store's rows on 0, 3 for a repo it does not list, 1 for any other failure" {
-  source "$REPO_ROOT/.local/lib/main-state.sh"
-  ss_stub
-  ss_answer prs.out '[{"number":1}]'
-  run pr_store o/r --state open --checks
-  assert_success
-  assert_output '[{"number":1}]'
-  run calls
-  assert_output 'schedules-sync prs o/r --state open --checks'
-  ss_answer prs.rc 3
-  run pr_store o/r
-  assert_failure 3
-  assert_output ''
-  ss_answer prs.rc 2
-  run pr_store o/r
-  assert_failure 1
-}
-
-@test "pr_store --partial prints what a stale all printed on 1, and nothing on any other failure" {
-  source "$REPO_ROOT/.local/lib/main-state.sh"
-  ss_stub
-  ss_answer prs.out '[{"number":1}]'
-  ss_answer prs.rc 1
-  run pr_store --partial all --state merged
-  assert_failure 1
-  assert_output '[{"number":1}]'
-  run calls
-  assert_output 'schedules-sync prs all --state merged'
-  # NEGATIVE CONTROL: without --partial, rc 1 prints nothing; with it, rc 2 prints nothing
-  run pr_store all --state merged
-  assert_failure 1
-  assert_output ''
-  ss_answer prs.rc 2
-  run pr_store --partial all --state merged
-  assert_failure 1
-  assert_output ''
-}
-
 # checkout_fixture: $CLONE with one commit, a linked worktree $LINKED of it, a submodule $SUP/sub (its
 # own worktree $SUBWT), and a bare repo $BARE. file:// submodules are refused by default since git 2.38.1.
 checkout_fixture() {
@@ -435,9 +397,8 @@ STUB
 # process), and a git argument list there that opens with "fetch" is the raw one.
 @test "every git fetch of agent-land and the libs is repo_fetch (ar-9875)" {
   local raw='(^|[;&|({]|\$\()[[:space:]]*([A-Z_]+=[^[:space:]]+[[:space:]]+)*(host_creds[[:space:]]+)?(timeout[[:space:]]+[^[:space:]]+[[:space:]]+|"\$\{[a-z_]+\[@\]\}"[[:space:]]+)?git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+)*[[:space:]]+fetch([[:space:]]|$)'
-  # repo_fetch is agent-core forge fetch, so no lib runs git fetch itself. Left out: fleet_roster_fetch, a roster read whose failure keeps the last roster
-  # and never fails a landing (fleet-hosts.sh, which workers source alone).
-  run grep -rnE "$raw" "$REPO_ROOT/.local/lib/" --exclude=fleet-hosts.sh
+  # repo_fetch is agent-core forge fetch, so no lib runs git fetch itself.
+  run grep -rnE "$raw" "$REPO_ROOT/.local/lib/"
   assert_output ''
   # Rust: outage.rs fetches a head into private refs of its own, which no other run's fetch races on.
   local rust='(\bgit|args)\(\s*&?\[\s*("-C",[^,]+,\s*)?"fetch"'

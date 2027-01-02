@@ -1,7 +1,7 @@
 //! The two views of a pass's rows that the tick reads: the board's cells (`board_cells`, one line
 //! a session, the columns `tick::transitions` compares) and the `--json` row (`json_rows`, one
 //! compact object a row, before the close verdict (close.rs) adds). The rows are `collect`'s
-//! tab-separated records (tail/mod.rs, 71 columns), read by position: a cell is `$n` here and
+//! tab-separated records (tail/mod.rs, 73 columns), read by position: a cell is `$n` here and
 //! `.[n-1]` in the JSON, as the awk and jq programs they replace read them.
 
 use super::tick::cell;
@@ -520,6 +520,7 @@ fn repo_fields(c: &Cells) -> Result<Fields, String> {
         kv("age_min", age_min),
         kv("asks", c.num_or(28, "0")?),
         kv("parked_asks", c.num_or(68, "0").unwrap_or(Value::Num(0.0))),
+        kv("outside_asks", c.num_or(72, "0").unwrap_or(Value::Num(0.0))),
         kv("fact", c.raw(29)),
         kv("blockers", blockers),
         kv("prs", from_json(c, 31)?),
@@ -655,6 +656,8 @@ fn tail_fields(c: &Cells) -> Result<Fields, String> {
         // The harness agent-panel found running (claude, codex, opencode, agy).
         kv("harness", c.text(67)),
         kv("wait_until", wait_until),
+        // The kind of the dialog open in its transcript, read where the session runs (`list --json`).
+        kv("dialog", c.text(71)),
     ])
 }
 
@@ -677,19 +680,19 @@ mod tests {
     use super::*;
     use fleet_base::test_util::Scratch;
 
-    /// A 71-cell row of quiet defaults; `set` puts cells by their 1-based `$n`.
+    /// A 73-cell row of quiet defaults; `set` puts cells by their 1-based `$n`.
     fn row(set: &[(usize, &str)]) -> String {
         let mut c: Vec<String> = [
             "WORKING", "srv/p:1", "s1", "/cwd", "main", "-", "5", "1000", "plan.md", "0", "busy",
             "pane", "0", "-", "-", "-", "-", "-", "0", "-", "-", "-", "-", "-", "-", "-", "-", "-",
             "0", "fact", "-", "[]", "x", "3", "4", "5", "6", "1", "-", "-", "-", "2", "1", "-",
             "[]", "-", "-", "-", "-", "-", "proj", "-", "-", "0", "0", "0", "-", "-", "-", "-",
-            "-", "0", "0", "-", "-", "-", "-", "-", "0", "-", "-",
+            "-", "0", "0", "-", "-", "-", "-", "-", "0", "-", "-", "-", "0",
         ]
         .iter()
         .map(|s| s.to_string())
         .collect();
-        assert_eq!(c.len(), 71);
+        assert_eq!(c.len(), 73);
         for (n, v) in set {
             c[n - 1] = v.to_string();
         }
@@ -848,7 +851,7 @@ mod tests {
             Value::Obj(kv) => kv.iter().map(|(k, _)| k.as_str()).collect(),
             _ => panic!("not an object"),
         };
-        assert_eq!(keys.len(), 67);
+        assert_eq!(keys.len(), 69);
         assert_eq!(
             keys[..6],
             [
@@ -860,7 +863,8 @@ mod tests {
                 "takeover_paged"
             ]
         );
-        assert_eq!(keys[66], "wait_until");
+        assert_eq!(keys[67], "wait_until");
+        assert_eq!(keys[68], "dialog");
         assert_eq!(v.at("idle_min"), &Value::Num(5.0));
         assert_eq!(v.at("by"), &Value::Str("hand".into()));
         assert_eq!(v.at("labels"), &Value::Arr(vec![]));
@@ -944,6 +948,13 @@ mod tests {
         assert_eq!(by("-", "-"), Value::Str("hand".into()));
         // negative control: a label that only contains the word is not the shepherd
         assert_eq!(by("shepherds", "-"), Value::Str("hand".into()));
+    }
+
+    #[test]
+    fn the_dialog_kind_is_read_from_its_cell_and_a_dash_is_none() {
+        let with = one(&row(&[(72, "question")]), &joins());
+        assert_eq!(with.at("dialog"), &Value::Str("question".into()));
+        assert_eq!(one(&row(&[]), &joins()).at("dialog"), &Value::Null);
     }
 
     #[test]

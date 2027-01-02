@@ -67,7 +67,7 @@ pub fn store_refresh(p: &Pass, key: &str) {
 
 /// The repo's PR store rows, JSON with checks: the one `prs --checks` read per repo per pass
 /// (case-blind), which prs_fill, pr_states and item_open_prs take their columns from, after
-/// store_refresh. Err as main-state.sh pr_store: 1 unreadable, 3 not listed.
+/// store_refresh. Err is 1 unreadable, 3 not listed.
 pub fn repo_prs(p: &Pass, key: &str) -> Result<String, i32> {
     let f = p.file(&format!("prsraw_{}", file_key(key)));
     store_refresh(p, key);
@@ -78,6 +78,15 @@ pub fn repo_prs(p: &Pass, key: &str) -> Result<String, i32> {
         0 => Ok(std::fs::read_to_string(&f).unwrap_or_default()),
         rc => Err(rc),
     }
+}
+
+/// `repo_prs` of the repo a queue item's PR ref names: a bare Forgejo `owner/repo` is read under the
+/// store's host key (map_store_key). Read as given it is not listed, so an item whose open PR was on
+/// Forgejo kept its window until its ask was answered. For a ref as the item wrote it only: a name
+/// lowercased on the way (handed.rs pr_repo) may be the GitHub mirror's, whose #N is another PR.
+pub fn ref_prs(p: &Pass, repo: &str) -> Result<String, i32> {
+    let key = remote::map_store_key(repo, Path::new(p.map));
+    repo_prs(p, key.as_deref().unwrap_or(repo))
 }
 
 /// repo_prs's read into `f` (empty unless it answered), and its rc as pr_store returns it.
@@ -132,7 +141,7 @@ pub fn prs_prefetch(p: &Pass) {
 }
 
 /// Fill the pass cache `key` (prs_key) of `dir`'s PRs and its files beside it: one TSV line per PR
-/// ("branch, number, state, ci, head_oid, red job ids", newest first) of the repo the checkout
+/// ("branch, number, state, ci, head_oid, red job ids, draft, base", newest first) of the repo the checkout
 /// lands on (remote::checkout_store_key: a Forgejo host's or a Forgejo-canonical clone's
 /// host/owner/repo, ar-2786, ar-2587). A failed read marks the row blind.
 pub fn prs_fill(p: &Pass, dir: &str, key: &str) {
@@ -252,6 +261,33 @@ pub(crate) mod tests {
         assert_eq!(repo_prs(&p, "o/other"), Err(3));
         assert_eq!(repo_prs(&p, "o/other"), Err(3));
         assert_eq!(calls(&s.0).lines().count(), 2, "an rc is kept too");
+    }
+
+    #[test]
+    fn ref_prs_reads_a_bare_forgejo_repo_under_its_store_key() {
+        let s = Scratch::new("fills-repo-prs-forgejo");
+        let ss = sync(
+            &s.0,
+            r#"case "$2" in h.example/o/r) echo '[{"number":5,"state":"OPEN"}]' ;; *) exit 3 ;; esac"#,
+        );
+        let map = s.0.join("map.json");
+        std::fs::write(
+            &map,
+            r#"{"forges":{"forgejo":"h.example"},"trackers":{"r":{"github":"O/r","forgejo":"o/r"}}}"#,
+        )
+        .unwrap();
+        let (c, map) = (s.0.to_string_lossy(), map.to_string_lossy());
+        let p = Pass {
+            map: &map,
+            ..pass(&c, &ss)
+        };
+        let open = "[{\"number\":5,\"state\":\"OPEN\"}]\n";
+        assert_eq!(ref_prs(&p, "o/r").unwrap(), open);
+        assert_eq!(ref_prs(&p, "h.example/o/r").unwrap(), open);
+        assert_eq!(calls(&s.0).lines().count(), 1, "one repo, one read a pass");
+        // negative controls: the GitHub mirror's name, and a name that is no item's ref
+        assert_eq!(ref_prs(&p, "O/r"), Err(3));
+        assert_eq!(repo_prs(&p, "o/r"), Err(3));
     }
 
     #[test]

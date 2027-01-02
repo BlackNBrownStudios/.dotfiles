@@ -8,8 +8,8 @@
 //! kicklaunch.rs has a twin that says it cannot watch (hc-2515, ar-13239).
 #![cfg(target_os = "linux")]
 
-use super::kickwake::mtime;
 use crate::procs::ppid_of;
+use crate::wake_signal::mtime;
 use fleet_base::signals::{poll, PollFd};
 use std::ffi::{c_char, CString, OsStr};
 use std::fs::File;
@@ -18,7 +18,7 @@ use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-extern "C" {
+unsafe extern "C" {
     fn syscall(number: i64, ...) -> i64;
     fn inotify_init1(flags: i32) -> i32;
     fn inotify_add_watch(fd: i32, path: *const c_char, mask: u32) -> i32;

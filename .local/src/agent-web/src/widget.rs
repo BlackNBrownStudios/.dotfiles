@@ -280,10 +280,10 @@ fn hits_file() -> PathBuf {
 }
 
 /// The most of a user agent kept: enough to tell the widget app from curl.
-const UA_MAX: usize = 200;
+const UA_MAX: usize = 200; // limit(size): a logged field is cut to it, never refused
 
 /// The most of a client address kept: an IPv6 address is at most 45 characters.
-const IP_MAX: usize = 64;
+const IP_MAX: usize = 64; // limit(size): a logged field is cut to it, never refused
 
 /// Appends the hit as one line in one write, so lines from two hits at once never interleave.
 pub(crate) fn append(f: &Path, hit: &serde_json::Value) -> std::io::Result<()> {

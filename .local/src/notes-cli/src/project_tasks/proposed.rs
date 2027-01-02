@@ -2,6 +2,7 @@
 //! open, and the same incident not again within a week of triage dropping it.
 
 use super::*;
+use agent_core::day;
 
 /// How long a line triage dropped stays proposed: triage dropped it, so a filer that re-proposes
 /// it every pass would burn a judgement each time.
@@ -52,9 +53,9 @@ fn incident(text: &str, key: &str) -> Option<String> {
 /// filed holds nothing), or a sweep left it waiting in the project's Inbox (a `moved` event with
 /// [`INBOXED_WHY`]), on this host or another (its verdicts are in the intake ledger). A turn-away
 /// holds that incident only: a drop of one `tripped since <day>` trip held every later trip's red
-/// for the window (ar-9640). A key whose lines carry no incident marker (`check(red): x is red`)
+/// for the window. A key whose lines carry no incident marker (`check(red): x is red`)
 /// is still held whole. A turn-away of a line that was not critical never holds a critical one: a
-/// watch shelved at normal that escalates in the same trip still gets its row (ar-10988). An
+/// watch shelved at normal that escalates in the same trip still gets its row. An
 /// unkeyed line needs no lookup: `outbox::append` writes an identical
 /// line once.
 pub(super) fn proposed_earlier(p: &Profile, name: &str, key: &str, text: &str) -> Result<bool> {
@@ -65,13 +66,13 @@ pub(super) fn proposed_earlier(p: &Profile, name: &str, key: &str, text: &str) -
     if open {
         return Ok(true);
     }
-    let cut = chrono::Local::now() - chrono::Duration::days(DROPPED_DAYS);
+    let cut = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(DROPPED_DAYS * 24);
     let trip = incident(text, key);
     let critical = crate::gate::evidenced(text)?;
     let held = |e: &crate::ingest::Event| {
         crate::outbox::turned_away(e, name)
             && incident(&e.text, key).is_some_and(|t| trip.as_deref().is_none_or(|w| w == t))
-            && chrono::DateTime::parse_from_rfc3339(&e.ts).is_ok_and(|t| t >= cut)
+            && crate::moment::instant(&e.ts).is_some_and(|t| t >= cut)
             && !(critical && matches!(crate::gate::evidenced(&e.text), Ok(false)))
     };
     let local = crate::ingest::matching(p, |l| l.contains("dropped") || l.contains("moved"));
@@ -79,8 +80,8 @@ pub(super) fn proposed_earlier(p: &Profile, name: &str, key: &str, text: &str) -
         return Ok(true);
     }
     // Another host's triage keeps its verdicts in the synced intake ledger, not in this record.
-    let today = chrono::Local::now().date_naive();
-    let from = cut.date_naive();
+    let today = day::today();
+    let from = crate::moment::day(cut);
     Ok(crate::intake_ledger::verdicts_elsewhere(p, from, today)
         .iter()
         .any(held))

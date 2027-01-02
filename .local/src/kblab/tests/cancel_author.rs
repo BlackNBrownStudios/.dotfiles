@@ -4,6 +4,11 @@
 //! `AGENT_QUEUE_ITEM`), so it records the session, not the human (ar-11240). The built binary runs
 //! against the stand-in `agent-queue` in `stand-in/`, as in `comment_author.rs`.
 
+#![allow(
+    clippy::unwrap_used,
+    reason = "a failed unwrap in a test helper fails the test that called it"
+)]
+
 use std::fs;
 use std::process::Command;
 

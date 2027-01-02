@@ -114,7 +114,7 @@ pub(super) fn launcher(pass: &Pass, agent: &str) -> String {
 /// panel_lists: this agent's sessions are on the panel by Claude session id, its run type's liveness
 /// `panel` (Claude, and a harness claude-lazer launches). Another agent's `sessions:` ids (a codex
 /// thread) are on the panel too, but as that harness's rows, which claude_rows drops.
-fn panel_lists(pass: &Pass, agent: &str) -> bool {
+pub(super) fn panel_lists(pass: &Pass, agent: &str) -> bool {
     run_liveness(pass, agent) == "panel"
 }
 
@@ -259,7 +259,7 @@ pub fn reap_confirm(pass: &mut Pass, slug: &str, what: &str) -> Result<i32, Stri
     if let Some(dir) = f.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = std::fs::write(&f, format!("{now}\n"));
+    agent_core::files::report_write(&f, std::fs::write(&f, format!("{now}\n")));
     let what = match what {
         "" => "Claude is not on agent-panel",
         w => w,
@@ -315,7 +315,7 @@ pub(super) fn answer<'a>(pass: &'a Pass, host: &str) -> &'a str {
 
 /// Whether a Claude of `sids` runs on that worker, its sessions asked once a reap; the exit of a read
 /// that cannot tell (host_claudes).
-fn host_claude(pass: &mut Pass, host: &str, sids: &str) -> Result<bool, i32> {
+pub(super) fn host_claude(pass: &mut Pass, host: &str, sids: &str) -> Result<bool, i32> {
     let secs = &pass.panel_secs;
     let live = pass
         .reap_claudes

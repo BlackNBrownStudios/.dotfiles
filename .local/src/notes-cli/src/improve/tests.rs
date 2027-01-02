@@ -143,8 +143,8 @@ fn health_work_is_refused_for_each_kind_and_a_nicety_is_kept() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// ar-7912: a security fault or broken behaviour is board work with no number (pmp-345 sat in
-/// improvements.md on no board), and a nicety that names a secret or a fault word is kept.
+/// A security fault or broken behaviour is board work with no number, and a nicety that
+/// names a secret or a fault word is kept.
 #[test]
 fn a_security_fault_or_broken_behaviour_is_refused_with_no_number() {
     let (root, p, log) = project("fault-now");
@@ -197,7 +197,7 @@ fn a_security_fault_or_broken_behaviour_is_refused_with_no_number() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// ar-10733: a slug tag's words are bookkeeping, not the row's own, so a plan slug with `stuck` in
+/// A slug tag's words are bookkeeping, not the row's own, so a plan slug with `stuck` in
 /// it names no broken behaviour; the same words in the prose still do.
 #[test]
 fn a_fault_word_in_a_tag_slug_is_kept_and_in_the_prose_is_refused() {
@@ -271,13 +271,45 @@ fn a_verify_gap_under_its_epic_is_board_work_on_its_text_or_its_session_line() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// A row held on an ask, CI work too: kept here, the answer would release nothing (ar-13504).
+#[test]
+fn a_row_held_on_a_pending_ask_is_board_work_and_one_the_answer_ruled_out_is_kept() {
+    let (root, p, log) = project("ask");
+    let line = "fix(ci): open the big-job room #ask/AbC12x/approve #agent #from/ab12cd34";
+    let gate = |state: &str| format!("{{\"tag\":\"ask/AbC12x/approve\",\"state\":\"{state}\"}}");
+    crate::gate::with_gate("improve-pending", &gate("pending"), || {
+        let words = "fix(ci): open the big-job room";
+        assert!(board_work(&p, line, None).unwrap().is_some());
+        assert!(
+            board_work(&p, words, Some(line)).unwrap().is_some(),
+            "its gate on the session line"
+        );
+        assert_eq!(
+            save(&p, &log, "demo", None, line, None).unwrap(),
+            HEALTH_EXIT
+        );
+        // NEGATIVE CONTROL: the same words with no ask.
+        assert_eq!(board_work(&p, words, None).unwrap(), None);
+    });
+    crate::gate::with_gate("improve-dead", &gate("dead"), || {
+        assert_eq!(board_work(&p, line, None).unwrap(), None);
+    });
+    assert!(
+        save(&p, &log, "demo", None, line, None).is_err(),
+        "an unread gate keeps nothing, so the line waits for the next pass"
+    );
+    let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+    assert!(!f.exists(), "nothing was shelved");
+    let _ = fs::remove_dir_all(&root);
+}
+
 #[test]
 fn check_asks_without_writing() {
     assert!(health_of("meet the prod stage standard #low #agent").is_some());
     assert_eq!(health_of("a nicer empty state"), None);
 }
 
-/// ar-10988: a watch named for the fault it looks for is no evidence of one.
+/// A watch named for the fault it looks for is no evidence of one.
 #[test]
 fn an_alarm_rows_own_words_are_no_health_work() {
     for text in [
@@ -297,7 +329,7 @@ fn a_line_carrying_the_persons_want_is_refused_and_a_machine_want_is_kept() {
     let (root, p, log) = project("want");
     let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
     // The gate never refuses the person's ask (admission row notes-gate-want), so a shelved one
-    // is their words lost (ar-12979): on the text, or on the session line it came from.
+    // is their words lost: on the text, or on the session line it came from.
     let text = "fix(notes): rename the sync flag #normal #why/fault";
     for (t, line) in [
         (format!("#want/human {text}"), None),
@@ -332,7 +364,7 @@ fn a_line_carrying_the_persons_want_is_refused_and_a_machine_want_is_kept() {
 #[test]
 fn a_critical_reason_is_refused_and_a_plain_fault_is_kept() {
     let (root, p, _) = project("reason");
-    // The gate admits each of these (gate::refusal_in), so a shelved one is lost work (ar-9020).
+    // The gate admits each of these (gate::refusal_in), so a shelved one is lost work.
     for text in [
         "check(alert): NodeLoadHigh raspberrypi firing #high #why/firing-alert",
         "check(watch): disk-free tripped since 12-08 #high #why/runtime-fault",
@@ -352,7 +384,7 @@ fn a_critical_reason_is_refused_and_a_plain_fault_is_kept() {
     );
     // NEGATIVE CONTROLS: a reason below high, or one the gate never admits on its own, stays an
     // improvement, as does no reason at all. A firing alert or tripped watch is no exception:
-    // its row's level says whether it is a live red (ar-10988).
+    // its row's level says whether it is a live red.
     for text in [
         plain,
         "check(alert): NodeLoadHigh raspberrypi firing #normal #why/fault",
@@ -401,7 +433,7 @@ fn a_merged_prs_after_deploy_check_is_board_work_and_other_deploy_lines_are_kept
 #[test]
 fn a_line_that_lands_a_named_pr_is_board_work_and_other_land_lines_are_kept() {
     for text in [
-        // land-7829 as its session wrote it (ar-12799), then the plain forms
+        // land-7829 as its session wrote it, then the plain forms
         "#agent #from/ar-12550 fix(agent-runtime): land BlackNBrownStudios/.dotfiles#7829 \
          (ar-12678's fix: overlay gate refuses a #high #owner/agent",
         "land PR #7829",

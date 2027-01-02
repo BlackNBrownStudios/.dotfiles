@@ -18,7 +18,7 @@ use crate::costs::{self, Eval};
 use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::session_actions::Runner;
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 use fleet_tools::text::dash;
 
 /// One lane: a harness and model, with what its real work says.
@@ -92,6 +92,12 @@ impl Row for Lane {
         &["harness", "model", "items", "landed", "redo", "per_pr"];
     const STATES: &'static [&'static str] = &["all", "work"];
     const FACETS: &'static [&'static str] = &["harness"];
+    const KEY: &'static [&'static str] = &["harness", "model"];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("items", Sum::Count),
+        ("landed", Sum::Count),
+        ("redo", Sum::Count),
+    ];
     const LEAD: &'static str = "model";
     const GLANCE: &'static [&'static str] = &["harness", "landed"];
     const LEGEND: &'static [(&'static str, &'static str)] =

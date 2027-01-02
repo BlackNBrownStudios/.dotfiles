@@ -175,13 +175,14 @@ fn the_briefing_only_inputs_are_conditions_after_every_wait() {
 #[test]
 fn an_unreadable_signal_source_is_said_not_shown_as_nothing() {
     let mut st = state();
-    st["unreadable"] = json!(["ntfy", "agentctl", "something-else"]);
+    st["unreadable"] = json!(["ntfy", "agentctl", "epic-idle", "something-else"]);
     let h = build(Some(&st), None, None, None, NOW);
     assert_eq!(
-        h.errors[..2],
+        h.errors[..3],
         [
             "ntfy could not be read, so no janitor lines are shown",
             "agentctl could not be read, so no budget stops are shown",
+            "epic-idle could not be read, so no ask is marked as holding an idle epic",
         ]
     );
     assert!(!h.errors.iter().any(|e| e.full().contains("something-else")));
@@ -276,34 +277,6 @@ fn a_dead_askers_item_a_trainee_run_ran_after_shows_once_on_the_ask() {
 }
 
 #[test]
-fn a_machine_check_lists_no_need_or_page_but_a_physical_check_does() {
-    let mut st = state();
-    st["sessions"].as_array_mut().unwrap().truncate(1);
-    st["main"] = json!([]);
-    st["asks"][0]["machine_wait"] = json!(true);
-    st["asks"][0]["judge_level"] = json!("critical");
-    let h = build(Some(&st), None, None, None, NOW);
-    assert!(!h.needs.iter().any(|n| n.id == "a1"));
-    assert!(!h.needs.iter().any(|n| n.kind == Kind::Session));
-    // a permission prompt in the same session is still the human's
-    let mut at = st.clone();
-    at["sessions"][0]["bucket"] = json!("NEEDS");
-    at["sessions"][0]["dialog"] = json!("tool");
-    let at = build(Some(&at), None, None, None, NOW);
-    assert!(at.needs.iter().any(|n| n.kind == Kind::Session));
-    let cfg = crate::pager::config(include_str!(
-        "../../../../../.config/comms-lint/channels.toml"
-    ))
-    .unwrap();
-    assert!(crate::pager::decide(&h.needs, &Default::default(), 0, &cfg)
-        .page
-        .is_none());
-    st["asks"][0]["machine_wait"] = json!(false);
-    let h = build(Some(&st), None, None, None, NOW);
-    assert!(h.needs.iter().any(|n| n.id == "a1"));
-}
-
-#[test]
 fn an_audit_ask_lists_nothing() {
     let mut st = with_nine(state());
     st["asks"][0]["audit_of"] = json!("q1");
@@ -371,6 +344,28 @@ fn a_session_whose_every_ask_is_parked_is_not_a_needs_you_row() {
         .needs
         .iter()
         .any(|n| n.kind == Kind::Session && n.id == "lab/repo-agent-1:1"));
+}
+
+#[test]
+fn a_session_held_by_another_sessions_ask_is_one_row_the_asks_own() {
+    // The PR's session reads NEEDS on an ask another session filed: the ask's row is the decision (ar-13235).
+    let mut st = state();
+    st["asks"] = json!([]);
+    st["sessions"][0]["asks"] = json!(1);
+    st["sessions"][0]["outside_asks"] = json!(1);
+    let shown = |st: &Value| {
+        let h = build(Some(st), None, None, None, NOW);
+        h.needs
+            .iter()
+            .any(|n| n.kind == Kind::Session && n.id == "lab/repo-agent-1:1")
+    };
+    assert!(!shown(&st));
+    // negative controls: an ask of its own beside it, or a dialog in its own terminal, is its own wait
+    st["sessions"][0]["asks"] = json!(2);
+    assert!(shown(&st));
+    st["sessions"][0]["asks"] = json!(1);
+    st["sessions"][0]["dialog"] = json!("plan");
+    assert!(shown(&st));
 }
 
 #[test]
@@ -1284,12 +1279,58 @@ fn a_levelled_ask_blocking_an_idle_epic_pages_with_the_epic_and_its_hours() {
     assert!(!h.needs.iter().any(|n| n.id == "a4" && n.pages()));
 }
 
+/// The commands the pager's read ran, each answered with nothing in it; the board read fails when
+/// `board_down`.
+struct PagerReads {
+    ran: std::cell::RefCell<Vec<String>>,
+    board_down: bool,
+}
+impl crate::session_actions::Runner for PagerReads {
+    fn run(&self, argv: &[String]) -> Result<String, String> {
+        let cmd = argv.join(" ");
+        let out = match argv[0].as_str() {
+            "notes" if self.board_down => Err("notes: no such vault".into()),
+            "notes" => Ok(r#"{"rows":[]}"#.into()),
+            _ => Ok(String::new()),
+        };
+        self.ran.borrow_mut().push(cmd);
+        out
+    }
+}
+
+/// Every tick of fleet-state may run the pager, so it reads the state document, the queue's items and
+/// the board, and nothing else; and with each of them read it has no error, so the pass is complete:
+/// it stamps (`pager::stamp`), and the next tick with the same asks is skipped.
+#[test]
+fn the_pagers_read_is_two_commands_and_complete_when_both_answer() {
+    let pass = |board_down| {
+        let r = PagerReads {
+            ran: Default::default(),
+            board_down,
+        };
+        let h = for_pager(&state(), &r, NOW);
+        (h, r.ran.into_inner())
+    };
+    let (h, ran) = pass(false);
+    assert_eq!(ran.len(), 2, "{ran:?}");
+    assert!(ran[0].contains(" list "), "{ran:?}");
+    assert_eq!(ran[1], "notes board --json --waiting");
+    assert!(h.errors.is_empty(), "{:?}", h.errors);
+    // The asks of the state document are its needs, as Home ranks them.
+    let whole = build(Some(&state()), None, None, None, NOW);
+    let ids = |h: &Home| h.needs.iter().map(|n| n.id.clone()).collect::<Vec<_>>();
+    assert!(!ids(&h).is_empty());
+    assert_eq!(ids(&h), ids(&whole));
+    // Negative control: a read that failed leaves the pass incomplete.
+    assert_eq!(pass(true).0.errors.len(), 1);
+}
+
 /// A levelled ask that an agent board row not started waits on holds work: it ranks with the
 /// rows that cannot wait and says how many rows, but pages no more than before. A levelled ask with
 /// no row, or whose row is started (no group), can wait.
 #[test]
 fn a_levelled_ask_holding_a_board_row_cannot_wait_and_does_not_page() {
-    use agent_core::board_count::{RowGroup, ON_HUMAN};
+    use agent_core::board_count::{RowGroup, ASK, PLANNED};
     let mut st = state();
     st["asks"] = json!([
         {"id": "Ab2", "project": "repo", "question": "Fleet level?", "kind": "question",
@@ -1304,8 +1345,8 @@ fn a_levelled_ask_holding_a_board_row_cannot_wait_and_does_not_page() {
             id: Some(id.into()),
             state: "open".into(),
             group: Some(RowGroup {
-                group: ON_HUMAN.into(),
-                reason: "ask".into(),
+                group: PLANNED.into(),
+                reason: ASK.into(),
                 on: on.into(),
             }),
             ..Default::default()

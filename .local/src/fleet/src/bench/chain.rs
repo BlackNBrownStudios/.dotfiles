@@ -1,14 +1,17 @@
-//! fleet-bench chain's link KPIs over the reads bash gathers. Shared rules in links_rules.rs
+//! fleet-bench chain's link KPIs over the reads native/chain_run.rs gathers. Shared rules in links_rules.rs
 //! supply the ownership and landed-epic answers. A source with no input reads `?`.
 
 use super::items::{itemkey, landed, prkeys};
 use super::oldest_request;
-use fleet_base::clock;
+use crate::lost_closes::{lost_closes, rowkey, stamp, Landings};
 use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 
 /// A KPI the source of which could not be read (a `None` input) prints `?`.
 const UNREAD: &str = "?";
+
+// mechanism: fixed time a merged PR's landing has to close its item before the item counts as stuck.
+const LAND_CLOSE_S: i64 = 3600;
 
 /// One chain_links reading: the clock and windows, and each source as its caller read it
 /// (`None` where its command did not answer).
@@ -21,6 +24,8 @@ pub struct Links {
     pub done: Option<Value>,
     pub feed: Option<Value>,
     pub ci: Option<Value>,
+    /// The merged PRs of the window from the PR store (`repo`, `number`, `merged_at`): `ci` is written nightly.
+    pub merged: Option<Value>,
     pub reopens: Value,
     /// `<project>:<id>` of each started agent row no owner holds (row_owned), from the shared mode reader.
     pub orphans: Option<Value>,
@@ -33,37 +38,9 @@ fn shown(v: Option<String>) -> String {
     v.unwrap_or_else(|| UNREAD.into())
 }
 
-/// jq's `fromdateiso8601`: `%Y-%m-%dT%H:%M:%SZ` and nothing else (a fraction fails, where
-/// the queue's `ep` cuts it first).
-fn fromdate(s: &str) -> Option<i64> {
-    let b = s.as_bytes();
-    if (0..b.len().saturating_sub(1)).any(|i| b[i] == b'.' && b[i + 1].is_ascii_digit()) {
-        return None;
-    }
-    clock::iso_epoch(s)
-}
-
-/// `(<field> // "") | fromdateiso8601? // null` of an item.
-fn stamp(item: &Value, field: &str) -> Option<i64> {
-    item.at(field).as_str().and_then(fromdate)
-}
-
 /// The window test of `done` rows: finished after `cut`, an unreadable stamp as 0.
 fn finished_after(item: &Value, cut: i64) -> bool {
     stamp(item, "finished").unwrap_or(0) > cut
-}
-
-/// jq's `rowkey`: the `<project>:<id>` board row an item works, its `row` or the `board:` it
-/// came from; only a string counts (`rowkey | strings`).
-pub(crate) fn rowkey(item: &Value) -> Option<String> {
-    let row = item.at("row");
-    if row.truthy() {
-        return row.as_str().map(String::from);
-    }
-    item.at("from")
-        .as_str()
-        .and_then(|f| f.strip_prefix("board:"))
-        .map(String::from)
 }
 
 /// `items::itemkey` plus a strictness check: a CI row whose repo is no string fails here, where
@@ -116,137 +93,78 @@ pub(crate) fn ownerless(item: &Value) -> bool {
         && item.at("validate_live") != &Value::Bool(true)
 }
 
-/// The newest day a child of each parent was done in the window (the feed's done rows, a dup
-/// close took no work), keyed by the lowercase parent id.
-fn kid_closed(feed: &Value) -> HashMap<String, Value> {
-    let mut out: HashMap<String, Value> = HashMap::new();
-    for r in feed.at("done").items() {
-        if r.at("state").as_str() != Some("done") || r.at("dup") != &Value::Null {
-            continue;
-        }
-        let closed = r.at("closed");
-        for tag in r
-            .or("tags", &Value::Arr(vec![]))
-            .items()
-            .iter()
-            .filter_map(Value::as_str)
-        {
-            let Some(parent) = tag.strip_prefix("of/") else {
-                continue;
-            };
-            let slot = out
-                .entry(parent.to_ascii_lowercase())
-                .or_insert(Value::Null);
-            if json::cmp(slot, closed).is_lt() {
-                *slot = closed.clone();
-            }
-        }
-    }
-    out
-}
-
-/// What merged_open_rows reads of the queue and board: the rows an item works, the open rows
-/// by key, the open parents and the day each parent's newest child closed.
-struct Open<'a> {
-    worked: HashSet<String>,
-    open: HashMap<String, &'a Value>,
-    parents: &'a Value,
-    kids: HashMap<String, Value>,
-}
-
-fn open_reads<'a>(items: &Value, feed: &'a Value) -> Result<Option<Open<'a>>, String> {
-    let parents = feed.at("open_of");
-    if !matches!(parents, Value::Obj(_)) {
-        return Ok(None);
-    }
-    let mut worked = HashSet::new();
-    for it in items.items() {
-        worked.extend(rowkey(it).map(|k| k.to_ascii_lowercase()));
-        let takes = match it.at("takes") {
-            t if !t.truthy() => "",
-            Value::Str(t) => t.as_str(),
-            _ => return Err("chain-links: an item's takes is no string".into()),
-        };
-        worked.extend(
-            takes
-                .split(' ')
-                .filter(|w| !w.is_empty())
-                .map(str::to_ascii_lowercase),
-        );
-    }
-    let open = feed
-        .at("rows")
+/// The active items whose landing never closed them: in review or running, every PR they name merged, the last over
+/// LAND_CLOSE_S ago and not before the watermark, each with its row (`-` for none). Not one: a split item (`partial:`,
+/// an `open_pr:` not merged), one a live validate item holds (`validate_live`), and a running one started after
+/// that merge, which is new work on the item. Only counted:
+/// the reap closes none of them ([`lost_closes`] reads done items alone), since agent-land files its After deploy: steps
+/// first. Why: #8265 merged at 08:03 on 2027-01-01, its item closed at 19:17, and the count of done items read 0.
+fn landing_stuck<'a>(l: &Links, items: &'a Value, merged: &Value) -> Vec<(String, &'a Value)> {
+    let at: HashMap<String, i64> = merged
         .items()
         .iter()
-        .map(|r| {
-            (
-                format!("{}:{}", r.at("project").text(), r.at("id").text()),
-                r,
-            )
-        })
+        .filter_map(|p| Some((itemkey(p), stamp(p, "merged_at")?)))
         .collect();
-    Ok(Some(Open {
-        worked,
-        open,
-        parents,
-        kids: kid_closed(feed),
+    let stuck = |it: &Value| {
+        let state = it.at("state").as_str().unwrap_or("");
+        let mut prs = prkeys(it);
+        prs.extend(prkeys(&Value::obj(vec![("pr", it.at("open_pr").clone())])));
+        let last = prs
+            .iter()
+            .map(|p| at.get(p).copied())
+            .collect::<Option<Vec<i64>>>()
+            .and_then(|t| t.into_iter().max());
+        last.is_some_and(|m| {
+            m >= l.fix
+                && m < l.t - LAND_CLOSE_S
+                && !it.at("partial").truthy()
+                && it.at("validate_live") != &Value::Bool(true)
+                && (state == "review" || state == "running" && stamp(it, "started") <= Some(m))
+        })
+    };
+    items
+        .items()
+        .iter()
+        .filter(|it| stuck(it))
+        .map(|it| (rowkey(it).unwrap_or_else(|| "-".into()), it))
+        .collect()
+}
+
+/// merged_open_rows' items: the [`lost_closes`] outside the reap's grace, then the [`landing_stuck`]; None when a source
+/// is unread.
+fn merged_open(l: &Links) -> Result<Option<Vec<(String, &Value)>>, String> {
+    let (Some(items), Some(done), Some(feed), Some(merged)) =
+        (&l.items, &l.done, &l.feed, &l.merged)
+    else {
+        return Ok(None);
+    };
+    let lost = lost_closes(&Landings {
+        items,
+        done,
+        feed,
+        reopens: &l.reopens,
+        from: l.fix,
+        to: l.t - l.grace,
+    })?;
+    Ok(lost.map(|mut rows| {
+        rows.extend(landing_stuck(l, items, merged));
+        rows
     }))
 }
 
-/// Whether the landed item that finished at `f` left its row `key` open by a lost close. An epic
-/// row never is: notes refuses a PR as an epic's proof (settle.rs check_epic_proof), so its close is
-/// the outcome check landed_unverified counts (ar-9890: #6297 and #6407 named epic ar-10441). The
-/// test is agent_core::rows::is_epic on the feed's `type`, which notes reads only from a typed
-/// `epic(<area>): ` prefix, so a bare `epic:` row, which a PR does close, still counts.
-fn lost_close(o: &Open, l: &Links, key: &str, f: Option<i64>) -> bool {
-    let Some(row) = o.open.get(key) else {
-        return false;
-    };
-    if agent_core::rows::is_epic(row.at("type").as_str()) {
-        return false;
-    }
-    let id = key.rsplit(':').next().unwrap_or("").to_ascii_lowercase();
-    if o.worked.contains(&key.to_ascii_lowercase()) || o.parents.at(&id) != &Value::Null {
-        return false;
-    }
-    let Some(f) = f else { return true };
-    let seen = l
-        .reopens
-        .at(key)
-        .as_f64()
-        .unwrap_or(0.0)
-        .max(crate::row_tags::reopened_at(row) as f64);
-    if seen > f as f64 {
-        return false;
-    }
-    let newest = o.kids.get(&id).unwrap_or(&Value::Null);
-    let newest = if newest.truthy() {
-        newest.clone()
-    } else {
-        Value::Str(String::new())
-    };
-    row.at("requested") != &Value::Bool(true)
-        || json::cmp(&newest, &Value::Str(clock::local_day(f))).is_lt()
-}
-
-/// merged_open_rows: done items with merge proof whose row is still open, not reopened after the
-/// item finished, no item works it, no open row names it parent, no epic, outside the reap's grace.
-fn merged_open(l: &Links) -> Result<Option<usize>, String> {
-    let (Some(a), Some(d), Some(b)) = (&l.items, &l.done, &l.feed) else {
-        return Ok(None);
-    };
-    let Some(o) = open_reads(a, b)? else {
-        return Ok(None);
-    };
-    let mut n = 0;
-    for it in d.items().iter().filter(|i| landed(i)) {
-        let f = stamp(it, "finished");
-        if f.is_some_and(|f| f < l.fix || f > l.t - l.grace) {
-            continue;
+/// The line naming each row merged_open_rows counts with the item that landed it; "" for none.
+pub fn merged_open_note(l: &Links) -> Result<Option<String>, String> {
+    let named = |rows: Vec<(String, &Value)>| {
+        let rows: Vec<String> = rows
+            .iter()
+            .map(|(key, it)| format!("{key} (item {})", it.at("slug").text()))
+            .collect();
+        match rows.is_empty() {
+            true => String::new(),
+            false => format!("merged_open_rows: {}", rows.join(", ")),
         }
-        n += usize::from(rowkey(it).is_some_and(|k| lost_close(&o, l, &k, f)));
-    }
-    Ok(Some(n))
+    };
+    Ok(merged_open(l)?.map(named))
 }
 
 /// requested_unstarted_h: the hours the oldest open `#requested` agent row has waited (0 for none),
@@ -305,7 +223,7 @@ pub fn lines(l: &Links) -> Result<Vec<String>, String> {
         ),
         (
             "merged_open_rows",
-            shown(merged_open(l)?.map(|n| n.to_string())),
+            shown(merged_open(l)?.map(|rows| rows.len().to_string())),
         ),
         (
             "ownerless_running",
@@ -339,6 +257,8 @@ pub fn release_lines(rel: Option<&Value>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lost_closes::fromdate;
+    use fleet_base::clock;
 
     fn v(s: &str) -> Value {
         json::parse(s).unwrap()
@@ -356,6 +276,7 @@ mod tests {
             done: Some(v("[]")),
             feed: Some(v(r#"{"rows":[],"open_of":{},"done":[]}"#)),
             ci: Some(v("[]")),
+            merged: Some(v("[]")),
             reopens: v("{}"),
             orphans: Some(v("[]")),
             epics: Some(v("[]")),
@@ -447,15 +368,18 @@ mod tests {
         let mut l = links();
         let f = clock::utc_z(T - 3600);
         l.done = Some(v(&format!(
-            r#"[{{"outcome":"landed","row":"p:r1","finished":"{f}"}},{{"outcome":"landed","row":"p:r2","finished":"{f}"}},{{"outcome":"cancelled","row":"p:r1","finished":"{f}"}}]"#
+            r#"[{{"slug":"s1","outcome":"landed","row":"p:r1","finished":"{f}"}},{{"outcome":"landed","row":"p:r2","finished":"{f}"}},{{"outcome":"cancelled","row":"p:r1","finished":"{f}"}}]"#
         )));
         l.feed = Some(v(
             r#"{"rows":[{"project":"p","id":"r1","owner":"agent","state":"open"},{"project":"p","id":"r2","owner":"agent","state":"open"}],"open_of":{"r2":1},"done":[]}"#,
         ));
         assert_eq!(at(&l, "merged_open_rows"), "1");
+        let named = merged_open_note(&l).unwrap().unwrap();
+        assert_eq!(named, "merged_open_rows: p:r1 (item s1)");
         // an item that works the row, or a reopen after the finish, is no lost close
         l.items = Some(v(r#"[{"row":"P:R1"}]"#));
         assert_eq!(at(&l, "merged_open_rows"), "0");
+        assert_eq!(merged_open_note(&l).unwrap().unwrap(), "");
         l.items = Some(v("[]"));
         l.reopens = v(&format!(r#"{{"p:r1":{}}}"#, T - 60));
         assert_eq!(at(&l, "merged_open_rows"), "0");
@@ -623,5 +547,56 @@ mod tests {
             release_lines(Some(&r)),
             ["release_overdue=2", "version_tag_drift=0"]
         );
+    }
+
+    /// #8265 merged at 08:03 on 2027-01-01 and its item closed at 19:17: a review item is no done one, so it read 0.
+    #[test]
+    fn an_open_item_whose_pr_merged_over_an_hour_ago_is_counted_and_named() {
+        let z = |ago: i64| clock::utc_z(T - ago);
+        let read = |item: &str, ago: i64| {
+            let mut l = links();
+            l.items = Some(v(&format!("[{item}]")));
+            l.merged = Some(v(&format!(
+                r#"[{{"repo":"O/r","number":7,"merged_at":"{}"}}]"#,
+                z(ago)
+            )));
+            l
+        };
+        let it = r#"{"slug":"x","state":"review","row":"p:r-1","pr":"o/r#7"}"#;
+        let l = read(it, 3601);
+        assert_eq!(at(&l, "merged_open_rows"), "1");
+        assert_eq!(
+            merged_open_note(&l).unwrap().unwrap(),
+            "merged_open_rows: p:r-1 (item x)"
+        );
+        // NEGATIVE CONTROLS: merged 10 minutes ago, or before the fixed red's watermark
+        assert_eq!(at(&read(it, 600), "merged_open_rows"), "0");
+        let mut old = read(it, 3601);
+        old.fix = T - 3600;
+        assert_eq!(at(&old, "merged_open_rows"), "0");
+        // a split item, one with another PR open, a queued one, and one running since after the merge
+        for other in [
+            r#"{"state":"review","pr":"o/r#7","partial":"o/r#7"}"#.to_string(),
+            r#"{"state":"review","pr":"o/r#7","validate_live":true}"#.into(),
+            r#"{"state":"review","pr":"o/r#7 o/r#8"}"#.into(),
+            r#"{"state":"review","pr":"o/r#7","open_pr":"o/r#8"}"#.into(),
+            r#"{"state":"queued","pr":"o/r#7"}"#.into(),
+            r#"{"state":"review"}"#.into(),
+            format!(
+                r#"{{"state":"running","pr":"o/r#7","started":"{}"}}"#,
+                z(60)
+            ),
+        ] {
+            assert_eq!(at(&read(&other, 7200), "merged_open_rows"), "0", "{other}");
+        }
+        let ran = format!(
+            r#"{{"state":"running","pr":"o/r#7","started":"{}"}}"#,
+            z(9000)
+        );
+        assert_eq!(at(&read(&ran, 7200), "merged_open_rows"), "1");
+        // an unread PR store is no count
+        let mut l = read(it, 7200);
+        l.merged = None;
+        assert_eq!(at(&l, "merged_open_rows"), "?");
     }
 }

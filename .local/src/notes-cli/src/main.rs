@@ -2,16 +2,14 @@
 //! logic for the `~/.notes` vault. The git/MQTT sync layer lives elsewhere (shell);
 //! this tool only reads and writes note files.
 //!
-//! Everything here is pure Rust (chrono for dates) so behaviour is identical on
-//! macOS and Linux — no GNU-vs-BSD `date`/`sed`/`stat` divergence.
-// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
-// and on a pub item only tests call (a bin exports nothing, so pub hides no caller).
-#![warn(unused_crate_dependencies, dead_code_pub_in_binary)]
+//! Everything here is pure Rust (days from `agent_core::day`, moments from `moment`), so
+//! behaviour is identical on macOS and Linux: no GNU-vs-BSD `date`/`sed`/`stat` divergence.
+// The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
+#![warn(unused_crate_dependencies)]
 
 mod admission;
 mod agent_sheet;
 mod archive;
-mod at_gate;
 mod backfill;
 mod backlog;
 mod board;
@@ -50,6 +48,7 @@ mod lab_refresh;
 mod line_store;
 mod live_plans;
 mod meeting;
+mod moment;
 mod outbox;
 mod outbox_cmd;
 mod phone;
@@ -77,7 +76,7 @@ mod waiting;
 mod window;
 mod zettel;
 
-use agent_core::md;
+use agent_core::{at_gate, md};
 use anyhow::Result;
 use clap::Parser;
 use cli::{Cli, Cmd};

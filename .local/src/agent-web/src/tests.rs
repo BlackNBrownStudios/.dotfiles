@@ -431,6 +431,36 @@ fn the_chain_record_is_outbox_and_costs() {
 }
 
 #[test]
+fn classifies_the_verdicts_segments_as_the_fleet_event() {
+    for p in ["live-razer.jsonl", "1767225600-razer.jsonl"] {
+        let path = Path::new("/h/.agent/dispatch/verdicts.d").join(p);
+        assert_eq!(classify(&path).as_deref(), Some(FLEET_EVENT));
+    }
+}
+
+#[test]
+fn every_part_of_an_actions_ledger_is_an_actions_event() {
+    // Sets the test audit log once, so another test cannot move the audit log between two reads here.
+    phone_routes::stubs();
+    for p in [
+        boards::shepherd_dir().join("log.md"),
+        boards::shepherd_dir().join("log.d/live-box.md"),
+        PathBuf::from("/h/.local/state/agent-notify/log"),
+        hub_core::audit::path(),
+        hub_core::audit::path()
+            .with_extension("d")
+            .join("live-box.jsonl"),
+    ] {
+        assert_eq!(
+            classify(&p).as_deref(),
+            Some(r#"{"kind":"actions"}"#),
+            "{}",
+            p.display()
+        );
+    }
+}
+
+#[test]
 fn classifies_watched_paths() {
     let queue = hub_core::queue::store_dir();
     assert_eq!(
@@ -462,7 +492,7 @@ fn classifies_watched_paths() {
         Some(r#"{"kind":"watch"}"#)
     );
     assert_eq!(
-        classify(&boards::shepherd_dir().join("watch.log")).as_deref(),
+        classify(&boards::watch_log().dir().join("live-razer.log")).as_deref(),
         Some(r#"{"kind":"watch"}"#)
     );
     // A new stages.json is Projects' Ladder; its .tmp and the filer's log beside it are not.
@@ -550,16 +580,6 @@ fn classifies_watched_paths() {
     }
     assert_eq!(classify(Path::new("/h/.agent/shepherd/.skipped")), None);
     assert_eq!(classify(Path::new("/h/.agent/shepherd/.due.tmp")), None);
-    for p in [
-        "/h/.agent/shepherd/log.md",
-        "/h/.local/state/agent-notify/log",
-        "/h/.agent/audit/actions.jsonl",
-    ] {
-        assert_eq!(
-            classify(Path::new(p)).as_deref(),
-            Some(r#"{"kind":"actions"}"#)
-        );
-    }
     assert_eq!(
         classify(Path::new("/h/.local/state/agent-notify/log.delivery")),
         None
@@ -752,7 +772,7 @@ mod phone_routes {
     }
 
     pub(super) fn audit_log() -> String {
-        std::fs::read_to_string(stubs().join("audit.jsonl")).unwrap_or_default()
+        hub_core::audit::read_at(&stubs().join("audit.jsonl")).unwrap_or_default()
     }
 
     /// The router over `new_state`, and a signed-in session's cookie.

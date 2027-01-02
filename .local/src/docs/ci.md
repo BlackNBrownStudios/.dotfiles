@@ -49,7 +49,7 @@ The one home for CI doctrine across every repo the fleet works in. A repo's own 
 - Gates never poll with `gh run watch`; share one cached run list per machine. Why: per-gate polling spent the fleet's API limit.
 - On a GitHub base with a merge queue the queue tests and merges the combined tree; `main` is merged into a branch only to resolve a conflict. Only the human changes dotfiles' `merge_queue` rule (the table below). Stuck queue: [docs/operations/merge-queue.md](../../../docs/operations/merge-queue.md).
 - `queue-guard` fails a dotfiles queue run on a fork head, and `fast`, `ui`, `rust`, `notes` and `lint` fail at once when the group's ref is gone. A cut shard reads red. There the first red `fast` shard cancels the others. Why: entries behind wait on the gate.
-- agent-land on a queue base merges nothing up, enqueues with `gh pr merge --auto` (urgent: a jump), ends there, and while main reads red on one test holds PRs that do not touch it (`red_main_gate`). Behaviour: `.local/src/fleet/src/land/usage.txt`.
+- agent-land on a queue base merges nothing up, enqueues with `gh pr merge --auto` (urgent: a jump) and ends; while main is red on a test the PR leaves, dispatch lands it on green (`redmain`). Behaviour: `.local/src/fleet/src/land/usage.txt`.
 
   | Ruleset key | Value | Why | Change it when |
   | --- | --- | --- | --- |
@@ -67,8 +67,8 @@ The one home for CI doctrine across every repo the fleet works in. A repo's own 
 ## Runners
 
 - Only the human sets or deletes a repo variable: `release-guard.py` denies a session, so hand them the command. Why: every run reads it, with no PR to review it.
-- A CI job's tools come from one image; a runner is docker plus a label, chosen once per workflow. No step installs a tool on the runner (apt, rustup, a setup action), and the runner is one YAML anchor every job references, except jobs that name GitHub-hosted (`runs-on: ubuntu-24.04`, dotfiles' fast shards among them) and the rust job, its lint part always hosted (`tests/unit/ci_gate.bats`). Other repos adopt it when they next touch CI.
-- Apart from those, a run's runner comes from repo variables alone (`LINUX_RUNNER_LIGHT`, `LINUX_RUNNER_JOB_POD`, `LINUX_RUNNER_RUST`; unset, the job runs hosted). No count caps jobs on the home pool, and no label or priority picks a runner. A fork's PR always runs hosted, so a stranger's code never runs on the LAN.
+- A CI job's tools come from one image; a runner is docker plus a label, chosen once per workflow. No step installs a tool on the runner (apt, rustup, a setup action), and the runner is one YAML anchor every job references, except jobs that name GitHub-hosted (`runs-on: ubuntu-24.04`, dotfiles' fast shards and rust job among them; `tests/unit/ci_gate.bats`). Other repos adopt it when they next touch CI.
+- Apart from those, a run's runner comes from repo variables alone (`LINUX_RUNNER_LIGHT`, `LINUX_RUNNER_JOB_POD`; unset, the job runs hosted). No count caps jobs on the home pool, and no label or priority picks a runner. A fork's PR always runs hosted, so a stranger's code never runs on the LAN.
 - A merge queue run takes hosted runners for every job, `gate` included (`tests/unit/ci_gate.bats`). Why: a home cluster stop would stop every merge.
 - A CI node leaves the pool by a home-config PR dropping it from `ci_hosts`; `kubectl cordon` is for a few hours only.
 - A pool pod loads a shared image and never builds it: one job per run pushes it to the LAN registry ahead of the jobs that need it, and the rest only pull. A job that can skip the image does, and one whose whole run is in it takes it as its job container. A failed pull fails the job at once.

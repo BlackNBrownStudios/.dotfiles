@@ -28,7 +28,7 @@ function page() {
     document: { getElementById: (id) => byId.get(id) || null, hidden: false, body, createElement: el,
       querySelectorAll: (sel) => (sel === "[data-pending]" ? drawn.filter((d) => d.dataset.pending !== undefined) : []) },
     st: { tab: "a" }, conn: { open: true }, location: { reload() {} }, behind: false,
-    setInterval: () => 1, clearInterval() {}, confirm: () => true,
+    setInterval: () => 1, clearInterval() {},
     localStorage: { getItem: () => null, setItem() {}, removeItem() {}, length: 0 },
     // Each request waits for answer(status, body); every one is recorded with its method and body.
     fetch: (path, init = {}) => {
@@ -240,20 +240,6 @@ test("a double click sends one POST", async () => {
   p.run(`mutate({ route: "/api/send", params: { key: "Down" }, repeat: true }); mutate({ route: "/api/send", params: { key: "Down" }, repeat: true })`);
   await p.settle();
   assert.equal(p.sent.length, 4);
-});
-
-test("an action asks first, sends the confirm, and a no sends nothing", async () => {
-  const p = page();
-  p.run(`globalThis.asked = []; confirm = (q) => { asked.push(q); return asked.length < 2; }`);
-  p.run(`globalThis.a = mutate({ action: "hold-release", params: { target: "x" }, ask: ["Sure?", "Really?"] })`);
-  await p.settle();
-  assert.equal(await p.run("a"), null);
-  assert.equal(p.sent.length, 0, "the second ask said no");
-  p.run(`confirm = () => true; globalThis.b = mutate({ action: "hold-release", params: { target: "x" }, ask: "Sure?" })`);
-  await p.settle();
-  assert.deepEqual(p.sent[0], { path: "/api/action/hold-release", method: "POST", body: { target: "x", confirm: true } });
-  await p.answer(200, { output: "released" });
-  assert.deepEqual(await p.run("b"), { output: "released" });
 });
 
 test("throws hands the failure to the caller after the rollback; base answers a 409 with the doc as it is now", async () => {

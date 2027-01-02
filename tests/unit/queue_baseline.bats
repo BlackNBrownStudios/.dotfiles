@@ -11,11 +11,11 @@ setup() {
   QB="$REPO_ROOT/.local/bin/queue-baseline"
   export QB_NOW="2026-12-07T12:00:00"
   cat > "$SANDBOX/journal.txt" <<'J'
-fleet-state.service: Consumed 1min 6.5s CPU time over 1min 17s wall clock time, 641.2M memory peak.
-fleet-state.service: Consumed 3.5s CPU time over 4s wall clock time, 100M memory peak.
-agent-web.service: Consumed 1h 2min 500ms CPU time over 2h wall clock time, 2G memory peak.
-agent-x-1.scope: Consumed 10s CPU time over 20s wall clock time, 1M memory peak.
-agent-x-2.scope: Consumed 5s CPU time over 20s wall clock time, 1M memory peak.
+2026-12-07T11:00:00 host systemd[1]: fleet-state.service: Consumed 1min 6.5s CPU time over 1min 17s wall clock time, 641.2M memory peak.
+2026-12-07T11:00:00 host systemd[1]: fleet-state.service: Consumed 3.5s CPU time over 4s wall clock time, 100M memory peak.
+2026-12-07T11:00:00 host systemd[1]: agent-web.service: Consumed 1h 2min 500ms CPU time over 2h wall clock time, 2G memory peak.
+2026-12-07T11:00:00 host systemd[1]: agent-x-1.scope: Consumed 10s CPU time over 20s wall clock time, 1M memory peak.
+2026-12-07T11:00:00 host systemd[1]: agent-x-2.scope: Consumed 5s CPU time over 20s wall clock time, 1M memory peak.
 not a consumed line
 J
   mkdir -p "$SANDBOX/proj/p1"
@@ -91,8 +91,9 @@ J
 }
 
 @test "cpu reads weeks and months in a systemd timespan" {
-  echo 'long.service: Consumed 1w 1d CPU time over 2month wall clock time, 1M memory peak.' > "$SANDBOX/long.txt"
-  QB_JOURNAL="$SANDBOX/long.txt" run "$QB" cpu --json
+  echo '2026-12-07T12:00:00 host systemd[1]: long.service: Consumed 1w 1d CPU time over 2month wall clock time, 1M memory peak.' > "$SANDBOX/long.txt"
+  # 1461 hours is the two months, so the whole run is inside the window.
+  QB_JOURNAL="$SANDBOX/long.txt" run "$QB" cpu --hours 1461 --json
   assert_success
   jq -e '.stopped["long.service"] | .cpu_s == 691200 and .wall_s == 5259600' <<<"$output"
 }
@@ -110,6 +111,31 @@ J
   jq -e '.units["only-up.service"] | .runs == 1 and .cpu_s == 6 and .running' "$f"
   # Negative control: a unit with no running instance stays as the journal counted it.
   jq -e '.units["fleet-state.service"] | .runs == 2 and .cpu_s == 70 and (.running | not)' "$f"
+}
+
+@test "cpu counts a run that began before the window only for its share inside it" {
+  export AGENT_STORE_DIR="$SANDBOX/store"
+  # Stopped 12h into the 24h window after 48h up: a quarter of its CPU. The running one is up 240h: a tenth.
+  echo '2026-12-07T00:00:00 host systemd[1]: old.service: Consumed 400s CPU time over 2d wall clock time, 1M memory peak.' > "$SANDBOX/old.txt"
+  echo '{"up.service":{"uptime_s":864000,"cpu_s":5000,"cpu_pct":0.6}}' > "$SANDBOX/running.json"
+  QB_JOURNAL="$SANDBOX/old.txt" QB_RUNNING="$SANDBOX/running.json" run "$QB" cpu --record P41
+  assert_success
+  f="$SANDBOX/store/perf/cpu.jsonl"
+  jq -e '.total_cpu_s == 100' "$f"
+  jq -e '.units["old.service"] | .cpu_s == 100 and .wall_s == 43200' "$f"
+  jq -e '.units["up.service"] | .cpu_s == 500 and .wall_s == 86400' "$f"
+}
+
+@test "cpu reads the UTC offset journalctl prints, and refuses a line with no time" {
+  # 12:00 at +00:00 in a UTC run is the window's end: a 48h run has half its life inside.
+  echo '2026-12-07T14:00:00+02:00 host systemd[1]: old.service: Consumed 400s CPU time over 2d wall clock time.' > "$SANDBOX/tz.txt"
+  TZ=UTC QB_JOURNAL="$SANDBOX/tz.txt" run "$QB" cpu --json
+  assert_success
+  jq -e '.stopped["old.service"].cpu_s == 200' <<<"$output"
+  echo 'old.service: Consumed 400s CPU time over 2d wall clock time.' > "$SANDBOX/bare.txt"
+  QB_JOURNAL="$SANDBOX/bare.txt" run "$QB" cpu --json
+  assert_failure
+  assert_output --partial 'no ISO time'
 }
 
 @test "cpu --from-json records a saved run, and refuses one with no label" {
@@ -197,4 +223,49 @@ F
   run "$QB" load --home "$SANDBOX/live" --runs 1
   assert_failure
   assert_output --partial 'runs on a copy'
+}
+
+# unit_runs <"cpu mem" per run>: the journal as those runs of x.service, beside a costly run of a unit whose name holds it
+unit_runs() {
+  { echo '2026-12-07T11:00:00 host systemd[1]: big-x.service: Consumed 90s CPU time over 90s wall clock time, 9G memory peak.'
+    for r in "$@"; do echo "2026-12-07T11:00:00 host systemd[1]: x.service: Consumed ${r% *} CPU time over 2s wall clock time, ${r#* } memory peak."; done
+  } > "$SANDBOX/unit.txt"
+  export QB_JOURNAL="$SANDBOX/unit.txt"
+}
+
+@test "unit-cost passes while the median run is under both budgets, one slow run or not" {
+  unit_runs '1.5s 200M' '2s 210M' '40s 3G'
+  run "$QB" unit-cost x.service --max-cpu 3 --max-mem 400M --hours 3
+  assert_success
+  assert_output 'x.service: 3 runs in 3h, median 2.0s CPU (max 3), 210M peak (max 400M): ok'
+}
+
+@test "unit-cost fails when the median run is over its CPU or its memory budget, and names which" {
+  unit_runs '9.6s 200M' '9.1s 210M' '1s 220M'
+  run "$QB" unit-cost x.service --max-cpu 3 --max-mem 400M
+  assert_failure 1
+  assert_output --partial '210M peak (max 400M): over on CPU'
+  unit_runs '1s 1.4G' '1s 900M' '1s 100M'
+  run "$QB" unit-cost x.service --max-cpu 3 --max-mem 400M --json
+  assert_failure 1
+  [ "$(jq -c '[.runs, .over]' <<<"$output")" = '[3,["memory"]]' ]
+}
+
+@test "unit-cost with no run to judge, or a run with no memory peak, is exit 2 and never a pass" {
+  unit_runs
+  run "$QB" unit-cost x.service --max-cpu 3 --max-mem 400M
+  assert_failure 2
+  assert_output --partial 'no run of x.service'
+  echo '2026-12-07T11:00:00 host systemd[1]: x.service: Consumed 1s CPU time.' > "$SANDBOX/unit.txt"
+  run "$QB" unit-cost x.service --max-cpu 3 --max-mem 400M
+  assert_failure 2
+  assert_output --partial 'no memory peak'
+}
+
+@test "unit-cost counts no run from before the watch's fix (SENTINEL_SINCE)" {
+  unit_runs '9s 1G' '9s 1G'
+  echo '2026-12-07T11:30:00 host systemd[1]: x.service: Consumed 1s CPU time over 2s wall clock time, 200M memory peak.' >> "$QB_JOURNAL"
+  SENTINEL_SINCE="$(date -d 2026-12-07T11:15:00 +%s)" run "$QB" unit-cost x.service --max-cpu 3 --max-mem 400M
+  assert_success
+  assert_output --partial 'x.service: 1 runs'
 }

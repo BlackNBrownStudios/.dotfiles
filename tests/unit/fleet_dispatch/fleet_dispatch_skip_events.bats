@@ -61,8 +61,8 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
   row arc agent ar-1 "- [ ] fix(arc): the cabinet light $T <!-- id:ar-1 -->"
   row game agent go-13 "- [ ] fix(game): a judge skip $T <!-- id:go-13 -->"
   verdict game agent go-13 skip
-  jq -c '.rule = "prod-write" | .reason = "writes prod data" | .judge_call = "0123456789ab"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" \
-    && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  jq -c '.rule = "prod-write" | .reason = "writes prod data" | .judge_call = "0123456789ab"' <(verdicts_log) > "$SANDBOX/v" \
+    && verdicts_put "$SANDBOX/v"
   run row_state_write
   assert_success
   run row_state_write

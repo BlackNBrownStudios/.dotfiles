@@ -6,6 +6,7 @@
 //!   dispatch reap grace or longer, kept in `chain.orphans.tsv` of the bench store under its lock,
 //!   and `?` while a store sync is behind: board_orphan_started's one reading (orphans.rs `started`).
 //! - [`orphan_note`]: the same reading's line naming those rows, for the lines under the chain table.
+//! - [`merged_open_note`]: the line naming each row merged_open_rows counts.
 //! - [`row_owners`]: the board rows an item or a gated row owns, or that nothing does (links_rules.rs).
 //! - [`landed_named`]: the open epics whose every leaf has landed.
 
@@ -26,30 +27,15 @@ struct Reads {
     done: Option<Value>,
     feed: Option<Vec<Value>>,
     ci: Option<Value>,
+    merged: Option<Value>,
 }
 
 /// The link KPIs at the run's clock, the started orphans counted as held; None when a source read
 /// cannot be answered.
 pub(super) fn links(r: &Run) -> Option<String> {
-    let src = sources(r);
-    let (orphans, epics) = rules(r, &src)?;
-    let reopens = orphans::row_last(&reads::ingest_path(r.cache), &["reopened"]);
-    let l = chain::Links {
-        t: r.t,
-        days: r.days(),
-        fix: r.fix,
-        grace: crate::dispatch_constants::DISPATCH_REAP_GRACE,
-        items: src.items.map(Value::Arr),
-        done: src.done,
-        feed: src
-            .feed
-            .map(|f| f.into_iter().next().unwrap_or(Value::Null)),
-        ci: src.ci,
-        reopens: json::parse(&reopens).unwrap_or(Value::Obj(vec![])),
-        orphans,
-        epics,
-    };
-    let lines = chain::lines(&l).map_err(|e| store_said(&e)).ok()?;
+    let lines = chain::lines(&read(r, r.fix)?)
+        .map_err(|e| store_said(&e))
+        .ok()?;
     if lines.is_empty() {
         return None;
     }
@@ -57,16 +43,53 @@ pub(super) fn links(r: &Run) -> Option<String> {
     Some(held(r, &text))
 }
 
+/// merged_open_rows' line under the chain table, from the count's own reads and rule; "" for none,
+/// none when a source cannot be read.
+pub(super) fn merged_open_note(t: i64, cache: &Cache) -> Option<String> {
+    let shared = shared(t, cache);
+    chain::merged_open_note(&read(&Run::new(t, &shared), 0)?)
+        .map_err(|e| store_said(&e))
+        .ok()?
+}
+
+/// The link KPIs' sources at the run's clock, counted from the watermark `fix` (0: none); None when a
+/// rule over them failed.
+fn read(r: &Run, fix: i64) -> Option<chain::Links> {
+    let src = sources(r);
+    let (orphans, epics) = rules(r, &src)?;
+    let reopens = orphans::row_last(&reads::ingest_path(r.cache), &["reopened"]);
+    Some(chain::Links {
+        t: r.t,
+        days: r.days(),
+        fix,
+        grace: crate::dispatch_constants::DISPATCH_REAP_GRACE,
+        items: src.items.map(Value::Arr),
+        done: src.done,
+        feed: src
+            .feed
+            .map(|f| f.into_iter().next().unwrap_or(Value::Null)),
+        ci: src.ci,
+        merged: src.merged,
+        reopens: json::parse(&reopens).unwrap_or(Value::Obj(vec![])),
+        orphans,
+        epics,
+    })
+}
+
 /// What a store op said of its failure, now that the op runs in process.
 fn store_said(e: &str) {
     io::say(&format!("store: {e}"));
 }
 
-/// The queue's active items, the done items since the window opened, the board feed and the claimed
-/// CI rows.
+/// The queue's active items, the done items since the window opened, the board feed, the claimed
+/// CI rows and the PRs merged since the window opened.
 fn sources(r: &Run) -> Reads {
     let since = clock::local_day(r.t - (r.days() + 1) * 86400);
     let (rc, done) = r.read("BENCH_DONE_ITEMS_CMD", &["--since".into(), since]);
+    // the window's first day whole, so each reading of a day shares one cached read
+    let from = clock::utc_z((r.t / 86400 - r.days() - 1) * 86400);
+    // its exit is 1 when one repo's rows are behind, the rest still printed: no array is the unread answer
+    let (_, prs) = r.read("BENCH_MERGED_PRS_CMD", &["--since".into(), from]);
     let ci = PathBuf::from(bench_dir()).join("pr-ci.jsonl");
     Reads {
         items: owned(r.cache),
@@ -78,10 +101,11 @@ fn sources(r: &Run) -> Reads {
         ci: agent_core::paths::readable(&ci)
             .then(|| ci_claimed(&ci))
             .flatten(),
+        merged: json::parse(prs.trim()).filter(|v| matches!(v, Value::Arr(_))),
     }
 }
 
-/// The claimed merges of the CI record (core.sh ci_claimed) in one array.
+/// The claimed merges of the CI record in one array.
 fn ci_claimed(ci: &Path) -> Option<Value> {
     let text = fs::read_to_string(ci).ok()?;
     let rows = json::slurp(&text, "the CI record").ok()?;

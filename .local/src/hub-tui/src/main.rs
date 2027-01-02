@@ -1,9 +1,8 @@
 //! `hub`: the hub boards as terminal tabs, in one tmux window (hub:board, hub.conf). tmux
 //! Prefix i lands on Home through `hub tab`. Usage, keys and
 //! troubleshooting: README.md.
-// The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
-// and on a pub item only tests call (a bin exports nothing, so pub hides no caller).
-#![warn(unused_crate_dependencies, dead_code_pub_in_binary)]
+// The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
+#![warn(unused_crate_dependencies)]
 
 mod actmenu;
 mod alertstab;
@@ -64,7 +63,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
        hub cards --json
        hub vitals [--json]
        hub scorecard --md | --json
-       hub needs --json | --page
+       hub needs --json | --page | --due
        hub ui-text --json
        hub conversation ID [--before N | --after N] --limit N
        hub bar --json
@@ -121,6 +120,8 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           bar in channels.toml [pager.needs], and once more for an ask still open in its
           repage window (hub-needs-page.service runs it after every fleet-state pass); an ask below
           critical or a plan approval is listed and never pages
+          --due exits 0 when a --page pass is worth running: the asks or waiting sessions in the fleet
+          state changed since the last pass, or it is `rebuild_max_min` old (the unit's ExecCondition)
   ui-text every text Home, the board, the projects cards and the briefing send, one JSON line each
           ({ts, path, role, text}), what comms-lint grades under its `ui` channel
   conversation
@@ -464,15 +465,8 @@ fn ui_text(args: Vec<String>) -> i32 {
     if args != ["--json"] {
         die(USAGE);
     }
-    let (state, queue, board, infra) = hub_core::home::gather(false);
+    let (home, board) = home_now(false);
     let now = chrono::Utc::now().timestamp();
-    let home = hub_core::home::build(
-        Some(&state),
-        Some(&queue),
-        Some(&board),
-        infra.as_ref(),
-        hub_core::jobs::now(),
-    );
     let since = now - hub_core::briefing::DEFAULT_WINDOW_SECS;
     let briefing = hub_core::briefing::build(&hub_core::briefing::gather(since, now));
     let pages = [
@@ -502,15 +496,37 @@ fn ui_text(args: Vec<String>) -> i32 {
     i32::from(!failed.is_empty())
 }
 
-/// `hub needs --json`: NEEDS YOU as Home ranks it. `--page`: the pager over it, with no
-/// Prometheus read (red-now rows never page). Exits 1 when the page could not be decided or sent.
+/// `hub needs --json`: NEEDS YOU as Home ranks it. `--page`: the pager over it, read from
+/// the state document, the queue's items and the board alone (`home::for_pager`). Exits 1 when the page could not be decided or sent.
 fn needs(args: Vec<String>) -> i32 {
-    let page = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["--json"] => false,
-        ["--page"] => true,
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["--json"] => {}
+        ["--page"] => return needs_page(),
+        ["--due"] => return needs_due(),
         _ => die(USAGE),
-    };
-    let (state, queue, board, infra) = hub_core::home::gather(!page);
+    }
+    let (home, _) = home_now(true);
+    // `figures` are the Needs you card's whole numbers (`widget_doc::figures` names them the
+    // same). They are counted over what was read, so a failed read leaves them in
+    // and lists itself in `errors`: a reader that must not show a clean 0 checks that.
+    let mut card = hub_core::cards::needs(&home);
+    card.error = None;
+    let figures = hub_core::widget_doc::figures(&[card]);
+    // `parked` is the rows behind the Parked figure: with `needs`,
+    // every open ask is listed once.
+    let out = serde_json::json!({
+        "needs": home.needs,
+        "parked": home.parked,
+        "errors": home.errors,
+        "figures": figures,
+    });
+    println!("{out}");
+    0
+}
+
+/// Home as it reads now, and the board feed it read; `with_infra` adds the slow Prometheus read.
+fn home_now(with_infra: bool) -> (hub_core::home::Home, Result<hub_core::tasks::Feed, String>) {
+    let (state, queue, board, infra) = hub_core::home::gather(with_infra);
     let home = hub_core::home::build(
         Some(&state),
         Some(&queue),
@@ -518,24 +534,11 @@ fn needs(args: Vec<String>) -> i32 {
         infra.as_ref(),
         hub_core::jobs::now(),
     );
-    if !page {
-        // `figures` are the Needs you card's whole numbers (`widget_doc::figures` names them the
-        // same). They are counted over what was read, so a failed read leaves them in
-        // and lists itself in `errors`: a reader that must not show a clean 0 checks that.
-        let mut card = hub_core::cards::needs(&home);
-        card.error = None;
-        let figures = hub_core::widget_doc::figures(&[card]);
-        // `parked` is the rows behind the Parked figure: with `needs`,
-        // every open ask is listed once.
-        let out = serde_json::json!({
-            "needs": home.needs,
-            "parked": home.parked,
-            "errors": home.errors,
-            "figures": figures,
-        });
-        println!("{out}");
-        return 0;
-    }
+    (home, board)
+}
+
+/// `hub needs --page`: decide, send, and stamp a complete pass.
+fn needs_page() -> i32 {
     let paths = match hub_core::pager::Paths::from_env() {
         Ok(p) => p,
         Err(e) => {
@@ -544,23 +547,43 @@ fn needs(args: Vec<String>) -> i32 {
         }
     };
     let now = chrono::Utc::now().timestamp();
-    match hub_core::pager::run(
-        &home.needs,
-        home.errors.is_empty(),
-        now,
-        &paths,
-        &hub_core::session_actions::System,
-    ) {
-        Ok(Some(p)) => {
-            println!("paged ({}): {}", p.priority, p.text.full());
+    // Fingerprint before the read: a change during the build is due again on the next pass.
+    let fp = hub_core::pager::current_fingerprint(&paths);
+    let system = hub_core::session_actions::System;
+    let state = hub_core::boards::state(&hub_core::boards::fleet_state(), &system);
+    let home = hub_core::home::for_pager(&state, &system, hub_core::jobs::now());
+    let out = hub_core::pager::run(&home.needs, home.errors.is_empty(), now, &paths, &system);
+    match out {
+        Ok(page) => {
+            // A pass over a partial read is not a pass: the next one reads again.
+            if let (true, Some(fp)) = (home.errors.is_empty(), fp) {
+                if let Err(e) = hub_core::pager::stamp(&paths, &fp, now) {
+                    eprintln!("hub needs --page: {}: {e}", paths.stamp.display());
+                }
+            }
+            if let Some(p) = page {
+                println!("paged ({}): {}", p.priority, p.text.full());
+            }
             0
         }
-        Ok(None) => 0,
         Err(e) => {
             eprintln!("hub needs --page: {e}");
             1
         }
     }
+}
+
+/// `hub needs --due`: exit 0 when a `--page` pass is worth its read (hub-needs-page.service's
+/// ExecCondition), 1 when the asks and waiting sessions are as the last pass left them. A fault
+/// says due: the pager is never silenced by one.
+fn needs_due() -> i32 {
+    let Ok(paths) = hub_core::pager::Paths::from_env() else {
+        return 0;
+    };
+    i32::from(!hub_core::pager::is_due(
+        &paths,
+        chrono::Utc::now().timestamp(),
+    ))
 }
 
 /// `hub ci pass`: the pass rate of the ledger's runs over a window, by repo and workflow.
@@ -1045,6 +1068,9 @@ fn read_projects_once(a: &mut App, tab: Tab, section: Option<String>) {
 fn print_once(req: Option<tabreq::Req>) -> i32 {
     // The Queue tab draws a `size` column; none of the verbs in main shows it.
     hub_core::queue::join_sizes();
+    // One page, one queue list: the store is written several times a minute, and each write
+    // during the print would otherwise list it again.
+    hub_core::queue::Memo::system().hold();
     let section = req.as_ref().and_then(|r| r.1.clone());
     let section = section.as_deref();
     let tab = req.map(|r| r.0);
@@ -1201,12 +1227,13 @@ impl Routes {
 /// A job starting or ending writes one of the job files, the nightly run a token snapshot,
 /// fleet-sessions and day-log the board files, and agent-queue its item files: each re-reads
 /// only its own part. Kept alive until hub exits; dropping it ends the watch.
-fn watch_files(app: &mut App, files: mpsc::Sender<Msg>) -> Option<impl Watcher> {
+fn watch_files(app: &mut App, files: mpsc::Sender<Msg>) -> Option<impl Watcher + use<>> {
     // agent-propose makes its store on the first write, and a watch needs it to exist now.
     std::fs::create_dir_all(hub_core::boards::proposals_dir()).ok();
     std::fs::create_dir_all(&app.files.tokens).ok();
     std::fs::create_dir_all(&app.files.releases).ok();
     std::fs::create_dir_all(&app.files.watches).ok();
+    std::fs::create_dir_all(hub_core::boards::watch_log().dir()).ok();
     let paths = app.watched();
     let routes = Routes {
         probe: app.paths.clone(),

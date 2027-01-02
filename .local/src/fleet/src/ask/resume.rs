@@ -53,7 +53,14 @@ pub fn main(args: &[String]) -> i32 {
     // environment, as `which` and the children's children read it too; no thread has started yet.
     let home = agent_core::paths::home_or_empty_string();
     let path = std::env::var("PATH").unwrap_or_default();
-    std::env::set_var("PATH", format!("{home}/.local/bin:{path}"));
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "`which` and every descendant read it; no thread has started yet"
+    )]
+    // SAFETY: no thread has started yet, so nothing else reads the environment.
+    unsafe {
+        std::env::set_var("PATH", format!("{home}/.local/bin:{path}"))
+    };
 
     let (dry, target) = match parse(args) {
         Ok(p) => p,

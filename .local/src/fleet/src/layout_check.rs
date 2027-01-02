@@ -294,8 +294,7 @@ mod tests {
         std::fs::write(dir.join("unlisted/x"), "").unwrap();
         let d = dir.to_str().unwrap();
         for args in [vec!["init", "-q"], vec!["add", "-A"]] {
-            let mut cmd = agent_core::forge::remote::git_cmd(d, &args);
-            assert!(fleet_base::output(&mut cmd).unwrap().status.success());
+            agent_core::git_fixture::git(d, &args);
         }
         let found = check_repo(d, None);
         let _ = std::fs::remove_dir_all(&dir);

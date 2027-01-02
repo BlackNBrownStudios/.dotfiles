@@ -27,6 +27,9 @@ use crate::store::text::oneline;
 use project_map::Registry;
 use std::path::{Path, PathBuf};
 
+#[path = "factory_fields.rs"]
+mod factory_fields;
+
 const SET_USAGE: &str = "usage: agent-queue set <slug> [--file <done item file>] <key=value>...";
 const LINK_USAGE: &str =
     "usage: agent-queue link <slug> <board>:<id> [profile=<p>] [owner=<o>] [--free]";
@@ -61,7 +64,6 @@ const SETTABLE: &[&str] = &[
     "context",
     "size",
     "lane_run",
-    "trainee_run",
     "end_reason",
     "salvage",
     "branch",
@@ -78,7 +80,9 @@ const SETTABLE: &[&str] = &[
     "fix_tries",
     "land_tries",
     "headless_land",
+    "headless_at",
     "land_flags",
+    "deploy_rows",
     "dequeued",
     "queued_first",
     "land_stop",
@@ -191,7 +195,7 @@ fn settable(kvs: &[String]) -> Result<(), String> {
         let Some((k, _)) = kv.split_once('=') else {
             return Err(format!("not key=value: {kv}"));
         };
-        if !SETTABLE.contains(&k) {
+        if !SETTABLE.contains(&k) && !factory_fields::settable(k) {
             return Err(format!("not a settable field: {k}"));
         }
     }
@@ -850,7 +854,7 @@ fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf
         .filter(|(k, _)| k != "after_by_hand")
         .map(|(k, v)| format!("{k}={v}"))
         .collect();
-    item_set(s, &f, &why.join(" "));
+    item_set(&f, &why.join(" "));
     Ok((f, before))
 }
 

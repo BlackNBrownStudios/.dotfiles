@@ -11,6 +11,7 @@ State lives in `~/.agent/bench/` (override with `FLEET_BENCH_DIR`). The code is 
 | `estimates.jsonl` | session per phase count | `made_epoch`, `eta_epoch` (raw), `per_phase_min`, `basis`; when calibrated also `factor`, `factor_n`, `cal_eta_epoch` |
 | `scores.jsonl` | estimate whose session finished | `error_min`, `ratio` (both against the raw ETA), `horizon_min`, `done_bound`; when calibrated also `cal_error_min`, `cal_ratio` |
 | `pr-ci.jsonl` | merged PR | `repo`, `number`, `session_id`, `merged_epoch`, `additions`, `deletions`, `ci_runs`, `ci_red` |
+| `epic-idle.json` | the last `sample` pass, one document | `at`, `holds` (`ask`, `epic`, `idle_h`): the asks that hold an epic idle past `epic_idle_h_max`; the hub reads it, and past an hour old it is unreadable |
 | `review.last` | review pass | one epoch: every merge before it is counted or left out for good |
 | `findings.jsonl` | firing finding per sample | `epoch`, `rule`, `scope`, `episode`, `decision_class`, `evidence`, `conclusion`, `cost`, `fact` |
 | `responses.jsonl` | act on a finding (`respond`) | `epoch`, `fact`, `actor`, `action`, `ref` |

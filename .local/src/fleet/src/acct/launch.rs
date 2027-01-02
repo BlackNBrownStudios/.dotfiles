@@ -146,24 +146,11 @@ pub(crate) fn told(rows: &[Value]) -> (Vec<String>, String) {
     (say, b.get("dir").map(Value::text).unwrap_or_default())
 }
 
-/// claude-telemetry.sh's environment for this start, labelled for this directory and queue item; none
-/// where it is not deployed, and none, said on stderr, where it fails, so no start waits on telemetry.
+/// The launch environment for this start (`agent-core telemetry`), labelled for this directory and queue item.
 fn launch_env() -> Vec<(OsString, OsString)> {
-    let home = agent_core::session::home();
-    if !telemetry::file(&home).is_file() {
-        return Vec::new();
-    }
-    match telemetry::sourced(&home) {
-        Ok(s) => {
-            let dir = std::env::current_dir().unwrap_or_default();
-            let item = env_set("AGENT_QUEUE_ITEM").unwrap_or_default();
-            s.launch_vars(&dir.to_string_lossy(), &item)
-        }
-        Err(why) => {
-            eprintln!("claude-acct: {why}, so this start has no telemetry");
-            Vec::new()
-        }
-    }
+    let dir = std::env::current_dir().unwrap_or_default();
+    let item = env_set("AGENT_QUEUE_ITEM").unwrap_or_default();
+    telemetry::sourced(&agent_core::session::home()).launch_vars(&dir.to_string_lossy(), &item)
 }
 
 /// `run [--acct <name>] [claude args]`: exec claude on the account pick chooses. Main is the unset
@@ -332,7 +319,7 @@ struct Rlimit {
 
 const RLIMIT_CORE: i32 = 4; // mechanism: the kernel resource number, 4 on every Linux arch the fleet runs
 
-extern "C" {
+unsafe extern "C" {
     fn getrlimit(resource: i32, rlim: *mut Rlimit) -> i32;
     fn setrlimit(resource: i32, rlim: *const Rlimit) -> i32;
 }
@@ -389,12 +376,11 @@ fn description(p: &str, item: &str, pane: Option<u32>, spid: &str) -> String {
 /// itself, and a scope it fails to start (a name a leftover scope still holds, a manager that
 /// refuses it) would then start no session at all.
 fn start_scope(unit: &str, pid: u32, d: &str) -> bool {
-    fleet_base::status(
+    fleet_base::succeeds(
         Command::new("busctl")
             .args(scope_args(unit, pid, d))
             .stdout(Stdio::null()),
     )
-    .is_ok_and(|s| s.success())
 }
 
 /// The busctl call for `start_scope`. OOMPolicy=continue: a kernel OOM kill of one child (a rustc)
