@@ -142,7 +142,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       changes. A verdict whose `settled_by` names an older ask
                                       on the same question joins it (README "Asks that settle themselves")
   agent-ask check <id> '<command>'   give a pending ask its check, the proof that what it asks
-                                      for is done, and answer it at once when it passes here
+                                      for is done, and answer it at once when it passes here;
+                                     one with options refuses a check that passes already
   agent-ask assume-due                answer every armed ask whose wait has passed, once it
                                       re-checks, and every ask whose check passes on its
                                       host; judge once more one ask whose judge
