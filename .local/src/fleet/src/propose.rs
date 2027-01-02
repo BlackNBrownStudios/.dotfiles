@@ -620,8 +620,7 @@ impl Store {
             .arg(format!(
                 "accept={does}|reject=drop it, it is not proposed again"
             ))
-            .arg("--context")
-            .arg(context)
+            .args(["--context", &context])
             .args(["--agent", "agent-propose"])
             .args(["--resume", "run: agent-propose answered", "--"])
             .arg(q)
