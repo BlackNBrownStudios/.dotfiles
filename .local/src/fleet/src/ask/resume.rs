@@ -58,7 +58,10 @@ pub fn main(args: &[String]) -> i32 {
         clippy::disallowed_methods,
         reason = "`which` and every descendant read it; no thread has started yet"
     )]
-    std::env::set_var("PATH", format!("{home}/.local/bin:{path}"));
+    // SAFETY: no thread has started yet, so nothing else reads the environment.
+    unsafe {
+        std::env::set_var("PATH", format!("{home}/.local/bin:{path}"))
+    };
 
     let (dry, target) = match parse(args) {
         Ok(p) => p,

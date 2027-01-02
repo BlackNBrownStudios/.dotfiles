@@ -17,9 +17,7 @@ use serde::Deserialize;
 use crate::{bad, cli, ApiResult};
 
 /// The longest target a page may ask for; a wikilink target is a short vault-relative name.
-const MAX_TARGET: usize = 300;
-/// The largest note the page may save; the biggest notes in the vault are a few hundred KB.
-const MAX_NOTE: usize = 1024 * 1024;
+const MAX_TARGET: usize = 300; // limit(size): longer than any note name; no work waits on it
 
 #[derive(Deserialize)]
 pub struct Q {
@@ -67,7 +65,7 @@ fn put_args(e: &Edit) -> Result<(Vec<String>, String), &'static str> {
     if !cli::is_base(&e.base) {
         return Err("base is the hash the page last read");
     }
-    let text = cli::plain_text(&e.text, MAX_NOTE).ok_or("a note is plain text, under 1 MB")?;
+    let text = cli::plain_text(&e.text).ok_or("a note is plain text")?;
     let argv = ["notes", "put", "--base", &e.base, "--", &t]
         .map(String::from)
         .to_vec();
@@ -118,6 +116,5 @@ mod tests {
         assert!(put_args(&e("daily", "", "x")).is_err());
         assert!(put_args(&e("daily", "--x", "x")).is_err());
         assert!(put_args(&e("daily", "1", "\u{1b}[2J")).is_err());
-        assert!(put_args(&e("daily", "1", &"x".repeat(MAX_NOTE + 1))).is_err());
     }
 }

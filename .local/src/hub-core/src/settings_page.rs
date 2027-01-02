@@ -554,7 +554,7 @@ pub fn read(runner: &dyn Runner) -> Page {
 }
 
 /// The most changes the every-key history (Settings' Recent changes) sends, newest first.
-pub const RECENT_MAX: usize = 50; // mechanism: the section's length on the page, not a per-host choice
+pub const RECENT_MAX: usize = 50; // limit(size): the rows of one section on the page
 
 /// One set or end in a key's history, worded.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

@@ -1333,6 +1333,14 @@ mod tests {
             t("redo", "fix-ci", "")
         );
         assert_eq!(
+            of("review", "queued", "", "", "conflict"),
+            t("redo", "conflict", "")
+        );
+        assert_eq!(
+            of("review", "queued", "", "", "late-conflict"),
+            t("unrated", "late-conflict", "")
+        );
+        assert_eq!(
             of("running", "queued", "", "", "land"),
             t("unrated", "land", "")
         );

@@ -6,6 +6,11 @@
 //! HOME, PATH and XDG_STATE_HOME are the chooser's whole process's, so the test starts this binary
 //! again with them on its command, and the chooser runs there (`alone`).
 
+#![allow(
+    clippy::unwrap_used,
+    reason = "a failed unwrap in a test helper fails the test that called it"
+)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;

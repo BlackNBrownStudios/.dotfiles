@@ -22,9 +22,9 @@ const FACT: &str = "needs-you";
 /// The sender `actions::parse_notify` reads from `TITLE`.
 const SENDER: &str = "needs";
 /// What a phone page may hold (`[channel.page] max_chars`).
-const PAGE_MAX: usize = 300;
-const FIRST_MAX: usize = 110;
-const THEN_MAX: usize = 60;
+const PAGE_MAX: usize = 300; // limit(size): bounds one phone page
+const FIRST_MAX: usize = 110; // limit(size): bounds the first line of a page
+const THEN_MAX: usize = 60; // limit(size): bounds each later line of a page
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Config {

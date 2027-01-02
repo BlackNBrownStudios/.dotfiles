@@ -17,7 +17,7 @@ use std::io::IsTerminal;
 const WIDTH_DEFAULT: usize = 100; // mechanism: the card layout width when a card sets none
 /// The narrowest and widest card: a pane too narrow still reads, a wide one keeps lines short.
 const WIDTH_MIN: usize = 40; // mechanism: layout bounds of the card
-const WIDTH_MAX: usize = 110; // mechanism: layout bounds of the card
+const WIDTH_MAX: usize = 110; // limit(size): the widest card; no work waits on it
 /// The narrowest a wrapped column gets, however deep its indent.
 const WRAP_MIN: usize = 20; // mechanism: fold needs some room past the indent
 /// The story's label column.

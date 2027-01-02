@@ -1,7 +1,7 @@
 [package]
 name = "fleet"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 description = "The fleet tools in Rust, one [[bin]] per tool under its old name"
 build = "build.rs"
 
@@ -13,6 +13,9 @@ path = "src/lib.rs"
 [features]
 default = ["front"]
 front = []
+
+[lints]
+workspace = true
 
 [dependencies]
 # The one Ask type (agent-core asks.rs) and the one project lookup every fleet reader shares.

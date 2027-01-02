@@ -17,7 +17,7 @@ pub struct LogPane {
     pub text: Option<Result<String, String>>,
     pub back: usize,
     /// Which open this is, so a slow read for a row since closed is dropped.
-    pub gen: u64,
+    pub generation: u64,
 }
 
 impl LogPane {

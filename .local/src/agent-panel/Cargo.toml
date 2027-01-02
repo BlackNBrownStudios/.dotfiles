@@ -1,12 +1,15 @@
 [package]
 name = "agent-panel"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 description = "Cross-platform tmux chooser for running Claude/AI agents (fzf + tmux UI)"
 
 [[bin]]
 name = "agent-panel"
 path = "src/main.rs"
+
+[lints]
+workspace = true
 
 [dependencies]
 clap.workspace = true

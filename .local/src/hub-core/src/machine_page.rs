@@ -254,7 +254,7 @@ pub fn read(
 }
 
 /// GitHub's limit on one job's run, so the pods read before a boot cover every job that could span it.
-const JOB_LIMIT: u64 = 6 * 3600; // mechanism: GitHub's per-job run limit
+const JOB_LIMIT: u64 = 6 * 3600; // limit(fact): GitHub ends a job at 6 hours
 
 /// The CI job pods placed on a machine `Machine::rebooted` judged recent when it booted: every
 /// pod `kube_pod_info` put on its node from `JOB_LIMIT` before the boot to `now`. The runner of an ARC

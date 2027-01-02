@@ -1487,9 +1487,9 @@ impl App {
     pub(super) fn read_log(&mut self, r: LogRef) {
         let tx = self.tx.clone();
         let paths = self.paths.clone();
-        let gen = self.log_gen;
+        let generation = self.log_gen;
         std::thread::spawn(move || {
-            let _ = tx.send(Msg::Log(gen, jobs::read_log(&paths, &r)));
+            let _ = tx.send(Msg::Log(generation, jobs::read_log(&paths, &r)));
         });
     }
 }

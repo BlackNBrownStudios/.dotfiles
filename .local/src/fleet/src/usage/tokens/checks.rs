@@ -25,8 +25,7 @@ pub(super) fn run(dir: &Path, args: &[String]) -> Result<i32, String> {
         return Ok(2);
     };
     let date = newest.at("date").as_str().unwrap_or("");
-    let age =
-        valid_day(&today()?).unwrap() - valid_day(date).ok_or("snapshot has an invalid date")?;
+    let age = today()? - valid_day(date).ok_or("snapshot has an invalid date")?;
     if age > 2 {
         println!("newest token-usage snapshot is {date}, {age} days old: the token-usage step of the nightly-measure runner stopped");
         return Ok(2);
@@ -128,18 +127,13 @@ fn langfuse_pair(prev: Option<&Value>, newest: &Value) -> Verdict {
         .and_then(|p| valid_day(p.at("date").as_str()?))
         .zip(valid_day(&date))
         .is_some_and(|(p, n)| n - p == 1);
-    let nulls = prev.is_some_and(|p| {
-        [p, newest]
-            .iter()
-            .all(|v| matches!(v.get("langfuse"), Some(Value::Null)))
-    });
-    if !adjacent || !nulls {
+    let null = |v: &Value| matches!(v.get("langfuse"), Some(Value::Null));
+    let Some(prev) = prev.filter(|p| adjacent && null(p) && null(newest)) else {
         return (
             0,
             format!("{date}: langfuse read ok, or not null two nights running"),
         );
-    }
-    let prev = prev.unwrap();
+    };
     let why: BTreeSet<_> = [newest, prev]
         .iter()
         .flat_map(|v| v.at("errors").items())
@@ -439,13 +433,13 @@ fn num(v: f64) -> String {
         return "0".into();
     }
     let rounded = format!("{v:.2e}");
-    let exponent: i32 = rounded.split_once('e').unwrap().1.parse().unwrap();
+    let (mantissa, exponent) = rounded
+        .split_once('e')
+        .and_then(|(m, e)| Some((m, e.parse::<i32>().ok()?)))
+        .expect("{:e} prints a finite number as <mantissa>e<integer>");
     if exponent < -4 {
-        let text = rounded;
-        let (mantissa, power) = text.split_once('e').unwrap();
-        let power: i32 = power.parse().unwrap();
         return format!(
-            "{}e{power:+03}",
+            "{}e{exponent:+03}",
             mantissa.trim_end_matches('0').trim_end_matches('.')
         );
     }
