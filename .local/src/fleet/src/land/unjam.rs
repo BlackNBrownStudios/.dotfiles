@@ -558,12 +558,12 @@ impl Facts {
         Ok(f)
     }
 
-    /// Stop critical work whose review has not passed, whatever the human says (#7544). The review can change on the same
-    /// head, so the re-read before the merge asks this again.
+    /// Name critical work whose review has not passed, so the human's yes is given knowing it: #7544 was forced with only
+    /// "no review status" shown. The review can change on the same head, so the re-read before the merge asks this again.
     fn hold_critical(&mut self, critical: Option<String>) {
         self.critical = critical;
         if let (Some(why), false) = (&self.critical, self.reviewed) {
-            self.never.push(format!("it is critical work ({why}) and its review has not passed, so it merges only on a second agent's pass: kblab land merge {}", self.n));
+            self.lacks.push(format!("it is critical work ({why}) and its second-agent review has not passed: kblab land merge {} queues one", self.n));
         }
     }
 

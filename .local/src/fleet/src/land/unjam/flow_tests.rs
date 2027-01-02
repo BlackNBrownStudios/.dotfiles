@@ -698,8 +698,14 @@ fn a_pr_that_merges_outside_history_and_a_red_one_that_changes_ci_stay_out_even_
 }
 
 #[test]
-fn critical_work_with_no_passed_review_is_refused_even_on_the_humans_yes() {
-    for review in [None, Some("PENDING"), Some("FAILURE")] {
+fn critical_work_with_no_passed_review_merges_on_the_humans_yes_and_else_is_asked_about_by_name() {
+    // the yes at this head, and negative control: one at an older head
+    for (review, held, rc) in [
+        (None, "A1 head7", 0),
+        (Some("PENDING"), "A1 head7", 0),
+        (Some("FAILURE"), "A1 head7", 0),
+        (None, "A1 head6", 1),
+    ] {
         let unreviewed = Pr {
             review,
             ..Pr::of("7")
@@ -715,15 +721,20 @@ fn critical_work_with_no_passed_review_is_refused_even_on_the_humans_yes() {
         s.env("AGENT_ASK_PROMPT", policy);
         let asks = Asks::new();
         asks.ask("A1", APPROVED);
-        asks.hold(&s, "A1 head7");
-        assert_eq!(unjam(&["7"]), 1, "{review:?}");
+        asks.hold(&s, held);
+        assert_eq!(unjam(&["7"]), rc, "{review:?} {held}: {:?}", s.said());
         assert!(
-            says(&s, "#7 pr 7: skipped, it is critical work"),
+            says(&s, "it is critical work (the diff touches .local/src/fleet/src/judge.rs, a Judge authority name in "),
             "{:?}",
             s.said()
         );
-        assert_eq!(s.count("agent-queue show"), 0);
-        assert!(steps(&s).is_empty());
+        let asked = s
+            .log()
+            .iter()
+            .filter(|l| l.contains("agent-ask post") && l.contains("it is critical work"))
+            .count();
+        assert_eq!(asked, usize::from(rc == 1), "{review:?} {held}");
+        assert_eq!(steps(&s).is_empty(), rc == 1, "{review:?} {held}");
     }
 }
 
@@ -744,27 +755,32 @@ fn rated(files: &'static str, reviews: &[Option<&'static str>], policy: bool) ->
 }
 
 #[test]
-fn critical_work_stays_out_even_with_anyway_until_its_review_passes() {
+fn critical_work_merges_unreviewed_only_by_anyway_and_says_so() {
     const JUDGE: &str = "docs/a.md\n.local/src/fleet/src/judge.rs";
     for review in [None, Some("PENDING"), Some("FAILURE")] {
         let s = rated(JUDGE, &[review], true);
-        assert_eq!(unjam(&["--anyway", "8"]), 1, "{review:?}");
+        assert_eq!(unjam(&["8"]), 1, "{review:?}");
         assert!(
-            says(&s, "#8 pr 8: skipped, it is critical work (the diff touches .local/src/fleet/src/judge.rs, a Judge authority name in "),
+            says(&s, "it is critical work (the diff touches .local/src/fleet/src/judge.rs, a Judge authority name in "),
             "{:?}",
             s.said()
         );
         assert!(steps(&s).is_empty());
+        let s = rated(JUDGE, &[review], true);
+        assert_eq!(unjam(&["--anyway", "8"]), 0, "{review:?}: {:?}", s.said());
+        assert!(says(&s, "#8 pr 8: ready by --anyway, though "));
+        assert!(says(&s, "it is critical work ("));
+        assert_eq!(steps(&s), MERGED);
     }
     {
         let s = rated(JUDGE, &[Some("SUCCESS")], true);
         assert_eq!(unjam(&["8"]), 0);
         assert_eq!(steps(&s), MERGED);
     }
-    // the review turns on the same head after the yes
+    // the review turns on the same head after a yes that was shown it as passed
     let s = rated(JUDGE, &[Some("SUCCESS"), Some("FAILURE")], true);
-    assert_eq!(unjam(&["--anyway", "8"]), 1);
-    assert!(says(&s, "#8: NOT merged, it is critical work"));
+    assert_eq!(unjam(&["8"]), 1);
+    assert!(says(&s, "it is critical work ("));
     assert_eq!(steps(&s), ["bypass on", "bypass off"]);
 }
 
