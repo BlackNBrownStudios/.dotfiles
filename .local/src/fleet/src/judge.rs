@@ -723,7 +723,29 @@ mod tests {
             assert_eq!(v.at("answerable"), &Value::Bool(false));
             assert_eq!(v.at("human_only"), &Value::Bool(true));
         }
-        // what they decided before, alone on an act that can be undone, is the one that may yield
+        // grounded is noted, never a stop
+        let ungrounded = clear.replacen(
+            "\"grounded\":{\"met\":true",
+            "\"grounded\":{\"met\":false",
+            1,
+        );
+        let v = derive(&one(&ungrounded)).unwrap();
+        assert_eq!(v.at("rule").text(), "ship_deploy");
+        assert_eq!(v.at("answerable"), &Value::Bool(true));
+        assert_eq!(v.at("met").text(), "reversible");
+        // no type, no impact, or a level the judge may not give: no verdict
+        assert!(derive(&one(&clear).replace("\"type\":\"ship_deploy\",", "")).is_none());
+        assert!(derive(&one(&clear.replace("\"impact\"", "\"other\""))).is_none());
+        assert!(derive(&one(&decision("critical", false, true))).is_none());
+    }
+
+    #[test]
+    fn only_a_past_decision_alone_on_an_undoable_act_is_past_only() {
+        let one = |d: &str| format!("{{\"type\":\"ship_deploy\",\"decisions\":[{d}]}}");
+        let (clear, irreversible) = (
+            decision("self", false, true),
+            decision("self", false, false),
+        );
         let met = |d: &str, c: &str| {
             d.replacen(
                 &format!("\"{c}\":{{\"met\":false"),
@@ -741,20 +763,6 @@ mod tests {
                 assert!(!past_only(&format!("{past},{}", met(&clear, &c))), "{c}");
             }
         }
-        // grounded is noted, never a stop
-        let ungrounded = clear.replacen(
-            "\"grounded\":{\"met\":true",
-            "\"grounded\":{\"met\":false",
-            1,
-        );
-        let v = derive(&one(&ungrounded)).unwrap();
-        assert_eq!(v.at("rule").text(), "ship_deploy");
-        assert_eq!(v.at("answerable"), &Value::Bool(true));
-        assert_eq!(v.at("met").text(), "reversible");
-        // no type, no impact, or a level the judge may not give: no verdict
-        assert!(derive(&one(&clear).replace("\"type\":\"ship_deploy\",", "")).is_none());
-        assert!(derive(&one(&clear.replace("\"impact\"", "\"other\""))).is_none());
-        assert!(derive(&one(&decision("critical", false, true))).is_none());
     }
 
     #[test]
