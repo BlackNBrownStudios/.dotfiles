@@ -534,6 +534,7 @@ const STORE_VERBS: &[&str] = &[
     "unpark",
     "recommend",
     "line",
+    "unline",
     "judge",
     "precedents",
     "standing",
