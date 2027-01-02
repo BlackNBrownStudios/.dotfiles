@@ -18,6 +18,11 @@ setup() {
   # a suite run from an agent session would be one `Settings::refusal` refuses: each case sets the env it tests
   eval "$(agent-core settings shell)"
   unset $SETTINGS_AGENT_ENV
+  # Nor does an agent above the suite, or a container that hides what is, decide a case here: every key is
+  # who: any, but in the cases that test who may set one (FIXTURE_REGISTRY).
+  FIXTURE_REGISTRY=$SETTINGS_REGISTRY
+  export SETTINGS_REGISTRY="$SANDBOX/any-registry.json"
+  sed 's/"who": "human"/"who": "any"/' "$FIXTURE_REGISTRY" > "$SETTINGS_REGISTRY"
 }
 
 H=3600
@@ -789,7 +794,10 @@ ROWS
   [ ! -e "$SANDBOX/gh/1" ]
 }
 
-@test "an agent session cannot set or end a who: human key; agent-web can, and an any key sets from the session" {
+# The human's own set and end, at a terminal and through the hub's runner: .local/src/kblab/tests/setting_human.rs,
+# whose build can name its caller.
+@test "an agent session cannot set or end a who: human key, and an any key sets from the session" {
+  export SETTINGS_REGISTRY=$FIXTURE_REGISTRY
   # who: human (pace.* raises spend): refused from an agent session, named, logged, the file untouched
   CLAUDECODE=1 run --separate-stderr "$ST" set $K 30
   assert_failure 1
@@ -803,10 +811,15 @@ ROWS
   for v in $SETTINGS_AGENT_ENV; do
     ! env "$v=x" "$ST" set $K 30 2>/dev/null || fail "$v=x set $K"
   done
-  # the hub's audited route is the human's: its runner drops the markers, so its set goes through, by agent-web
-  AGENT_AUDITED=$BASHPID "$ST" set $K 30
-  run cat "$SETTINGS_OVERRIDES"
-  assert_output "$K|30|$SETTINGS_NOW||agent-web"
+  # an agent above is one with every marker cleared, on the hub's audited route too
+  local route
+  for route in '' 'AGENT_AUDITED=$$'; do
+    run --separate-stderr bash -c 'exec -a claude bash -c "$1 \"\$@\"; exit \$?" claude "${@:2}"' _ "$route" "$ST" set $K 30
+    assert_failure 1
+    [[ "$stderr" == *"$K is who: human, and this is an agent session ("*"agent-web's Settings page"* ]] || fail "'$route': $stderr"
+    [ ! -s "$SETTINGS_OVERRIDES" ] || fail "'$route' set $K"
+  done
+  echo "$K|30|$SETTINGS_NOW||agent-web" > "$SETTINGS_OVERRIDES" # the human's set
   # kblab uses the same runner and leaves its session's markers on: refused, the override as it was
   ! AGENT_QUEUE_ITEM=x AGENT_AUDITED=$BASHPID "$ST" set $K 20 2> "$SANDBOX/err" || fail "kblab in a session set $K"
   grep -q "(AGENT_QUEUE_ITEM=x)" "$SANDBOX/err"
@@ -817,9 +830,6 @@ ROWS
   assert_equal "$(agent-core settings get $K)" 30
   run "$ST" history $K
   assert_line --regexp 'refused end, by CLAUDE_CODE_SESSION_ID=s1$'
-  # a hand run with no session env is the human at a terminal
-  "$ST" end $K
-  assert_equal "$(agent-core settings get $K)" "$DEFAULT"
   # a promote makes an override the default, so it is refused the same way
   CLAUDECODE=1 run --separate-stderr "$ST" promote $K --dry-run
   assert_failure 1
@@ -829,7 +839,7 @@ ROWS
   CLAUDECODE=1 "$ST" end $K
   [ ! -s "$SETTINGS_OVERRIDES" ]
   # the skip is the malformed row's alone: a human's window beside it, named by its start, is refused
-  "$ST" set $K 30 --for 1h
+  echo "$K|30|$SETTINGS_NOW|$((SETTINGS_NOW + 3600))|hand" > "$SETTINGS_OVERRIDES"
   echo "$K|nope|$SETTINGS_NOW||hand" >> "$SETTINGS_OVERRIDES"
   CLAUDECODE=1 run --separate-stderr "$ST" end $K "@$SETTINGS_NOW"
   assert_failure 1
@@ -850,7 +860,7 @@ ROWS
 # locked_registry -> a registry with the locked rows the cases below read, one row a line (SETTINGS_REGISTRY):
 # the real registry has none left (P4, ar-11760), and the lock is still the settings CLI's.
 locked_registry() {
-  sed '/^  "settings": \[$/r /dev/stdin' "$SETTINGS_REGISTRY" > "$SANDBOX/settings.json" <<'ROWS'
+  sed '/^  "settings": \[$/r /dev/stdin' "$FIXTURE_REGISTRY" > "$SANDBOX/settings.json" <<'ROWS'
     {"key": "land.workflow-gate.MODE", "label": "Workflow merge gate", "type": "locked", "scope": "fleet", "rule": "al-workflow-gate", "file": ".local/src/fleet/src/land/gate/review.rs", "reader": "t", "description": "t", "reason": "t"},
     {"key": "land.CHECKS_WAIT_TIMEOUT", "label": "Checks wait cap", "type": "locked", "scope": "fleet", "rule": "al-checks-wait-timeout", "file": ".local/src/fleet/src/land/run/mod.rs", "reader": "t", "description": "t", "reason": "t"},
 ROWS
