@@ -295,9 +295,10 @@ pub fn add(p: &Profile, log: &Logger, d: Domain, today: Day) -> Result<Vec<PathB
 
     // The hub goes first: a failed write then leaves nothing registered, so a retry works.
     let mut wrote = Vec::new();
-    let index = p.knowledge.join(&d.id).join(INDEX);
+    let dir = p.knowledge.join(&d.id);
+    let index = dir.join(INDEX);
     if !index.exists() {
-        fs::create_dir_all(index.parent().unwrap())?;
+        fs::create_dir_all(&dir)?;
         md::write_atomic(&index, &index_page(&d, today))?;
         wrote.push(index);
     }

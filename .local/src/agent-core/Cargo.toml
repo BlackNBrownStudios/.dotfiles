@@ -7,6 +7,9 @@ description = "The agent session layer: live Claude/Codex sessions and their tra
 [lib]
 path = "src/lib.rs"
 
+[lints]
+workspace = true
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true

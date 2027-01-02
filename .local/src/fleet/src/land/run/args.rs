@@ -228,7 +228,9 @@ impl Land {
             [one] => {
                 self.c.repo = one.to_string();
                 if !slug(one) {
-                    let (_, bare) = one.split_once('/').unwrap();
+                    let (_, bare) = one
+                        .split_once('/')
+                        .expect("the filter above kept refs with a /");
                     self.c.fj = one.to_string();
                     self.c.pr_ref = format!("{one}{tail}");
                     self.c.repo = bare.to_string();

@@ -82,7 +82,8 @@ unsafe fn cloexec_from(first: u32) {
         fn close_range(first: u32, last: u32, flags: i32) -> i32;
     }
     const CLOSE_RANGE_CLOEXEC: i32 = 4; // mechanism: the kernel's flag bit, linux/close_range.h
-                                        // SAFETY: close_range takes integers only, and with this flag it closes nothing before the exec.
+
+    // SAFETY: close_range takes integers only, and with this flag it closes nothing before the exec.
     unsafe { close_range(first, u32::MAX, CLOSE_RANGE_CLOEXEC) };
 }
 
@@ -96,7 +97,8 @@ unsafe fn cloexec_from(first: u32) {
     }
     const F_SETFD: i32 = 2; // mechanism: POSIX fcntl.h
     const FD_CLOEXEC: i32 = 1; // mechanism: POSIX fcntl.h
-                               // SAFETY: getdtablesize takes nothing and cannot fail.
+
+    // SAFETY: getdtablesize takes nothing and cannot fail.
     let end = unsafe { getdtablesize() };
     for fd in first as i32..end {
         // SAFETY: F_SETFD on an fd number only sets its flag; a closed number returns EBADF.

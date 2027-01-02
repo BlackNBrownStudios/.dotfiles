@@ -69,10 +69,12 @@ pub fn ending() {
 
 /// Whether a process PID runs, whoever owns it.
 pub fn running(pid: i32) -> bool {
+    if pid <= 0 {
+        return false;
+    }
     // SAFETY: signal 0 sends nothing; kill(2) only answers.
-    pid > 0
-        && (unsafe { kill(pid, 0) } == 0
-            || std::io::Error::last_os_error().kind() == std::io::ErrorKind::PermissionDenied)
+    let answered = unsafe { kill(pid, 0) } == 0;
+    answered || std::io::Error::last_os_error().kind() == std::io::ErrorKind::PermissionDenied
 }
 
 /// Wait `d`, less when a signal is caught. `std::thread::sleep` goes on after one; poll(2) returns.

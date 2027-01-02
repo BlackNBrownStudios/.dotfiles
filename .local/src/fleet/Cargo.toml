@@ -14,6 +14,9 @@ path = "src/lib.rs"
 default = ["front"]
 front = []
 
+[lints]
+workspace = true
+
 [dependencies]
 # The one Ask type (agent-core asks.rs) and the one project lookup every fleet reader shares.
 agent-core = { path = "../agent-core", features = ["md"] }

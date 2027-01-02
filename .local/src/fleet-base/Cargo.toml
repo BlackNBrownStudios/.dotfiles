@@ -7,6 +7,9 @@ description = "What the fleet's Rust tools share that holds no fleet fact: JSON,
 [lib]
 path = "src/lib.rs"
 
+[lints]
+workspace = true
+
 [dependencies]
 # The one clock (`now`) and the settings reader `checkout::settings` opens.
 agent-core = { path = "../agent-core" }

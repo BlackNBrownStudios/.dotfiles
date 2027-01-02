@@ -776,7 +776,7 @@ pub fn apply(
     if dry_run {
         print!("{s}");
     } else {
-        fs::create_dir_all(log_file.parent().unwrap())?;
+        fs::create_dir_all(log_file.parent().expect("a log is in the log dir"))?;
         md::write_atomic(&log_file, &s)?;
         after_log(p, log, retired, &items, &compiled);
         log.info("knowledge", &format!("{}: {}", batch.date, counts(&out)));
@@ -1155,7 +1155,7 @@ fn snapshot_original(p: &Profile, file: &Path) -> Result<()> {
     if copy.exists() {
         return Ok(());
     }
-    fs::create_dir_all(copy.parent().unwrap())?;
+    fs::create_dir_all(copy.parent().expect("a copy is under originals/"))?;
     fs::write(&copy, old)?;
     Ok(())
 }
