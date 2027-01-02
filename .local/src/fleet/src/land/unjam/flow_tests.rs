@@ -712,6 +712,9 @@ fn critical_work_with_no_passed_review_merges_on_the_humans_yes_and_else_is_aske
         };
         let mut r = Repo::new().pr("7", vec![unreviewed]);
         r.caller = AGENT;
+        if rc == 0 {
+            r.place = AGENT_FORCED.to_vec();
+        }
         r.files = vec![("7", ".local/src/fleet/src/judge.rs")];
         let s = r.script();
         let policy = concat!(
