@@ -389,10 +389,11 @@ FAKE
   printf 'h2-p1\t%s\tfixed\n' "$id" > "$SANDBOX/holds"
   run "$AGENT_ASK" show "$id"
   assert_line 'judge: human'
-  # The asker may not answer it, and the refusal names the check.
+  # The asker may not answer it, and the refusal names its pick, not a check.
   run "$AGENT_ASK" answer --by agent "$id" fixed
   assert_failure
-  assert_output --partial "agent-ask check $id"
+  assert_output --partial "agent-ask recommend $id"
+  refute_output --partial "agent-ask check $id"
   # A check that fails now is kept, and the ask stays pending.
   run "$AGENT_ASK" check "$id" "test -f '$ok'"
   assert_success
@@ -413,7 +414,7 @@ FAKE
   assert_line 'delivery: queued'
 }
 
-@test "check: refused on an approval, a judge-authority ask, a wait on a build, more than one command word, and post while it passes; with no recommendation it answers done; a held item it would not release keeps the ask" {
+@test "check: refused on an approval, a judge-authority ask, a wait on a build, more than one command word, and an ask with options or post while it passes; with no options it answers done; a held item it would not release keeps the ask" {
   cat > "$BATS_TEST_TMPDIR/aq" <<FAKE
 #!/usr/bin/env bash
 case "\$1" in ask-holds) cat "$SANDBOX/holds" 2>/dev/null ;; esac
@@ -459,7 +460,15 @@ FAKE
   run "$AGENT_ASK" check "$id" test -f '/tmp/a b'
   assert_failure 2
   assert_output --partial "one quoted line"
-  # With options and no recommendation, a passing check answers done, as the gh check always has.
+  # With options, a check that passes already is refused and leaves the ask as it was (ar-13577).
+  cp "$(ask_file "$id")" "$BATS_TEST_TMPDIR/before"
+  run "$AGENT_ASK" check "$id" true
+  assert_failure 2
+  assert_output --partial "$id has options and its check passes on ws already (true)"
+  run diff "$BATS_TEST_TMPDIR/before" "$(ask_file "$id")"
+  assert_success
+  # With no options, a passing check answers done, as the gh check always has.
+  id="$("$AGENT_ASK" post --project demo 'is the new key on razer?' 2>/dev/null)"
   run "$AGENT_ASK" check "$id" 'test  -n x'
   assert_success
   run "$AGENT_ASK" show "$id"
@@ -467,17 +476,18 @@ FAKE
   assert_line 'check: test  -n x'
   assert_line --regexp '^answer: done: its check passed on ws at [0-9:]+ \(test -n x\)\. Rerun the step that needed it\.$'
   # post refuses an ask whose check passes already: it would wait on nothing.
-  run --separate-stderr "$AGENT_ASK" post --project demo --options 'a=do a|b=do b' --recommend a --check true 'a or b?'
+  run --separate-stderr "$AGENT_ASK" post --project demo --options 'a=do a|b=do b' --recommend a --check true 'which port, a or b?'
   [ "$status" -eq 2 ]
   [[ "$stderr" == *"its check passes on ws (true)"* ]]
   # A held item that only `b` releases: answering `a` would leave it held, so the ask stays pending.
-  id="$("$AGENT_ASK" post --project demo --options 'a=do a|b=do b' --recommend a --check false 'a or b?' 2>/dev/null)"
+  local act="$BATS_TEST_TMPDIR/act"
+  id="$("$AGENT_ASK" post --project demo --options 'a=do a|b=do b' --recommend a --check "test -f '$act'" 'which disk, a or b?' 2>/dev/null)"
   printf 'item-1\t%s\tb\n' "$id" > "$SANDBOX/holds"
-  run "$AGENT_ASK" check "$id" true
-  assert_success
+  touch "$act"
+  "$AGENT_ASK" assume-due 2>/dev/null
   run "$AGENT_ASK" show "$id"
   assert_line 'status: pending'
-  assert_line 'check: true'
+  assert_line "check: test -f '$act'"
   : > "$SANDBOX/holds"
   "$AGENT_ASK" assume-due 2>/dev/null
   run "$AGENT_ASK" show "$id"

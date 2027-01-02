@@ -2,7 +2,8 @@
 # tests/secret-scan.sh: gitleaks over the lines a pull request adds. Each case builds an origin whose
 # base already holds a token, merges a PR branch into it with --no-ff as actions/checkout's merge
 # commit is, and scans a depth-2 clone, the lint job's checkout. The tokens are made at run time, so
-# this file holds none for the scan of its own PR to find.
+# this file holds none for the scan of its own PR to find. The --staged cases commit through the real
+# .githooks/pre-commit.
 
 bats_require_minimum_version 1.5.0
 
@@ -82,4 +83,66 @@ merge_and_scan() {
   run "$SUBJECT"
   assert_failure 1
   assert_output --partial 'secret-scan: .gitleaksignore would set'
+}
+
+# hook_commit: commit the origin's index through this repo's own hooks
+hook_commit() {
+  run git -C "$O" -c core.hooksPath="$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)/.githooks" commit -qm staged
+}
+
+@test "pre-commit refuses a staged token, named by file and redacted, under color.ui=always too" {
+  tok=$(token) head=$(git -C "$O" rev-parse HEAD)
+  printf 'tok=%s\n' "$tok" >"$O/c.txt"
+  git -C "$O" add c.txt
+  for color in auto always; do
+    git -C "$O" config color.ui "$color"
+    hook_commit
+    assert_failure 1
+    assert_output --regexp 'File: +c\.txt'
+    assert_output --partial 'pre-commit: the secret scan refused'
+    refute_output --partial "$tok"
+  done
+  assert_equal "$(git -C "$O" rev-parse HEAD)" "$head"
+}
+
+@test "pre-commit passes a clean index, though the tree and the base hold a token" {
+  printf 'tok=%s\n' "$(token)" >"$O/unstaged.txt"
+  printf 'more\n' >>"$O/old.txt"
+  git -C "$O" add old.txt
+  hook_commit
+  assert_success
+}
+
+@test "pre-commit passes a commit that renames more files than diff.renameLimit" {
+  git -C "$O" config diff.renameLimit 1
+  for i in 1 2 3; do seq "$i" 7 300 >"$O/f$i"; done
+  commit files
+  for i in 1 2 3; do git -C "$O" mv "f$i" "moved$i"; printf 'more\n' >>"$O/moved$i"; done
+  git -C "$O" add -u
+  # the limit is passed: git warns on this diff
+  run git -C "$O" diff --staged
+  assert_output --partial 'rename detection was skipped'
+  hook_commit
+  assert_success
+}
+
+@test "the staged scan refuses when git cannot read the index, where gitleaks alone passes" {
+  cd "$O"
+  printf 'not an index\n' >"$BATS_TEST_TMPDIR/bad"
+  export GIT_INDEX_FILE="$BATS_TEST_TMPDIR/bad"
+  run "$SUBJECT" --staged
+  assert_failure 1
+  assert_output --partial 'secret-scan: git cannot read the staged diff'
+  # NEGATIVE CONTROL: gitleaks reads the failed diff as an empty one. Once this fails, the check can go.
+  run gitleaks git --no-banner --staged .
+  assert_success
+}
+
+@test "the staged scan refuses when gitleaks is not installed" {
+  cd "$O"
+  mkdir "$BATS_TEST_TMPDIR/bin"
+  ln -s "$(command -v git)" "$BATS_TEST_TMPDIR/bin/git"
+  run env PATH="$BATS_TEST_TMPDIR/bin" "$BASH" "$SUBJECT" --staged
+  assert_failure 1
+  assert_output --partial 'secret-scan: gitleaks is not on PATH'
 }
