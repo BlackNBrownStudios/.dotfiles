@@ -220,6 +220,11 @@ approve_post() {
   id="$(approve_post 'merge #9?' --human-yes)"
   run "$AGENT_ASK" show "$id"
   assert_line 'human_yes: yes'; assert_line 'status: pending'; assert_line 'judge: human'; assert_line 'judge_rule: gate'; assert_line 'judge_level: fleet'
+  # One the judge left to the human stays theirs on a later pass, with no flag too (an ask from before it).
+  sed -i '/^human_yes:/d' "$(ask_file "$id")"
+  run "$AGENT_ASK" sweep --all
+  run "$AGENT_ASK" show "$id"
+  refute_line 'human_yes: yes'; assert_line 'status: pending'; assert_line 'judge: human'
   # So is one that names an act only the human does (every session's approval names one).
   id="$(approve_post 'pay the invoice?' --context 'the week 51 bill. capability: money')"
   run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; assert_line 'judge: human'; assert_line 'judge_rule: gate'

@@ -207,7 +207,6 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   PINNED_ENV="${LAUNCH_ENV}ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 "
   # capabilities.md's reader (capability_keys)
   source_untraced "$REPO_ROOT/.local/lib/capabilities.sh"
-  source_untraced "$REPO_ROOT/.local/lib/agent-store.sh"
   fd_entry_env
   # A sandboxed launch line runs claude under the built agent-core, named by its real path.
   AGENT_CORE=$(readlink -f "$REPO_ROOT/.local/bin/agent-core")
@@ -774,7 +773,7 @@ dispatch_sessions() {
   jq -c '.sessions |= map(. + {by: "dispatch"})' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
 }
 
-# outcome: what the pass told fleet-liveness, through the real agent-proof.sh the sandbox links.
+# outcome: what the pass told fleet-liveness, through the real `agent-core proof`.
 # agentctl calls a run that says nothing STALLED.
 outcome() { cat "$HOME/.local/state/agentctl/fleet-dispatch/last-outcome" 2>/dev/null; }
 
@@ -1120,7 +1119,7 @@ units_left() {
   printf '{"slots_free":%s,"workers_free":%s}\n' "$1" "${2:-0}" > "$HEADROOM"
 }
 
-# hold_for <minutes ago> <why>: the hold agent-proof.sh keeps for fleet-dispatch.
+# hold_for <minutes ago> <why>: the hold `agent-core proof` keeps for fleet-dispatch.
 hold_for() {
   local d="$HOME/.local/state/agentctl/fleet-dispatch"; mkdir -p "$d"
   echo "$(( $(date +%s) - $1 * 60 ))" > "$d/held_since"; printf '%s' "$2" > "$d/held_why"

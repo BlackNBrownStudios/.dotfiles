@@ -410,7 +410,7 @@ drop_items() {
   assert_line --regexp '^judge_call: [0-9a-f]{12}$'
 }
 
-@test "judge: every human criterion beats the type, however safe the type looks" {
+@test "judge: every human criterion beats the type, but an earlier answer alone yields to the recommendation on an undoable act" {
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
   sandbox_runner_on ask-judge
   fake_judge "$(SCORE_TYPE=ship_deploy score external)"
@@ -426,6 +426,51 @@ drop_items() {
   run "$AGENT_ASK" show "$id"
   assert_line 'status: answered'
   assert_line 'judge_evidence: q grounded'
+  # an undoable act that only goes against an earlier answer takes the recommendation
+  local past c; past="$(score against-precedent)"
+  fake_judge "$past"
+  id="$("$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' --recommend yes 'move the check?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'answered_by: judge'
+  assert_line 'answer: yes'
+  assert_line 'judge_rule: ship_deploy'
+  assert_line --regexp '^judge_met: .*against-precedent'
+  # once the human turns that down, the same choice is theirs again, by the disagreement's id
+  "$AGENT_ASK" answer --by human "$id" no
+  sed -i 's/^judge_override_at: .*/judge_override_at: 2026-11-01T10:00:00-0800/' "$(ask_file "$id")"
+  local again; again="$(jq -c --arg e "$id: the human chose no" '.decisions[0]["against-precedent"].evidence = $e' <<<"$past")"
+  # held <rule> <verdict> [post flags]: the ask stays the human's under that rule
+  held() {
+    local rule="$1"; fake_judge "$2"; shift 2
+    id="$("$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' "$@" "case $((++n)) of $rule?" 2>/dev/null)"
+    run "$AGENT_ASK" show "$id"
+    assert_line 'status: pending'
+    assert_line "judge_rule: $rule"
+  }
+  local n=0
+  held against-precedent "$again" --recommend yes
+  # a machine added, CI resized or a production delete stays theirs, with an earlier answer in the way or not
+  for c in fleet-scope ci-capacity external; do
+    held "$c" "$(score "$c")" --recommend yes
+  done
+  held external "$(jq -c '.decisions[0].external = {evidence: "q", met: true}' <<<"$past")" --recommend yes
+  held against-precedent "$(jq -c '.decisions[0]["fleet-scope"] = {evidence: "q", met: true}' <<<"$past")" --recommend yes
+  held against-precedent "$(jq -c '.decisions[0]["ci-capacity"] = {evidence: "q", met: true}' <<<"$past")" --recommend yes
+  held against-precedent "$(jq -c '.decisions[0].reversible = {evidence: "q", met: false}' <<<"$past")" --recommend yes
+  # so does one with no recommendation, a different answer of the judge's own, or a type with no cell
+  held against-precedent "$past"
+  held against-precedent "$(score against-precedent no)" --recommend yes
+  held against-precedent "$(SCORE_TYPE=product_taste score against-precedent)" --recommend yes
+  assert_line 'judge: human'
+  # one that waits on its delay leans to the recommendation, and an agent may not answer it meanwhile
+  export AGENT_ASK_DELAY_RULES=ship_deploy@repo=240
+  held ship_deploy "$past" --recommend yes
+  assert_line 'judge: take-recommend'
+  run "$AGENT_ASK" answer --by agent "$id" no
+  assert_failure
+  assert_output --partial 'it goes against what the human decided before'
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
 }
 
 @test "post runs the judge before it returns, unless runner.ask-judge.ENABLED is no" {

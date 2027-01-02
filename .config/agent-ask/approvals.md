@@ -9,6 +9,8 @@ These approvals are the human's own whatever the judge thinks (`human_approval` 
 - An audit of the judge (`--audit-of`).
 - One with no recommendation.
 
+An approval the judge left to the human stays theirs: a later pass, `sweep --all` included, keeps that verdict, so an ask filed before `--human-yes` existed is never answered by it.
+
 An ask that names the judge's own authority is the human's too, by the human floor (README, "The answer judge").
 
 Why: the human takes the recommendation on about 90% of asks, and said to go by it (2027-01-02, "go off your recs").

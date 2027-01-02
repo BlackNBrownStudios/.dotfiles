@@ -1181,6 +1181,41 @@ fn the_overview_holds_its_sections_in_order_and_the_agents_document_keeps_the_ar
 }
 
 #[test]
+fn answered_for_you_names_each_answer_and_how_to_reverse_it_only_when_there_is_one() {
+    let mut i = green();
+    assert!(!build(&i).markdown().contains("## Answered for you"));
+    i.past_rulings = (1..=6)
+        .map(|n| PastRuling {
+            id: format!("aB{n}xYz"),
+            project: "orbit".into(),
+            answer: "land it now".into(),
+            question: format!(
+                "Land the orbit login change {n} before the sprint ends? {}",
+                "It waits. ".repeat(40)
+            ),
+        })
+        .collect();
+    let b = build(&i);
+    let md = b.markdown();
+    let section = md.split("## Answered for you").nth(1).unwrap();
+    assert!(
+        section.contains("kblab ask answer ID by=human answer=PICK"),
+        "{md}"
+    );
+    assert!(
+        section.contains("- orbit (ask aB1xYz): took land it now. Land the orbit login change 1"),
+        "{md}"
+    );
+    assert!(section.contains("2 more: run agent-ask batch.") && !section.contains("aB5xYz"));
+    assert!(b
+        .answered_for_you
+        .iter()
+        .all(|l| l.full().chars().count() <= ITEM_MAX));
+    let found = grader::grade(&["--channel", "briefing"], &md);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
 fn the_agents_line_names_the_worst_area() {
     let i = green();
     assert_eq!(

@@ -5,7 +5,6 @@
 //! - `watch FILE...`: print the watch text (T0, a newline, one `FILE=mtime:size` line each)
 //! - `changed WATCH`: exit 0 when a watched file changed since that watch text, 1 when not
 //! - `verdict LOG RC WATCH`: print the verdict word; exit 1 on FAILED and STALLED
-//!   (both also take the watch as two arguments, T0 and the rest, for agent-proof.sh)
 //! - `report NAME VERDICT DETAIL [WHY...]`, `outcome NAME VERDICT WORDS [WHY...]`
 //! - `runner-outcome VERDICT WORDS [WHY...]`: `outcome` for the runner this pass runs as
 //!   (`$AGENTCTL_NAME`); nothing outside agentctl. For a tool also run by hand: under agentctl a pass
@@ -21,17 +20,13 @@ use crate::proof::{self, Env, Watch};
 use std::io::Write;
 use std::path::Path;
 
-fn watch(t0: &str, pre: &str) -> Watch {
+/// A watch from the whole text `watch` printed, or from no watch at all ("").
+fn watch(text: &str) -> Watch {
+    let (t0, pre) = text.split_once('\n').unwrap_or((text, ""));
     Watch {
         t0: t0.to_string(),
         pre: pre.to_string(),
     }
-}
-
-/// A watch from the whole text `watch` printed, or from no watch at all ("").
-fn watch_text(text: &str) -> Watch {
-    let (t0, pre) = text.split_once('\n').unwrap_or((text, ""));
-    watch(t0, pre)
 }
 
 fn verdict(log: &str, rc: &str, watch: Watch) -> i32 {
@@ -85,10 +80,8 @@ pub fn run(args: &[String]) -> i32 {
             print!("{}", Watch::new(files).text());
             0
         }
-        ("changed", [t0, pre]) => exit(watch(t0, pre).changed()),
-        ("changed", [text]) => exit(watch_text(text).changed()),
-        ("verdict", [log, rc, t0, pre]) => verdict(log, rc, watch(t0, pre)),
-        ("verdict", [log, rc, text]) => verdict(log, rc, watch_text(text)),
+        ("changed", [text]) => exit(watch(text).changed()),
+        ("verdict", [log, rc, text]) => verdict(log, rc, watch(text)),
         ("report", [name, verdict, detail, ..]) => {
             proof::report(&env(), name, verdict, detail, &whys(3));
             0
@@ -131,8 +124,6 @@ mod tests {
 
     #[test]
     fn verdict_exit_is_its_class() {
-        assert_eq!(code(&["verdict", "", "2", "0", ""]), 1);
-        assert_eq!(code(&["changed", "0", ""]), 1);
         assert_eq!(code(&["verdict", "", "2", ""]), 1);
         assert_eq!(code(&["changed", "0"]), 1);
     }
