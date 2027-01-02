@@ -72,7 +72,7 @@ fn spent_ask(e: &Epic, last: &Value) -> Option<String> {
         context: &context,
         resume: &resume,
         question: &question,
-        ..Post::to(&asks, &map)
+        ..Post::to(&asks, &map, "dispatch-epic")
     });
     match posted {
         Ok(id) => {

@@ -622,6 +622,7 @@ impl Store {
             ))
             .arg("--context")
             .arg(context)
+            .args(["--agent", "agent-propose"])
             .args(["--resume", "run: agent-propose answered", "--"])
             .arg(q)
             .stderr(Stdio::piped());

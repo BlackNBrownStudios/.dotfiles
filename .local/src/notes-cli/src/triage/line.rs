@@ -772,6 +772,7 @@ pub(super) fn post_ask(p: &str, opts: &str, rec: &str, why: &str, context: &str,
         opts,
     ]);
     c.args(["--recommend", rec, "--why", why, "--context", context]);
+    c.args(["--agent", "inbox-triage"]);
     c.args(["--resume", "run:notes inbox-triage --answer", "--", q]);
     run_cmd(&mut c, None)
 }
