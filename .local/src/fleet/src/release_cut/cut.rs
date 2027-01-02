@@ -10,6 +10,7 @@ use crate::ask::answer::key_value;
 use crate::release_state::tags::sort_v;
 use crate::sms::read::last_line;
 use crate::text::prefix;
+use agent_core::md::RELEASE_PREPARE;
 use std::cmp::Ordering;
 use std::process::Command;
 
@@ -21,7 +22,7 @@ const SHA_LEN: usize = 10; // mechanism: the log lines' sha width, which tests r
 /// (notes-cli docs/board.md, "The task row").
 pub(super) fn prepare_row(nv: &str, br: &str, reason: &str, check: &str) -> [String; 3] {
     [
-        format!("run(release): prepare {nv}: open and land its release PR from {br} to {RELEASE_BRANCH}; {reason} #size/s"),
+        format!("{RELEASE_PREPARE}{nv}: open and land its release PR from {br} to {RELEASE_BRANCH}; {reason} #size/s"),
         format!("goal: {RELEASE_BRANCH} holds {nv}, so release-cut can cut it"),
         format!("check: {check}"),
     ]

@@ -31,11 +31,11 @@ impl Home {
     }
 
     /// `agent-queue` on this HOME's PATH: `overlaps` prints `holds` (`<row id>\t<slug>` lines).
-    fn queue(&self, holds: &str) {
+    pub(super) fn queue(&self, holds: &str) {
         self.stub("agent-queue", &format!("#!/bin/sh\nprintf '{holds}'\n"));
     }
 
-    fn write_sheet(&self, rows: &str) {
+    pub(super) fn write_sheet(&self, rows: &str) {
         fs::write(
             self.sheet_path(),
             format!("# demo\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n{rows}"),
@@ -153,17 +153,26 @@ fn reopen_refuses_an_unready_row_unless_a_live_item_works_it() {
     h.write_sheet(&format!(
         "- [x] fix(ui): bare #size/s #owner/agent <!-- id:dm-1 done:2026-12-01 pr:1 -->\n\
          - [x] fix(ui): planned #plan #size/s #owner/agent <!-- id:dm-2 done:2026-12-01 pr:2 -->\n  {GOAL}\n  {CHECK}\n\
-         - [x] fix(ui): ready #size/s #owner/agent <!-- id:dm-3 done:2026-12-01 pr:3 -->\n  {GOAL}\n  {CHECK}\n"
+         - [x] fix(ui): ready #size/s #owner/agent <!-- id:dm-3 done:2026-12-01 pr:3 -->\n  {GOAL}\n  {CHECK}\n\
+         - [x] the menu is untyped #size/s #owner/agent <!-- id:dm-4 done:2026-12-01 pr:4 -->\n  {GOAL}\n  {CHECK}\n\
+         - [x] feat(ui): a story #size/l #owner/agent <!-- id:dm-5 done:2026-12-01 pr:5 -->\n  item: some-slug\n"
     ));
     let reopen = |id: &str| agent(&h, &["reopen", "--why", "false close", id]);
     let before = h.sheet();
-    for id in ["dm-1", "dm-2"] {
+    for id in ["dm-1", "dm-2", "dm-4"] {
         refused_as_unready(&reopen(id));
         assert_eq!(h.sheet(), before, "{id} was written");
     }
-    // NEGATIVE CONTROLS: a ready row reopens, and so does one a live item holds.
+    // NEGATIVE CONTROLS: a ready row reopens, and so does a story row, which its `item:` line briefs, and one a live
+    // item holds.
     ok(&reopen("dm-3"));
     assert!(h.sheet().contains("- [ ] fix(ui): ready"), "{}", h.sheet());
+    ok(&reopen("dm-5"));
+    assert!(
+        h.sheet().contains("- [ ] feat(ui): a story"),
+        "{}",
+        h.sheet()
+    );
     h.queue("dm-1\\tsome-item\\n");
     ok(&reopen("dm-1"));
     assert!(h.sheet().contains("- [ ] fix(ui): bare"), "{}", h.sheet());

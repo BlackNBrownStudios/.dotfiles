@@ -23,7 +23,8 @@
 # does. cache-hit is true only for an exact key. How long a tag stays is the
 # registry's retention, per repo (home-config apps/ci-registry/README.md).
 # A restore or lookup that cannot reach the registry, or a layer whose digest does not match, is a
-# miss with a warning: the job compiles cold, as on any cache miss. A failed save fails the step.
+# miss with a warning: the job compiles cold, as on any cache miss. A failed save fails the step, unless the
+# registry holds its tag: it may refuse a second write, as when a first try landed and its answer was lost.
 # One request a run is tried again, when its answer was transient (twice): a job that needs a handed-over
 # binary has no cold path, so one reset connection must not fail it (ar-11057). Every try ends within 30 s
 # of a stall, but nothing bounds the unpack: only a restore with RESTORE_SECS is sure to end inside a 1-minute
@@ -195,6 +196,9 @@ upload() {
   reg --max-time 600 --speed-limit 1000000 --speed-time 30 -X PUT -H 'Content-Type: application/octet-stream' -T "$1" -o /dev/null "$loc${sep}digest=$2"
 }
 
+# held <tag>: the registry has the tag. It says nothing, so last_err stays the push's.
+held() { reg --max-time 30 -I -H 'Accept: application/vnd.oci.image.manifest.v1+json' -o /dev/null "$base/manifests/$1" 2>/dev/null; }
+
 # cache_save: the paths that exist, as one gzip -1 layer (hashed as it is written) under a new tag.
 cache_save() {
   local start=$SECONDS have=() p digest size tag
@@ -217,7 +221,7 @@ cache_save() {
     layers: [{mediaType: "application/vnd.oci.image.layer.v1.tar+gzip", digest: $d, size: $s[0]}]
   }' >"$tmp/manifest.json"
   if twice upload "$tmp/config" "$EMPTY" && twice upload "$tmp/layer.tgz" "$digest" &&
-    twice reg --max-time 30 -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary @"$tmp/manifest.json" -o /dev/null "$base/manifests/$tag"; then
+    { twice reg --max-time 30 -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary @"$tmp/manifest.json" -o /dev/null "$base/manifests/$tag" || held "$tag"; }; then
     echo "cargo cache: pushed $tag for $KEY, $size B in $((SECONDS - start)) s"
   else
     echo "::error::cargo cache: pushing $tag to $base failed after $((SECONDS - start)) s: $(last_err)"

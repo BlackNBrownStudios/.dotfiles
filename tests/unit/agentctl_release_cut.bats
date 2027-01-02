@@ -987,6 +987,8 @@ SH
   assert_output --partial 'the cut.yml run 12 for game v1.2.0 succeeded; the roll follows its tag'
   assert_output --partial 'game: Forgejo has no deployments API, so promote.deployment_suffix is skipped'
   grep -qx 'https://git.example.test/api/v1/repos/o/game/tags/v1.2.0' "$F/fj.urls"
+  grep -qx 'https://git.example.test/api/v1/repos/o/game/actions/runs?workflow_id=ci.yml&status=success&ref=refs/heads/main&limit=50&page=1' "$F/fj.urls"
+  grep -qx 'https://git.example.test/api/v1/repos/o/game/actions/runs?workflow_id=cut.yml&limit=20&page=1' "$F/fj.urls"
   [ ! -e "$F/dispatched" ]
   # A Forgejo project's tests must be head-tested: no tested-sha store is read there (negative control).
   rm -rf "$AGENTCTL_INBOX" "$F/fjdispatched" && echo 0 > "$F/tag"
