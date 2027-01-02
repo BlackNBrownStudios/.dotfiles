@@ -64,7 +64,7 @@ bash_decision() {
   for c in 'cat big.txt | head -n 5' 'cat big.txt | wc -l' 'cat big.txt > out.txt' 'cat big.txt >> out.txt' 'x=$(cat big.txt); echo ${#x}' 'cat small.txt' 'cat blob.dat' \
     'rg -n 5 big.txt' 'echo "cat big.txt"' 'cat big.txt 1> out.txt' 'cat big.txt &> out.txt' $'# cat big.txt\nls' 'cat deep.txt' "cat <<'EOF' > f.txt
 cat big.txt
-EOF" 'cat'; do
+EOF" $'cat <<\\EOF > f.txt\ncat big.txt\nEOF' 'cat'; do
     run bash_decision "$c"
     assert_output allow
   done
