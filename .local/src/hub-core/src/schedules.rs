@@ -1080,6 +1080,20 @@ fn parse_liveness(out: &str) -> HashMap<String, String> {
         .collect()
 }
 
+/// The faults `agentctl liveness` names. Exit 0 is none and exit 1 is one line or more, so any
+/// other code, or an exit 1 that printed nothing (agentctl's own refusals exit 1), is a failed run.
+fn read_liveness(runner: &dyn Runner) -> Result<HashMap<String, String>, String> {
+    let argv = ["agentctl", "liveness", "--peek"].map(String::from);
+    let (code, out) = runner.output(&argv)?;
+    let first = out.trim().lines().next().unwrap_or_default();
+    match (code, first) {
+        (0, _) => Ok(parse_liveness(&out)),
+        (1, f) if !f.is_empty() => Ok(parse_liveness(&out)),
+        (_, "") => Err(format!("{} exited {code}", argv.join(" "))),
+        (_, f) => Err(format!("{} exited {code}: {f}", argv.join(" "))),
+    }
+}
+
 /// `systemctl --user show` for `units`, or nothing with none to ask about.
 fn show(
     runner: &dyn Runner,
@@ -1364,11 +1378,7 @@ impl Sources {
             let reds = s.spawn(reds);
             let queued = s.spawn(|| queue::list(runner, "queued"));
             let board = s.spawn(board);
-            let live = s.spawn(|| {
-                runner
-                    .output(&["agentctl", "liveness", "--peek"].map(String::from))
-                    .map(|(_, out)| parse_liveness(&out))
-            });
+            let live = s.spawn(|| read_liveness(runner));
             let gone = || "panicked".to_string();
             Sources {
                 timers: timers

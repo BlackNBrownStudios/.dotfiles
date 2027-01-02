@@ -797,6 +797,50 @@ fn status_says_how_it_stands_what_is_on_it_and_when_next() {
     );
 }
 
+/// `agentctl liveness --peek` ending at this exit code with this stdout.
+struct Liveness(i32, &'static str);
+
+impl Runner for Liveness {
+    fn run(&self, argv: &[String]) -> Result<String, String> {
+        Err(format!("its exit code is dropped: {argv:?}"))
+    }
+    fn output(&self, argv: &[String]) -> Result<(i32, String), String> {
+        assert_eq!(argv, ["agentctl", "liveness", "--peek"]);
+        Ok((self.0, self.1.into()))
+    }
+}
+
+#[test]
+fn a_liveness_run_that_failed_is_an_error_on_the_page_not_no_faults() {
+    let dir = std::env::temp_dir().join(format!("hub-core-liveness-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut paths = fleet::Paths::from_env();
+    paths.agents = dir.clone();
+    paths.jobs.agentctl = dir.clone();
+    let read = |code, out| {
+        let (mut rows, mut errors) = (vec![], vec![]);
+        let live = read_liveness(&Liveness(code, out));
+        let live = read_agentctl(&paths, AT, &[], live, &mut rows, &mut errors);
+        errors.retain(|e| e.starts_with("liveness: "));
+        (live.len(), errors)
+    };
+    let failed = |why: &str| {
+        let e = format!("liveness: agentctl liveness --peek exited {why}");
+        (0, vec![e])
+    };
+    assert_eq!(read(0, ""), (0, vec![]), "no faults");
+    assert_eq!(read(1, "dream: FAILED\n"), (1, vec![]), "a fault");
+    assert_eq!(
+        read(1, "fleet: no runner has reported an outcome\n"),
+        (0, vec![]),
+        "the fleet-wide fault is the watch's, and still an answer"
+    );
+    assert_eq!(read(2, ""), failed("2"));
+    assert_eq!(read(2, "bad: conf\nmore\n"), failed("2: bad: conf"));
+    assert_eq!(read(1, ""), failed("1"), "a refusal: no fault line");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn a_liveness_fault_folds_into_the_state_and_says_why() {
     let live = parse_liveness(
