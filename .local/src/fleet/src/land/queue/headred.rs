@@ -124,7 +124,15 @@ fn judge(pr: &Pr, base: &str, head: &str, ans: &Value) -> Judged {
         format!("#{n} left {base}'s merge queue on failed checks at this head ({short}, {what}): enqueued again it tests the same code and fails the same way, restarting the entries behind it, so it is not enqueued; fix the red on the PR (fix-ci), or merge {base} in when it clashes with a PR that landed since, push, then re-run")
     };
     let removed = removed(reds.len(), last);
-    let runs = match merge_group_runs(pr).and_then(|runs| entry_runs(&runs, base, n, &pushed)) {
+    let list = merge_group_runs(pr, &pushed, last);
+    // A list as long as the limit may leave out a red run. It stays that long, so it refuses, and a push clears it.
+    let full = |l: &String| json::parse(l).is_some_and(|l| l.items().len() >= RUN_LIMIT);
+    if list.as_ref().is_ok_and(full) {
+        return Judged::Red(line(format!(
+            "{removed}, its merge_group runs among {RUN_LIMIT} or more since the push, past what one list returns"
+        )));
+    }
+    let runs = match list.and_then(|runs| entry_runs(&runs, base, n, &pushed)) {
         Ok(runs) if runs.is_empty() => {
             return Judged::Red(line(format!("{removed}, its merge_group runs not found")));
         }
@@ -255,15 +263,22 @@ fn run_verdict(jobs: &str, concl: &str) -> Result<Run, String> {
     })
 }
 
-/// The repo's merge_group run list, newest first.
-fn merge_group_runs(pr: &Pr) -> Result<String, String> {
+/// The most runs one read of the list takes: GitHub returns no more than 1000 for a filtered list.
+const RUN_LIMIT: usize = 1000;
+
+/// The repo's merge_group runs created from the head's push PUSHED to its LAST removal, newest first. The list holds
+/// every PR's runs (200 covered 5.5 hours on 2027-01-02), so the newest ones say nothing of a head judged later
+/// (#7747: refused as "not found" 4 hours after its removal).
+fn merge_group_runs(pr: &Pr, pushed: &str, last: &str) -> Result<String, String> {
     let mut a = strs(&["run", "list"]);
     a.extend(pr.r());
     a.extend(strs(&[
         "--event",
         "merge_group",
+        "--created",
+        &format!("{pushed}..{last}"),
         "--limit",
-        "200",
+        &RUN_LIMIT.to_string(),
         "--json",
         "databaseId,headBranch,conclusion,createdAt",
     ]));

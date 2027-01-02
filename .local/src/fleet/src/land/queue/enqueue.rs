@@ -415,6 +415,41 @@ fn one_removal_whose_run_failed_no_job_enqueues_once_more() {
     assert_eq!(s.count("gh pr merge"), 1);
 }
 
+/// #7747: the newest 200 runs of the repo no longer held its own, so a removal judged hours later read as not found.
+#[test]
+fn a_removals_runs_are_listed_from_the_push_to_the_last_removal() {
+    let s = Script::new();
+    let at = ["2026-12-15T00:30:00Z", "2026-12-15T02:30:00Z"];
+    s.ok(PRIOR, &prior(&ejected(&at), PUSHED));
+    s.ok(RUNS, &runs("completed", "failure"));
+    s.ok(JOBS, &jobs(&[("lint", "failure", "Run lint")]));
+    assert_eq!(queued().0, 1);
+    let window = "--created 2026-12-15T00:00:00Z..2026-12-15T02:30:00Z --limit 1000 ";
+    assert!(
+        s.log()
+            .iter()
+            .any(|l| l.starts_with(RUNS) && l.contains(window)),
+        "{:?}",
+        s.log()
+    );
+}
+
+/// A list as long as the read's limit may leave out a red run, so it clears nothing.
+#[test]
+fn a_run_list_at_its_limit_is_refused() {
+    let s = Script::new();
+    s.ok(PRIOR, &prior(&ejected(&["2026-12-15T00:30:00Z"]), PUSHED));
+    let run = r#"{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","conclusion":"cancelled","createdAt":"2026-12-15T00:02:00Z"}"#;
+    s.ok(RUNS, &format!("[{}]", vec![run; 1000].join(",")));
+    let (rc, line) = queued();
+    assert_eq!(rc, 1);
+    assert!(
+        line.contains("its merge_group runs among 1000 or more since the push"),
+        "{line}"
+    );
+    assert_eq!(s.count("gh pr merge"), 0);
+}
+
 #[test]
 fn a_removal_whose_merge_group_run_is_not_found_is_refused_naming_that() {
     let s = Script::new();
