@@ -6,7 +6,7 @@ Every way work or a signal enters the fleet, who writes each row and who owns it
 
 New work reaches the queue only through `kblab item add` and the board only through `kblab board add`. The rows an outbox line becomes (inbox-triage's `ptask file` and `split`) are downstream of an entry, not a door. A channel not in a table is a side door. The admission rules a door must pass are in [admission.md](admission.md), the verbs in [contract.md](contract.md).
 
-The first column of the table names a file. `tests/unit/agent_queue/queue_doc.bats` scans the repos for a script, hook or Rust file that runs `kblab item add` or `kblab board add ...` (`tests/helpers/intake_callers.pl`) and fails when one is not named in a first column, or when a named file is gone. Add the row in the PR that adds the caller. The scanner skips symlinks and multi-line argv, so a row can name a caller it cannot find; keep those rows true by hand.
+The first column of the table names a file. `tests/unit/agent_queue/queue_doc.bats` scans this repo, and `queue_doc_overlay.bats` the private overlay, for a script, hook or Rust file that runs `kblab item add`, `kblab item plan`, `kblab board add` or a program behind them (`agent-queue add`, `notes ptask ... add`), by `tests/helpers/intake_callers.pl`. Each fails when one is not named in a first column, or when a named file is gone. Add the row in the PR that adds the caller. The scanner skips symlinks and multi-line argv, so a row can name a caller it cannot find; keep those rows true by hand.
 
 Who writes a board row is decided by who is calling (agent-core `caller`, read by notes-cli `Writer` in `project_tasks/filing.rs`), never by a flag or a variable the caller sets. Every writer's row, a person's included, goes through one path, `intake::file` in `project_tasks/intake.rs`; the class decides only whether it is written now or waits in the outbox.
 
@@ -22,7 +22,7 @@ A keyed line waits once while it is open, and is not proposed again within 7 day
 
 A machine writer that names itself by a vouched `--origin` must also carry `--cause <id>`: intake twins the row by it, the queue's owner check refuses a second one, and `ptask retire` closes it when the cause leaves the writer's live set. One that vouches an origin and gives no cause is refused; one that names no origin passes. The origins whose rows another record owns (`plan`, `agent-queue`, `agent-ask`, `project-stage-check`, `comms`, agent-land) carry no cause and pass only while their admission row is on (`OWNED_ORIGINS` in `project_tasks/cause.rs`). A name is the process's, never the caller's word: `--origin` counts only when it is the runner's own `AGENTCTL_NAME` or the parent process runs a script of that name.
 
-A caller reads the writer's exit 4 as filed: the row is in the outbox. So a `ptask add` never dies on it (`|| die`), and no caller may need the row's id. `tests/helpers/intake_callers.pl --exit4` lists each `ptask add` that dies on a nonzero exit, and `queue_doc.bats` holds both repos to none.
+A caller reads the writer's exit 4 as filed: the row is in the outbox. So a `kblab board add` or `ptask add` never dies on it (`|| die`), and no caller may need the row's id. `tests/helpers/intake_callers.pl --exit4` lists each one that dies on a nonzero exit; `queue_doc.bats` holds this repo to none and `queue_doc_overlay.bats` the overlay.
 
 The private overlay's callers (the ticket board backend, for one) are rows of the overlay's own table, `~/.config/agentctl/QUEUE.md` "Doors". This table lists the public repo's callers.
 
