@@ -513,7 +513,13 @@ installer_agent_core() { echo "${DOTFILES_AGENT_CORE:-$HOME/.dotfiles/.local/bin
 agent_core_bins() {
     local d=$1 ac=${DOTFILES_AGENT_CORE:-$1/.local/src/target/release/agent-core}
     shift
-    "$ac" bins "$@" 2>/dev/null && return 0
+    local rc=0
+    "$ac" bins "$@" 2>/dev/null || rc=$?
+    [ "$rc" -ne 0 ] || return 0
+    # Only an agent-core that is missing or lacks the verb (127, 126, 64) is rebuilt; any other exit is an answer it gave.
+    [[ $rc =~ ^(64|126|127)$ ]] || return "$rc"
+    # shellcheck source=../../lib/machine-role.sh
+    (. "$d/.local/lib/machine-role.sh" && ! machine_compiles) && { echo "agent_core_bins: no agent-core here answers 'bins $*' and this host compiles nothing; fleet-bootstrap on a host that compiles clears it" >&2; return "$rc"; }
     [ -r "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
     (cd "$d/.local/src" && cargo build --release -j1 -p fleet --features front --bin agent-core) >&2 || { echo "agent_core_bins: building agent-core failed, so 'bins $*' has no answer" >&2; return 1; }
     "$ac" bins "$@"
@@ -542,7 +548,8 @@ build_local_rust_tools() {
 
     # A link the checkout tracks into a crate's build (`agent-core bins crate-links`: agent-queue) is stow's to
     # place, so it gets no ln here, only the build it dangles without.
-    local name bin how dir names=() bins=() hows=() dirs=()
+    local name bin how dir names=() bins=() hows=() dirs=() links
+    links=$(agent_core_bins "$HOME/.dotfiles" crate-links "$HOME/.dotfiles") || { log_warn "no crate links listed, so no stow-placed tool is built; fix agent-core and re-run."; return 1; }
     while IFS=$'\t' read -r name bin how dir; do
         [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
         names+=("$name") bins+=("$bin") hows+=("$how") dirs+=("$dir")
@@ -550,7 +557,7 @@ build_local_rust_tools() {
         local_rust_tools | while IFS=: read -r name dir; do
             printf '%s\t%s\tln\t%s\n' "$name" "$HOME/.dotfiles/.local/src/target/release/$name" "$HOME/.dotfiles/$dir"
         done
-        agent_core_bins "$HOME/.dotfiles" crate-links "$HOME/.dotfiles" | while IFS=$'\t' read -r name bin; do
+        printf '%s' "$links" | while IFS=$'\t' read -r name bin; do
             printf '%s\t%s\tstow\t%s\n' "$name" "$bin" "$(agent_core_bins "$HOME/.dotfiles" bin-build-dir "$HOME/.dotfiles" "${bin%/target/release/*}" "${bin##*/}")"
         done
     )

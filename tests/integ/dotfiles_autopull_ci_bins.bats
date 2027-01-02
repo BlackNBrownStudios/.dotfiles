@@ -353,6 +353,8 @@ broken_setup() {
   run "$PULL" --now "$PUB"
   assert_success
   assert_line --regexp "no agent-core here can run a build or say whether CI's build of [0-9a-f]{8} is installable"
+  # The hold files no pass of its own, so awaiting the detached ones (bg.lock shared until each ends) leaves v1.
+  timeout 60 flock -x "$XDG_CACHE_HOME/dotfiles-autopull/bg.lock" true
   assert_equal "$(cat "$PUB/f")" v1
   run ! grep -q '^cargo ' "$NOTES_FIXTURE/calls.log"
 }
