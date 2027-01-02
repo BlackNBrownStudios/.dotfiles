@@ -5,10 +5,12 @@
 //! source that cannot be read is named in `errors` and the rest still list.
 
 use crate::display::Shown;
+use fleet_base::clock::gmtoff;
 use fleet_base::systemd::{self, Props, Timer};
 use std::collections::{BTreeMap, HashMap};
 
-use chrono::{DateTime, Datelike, FixedOffset, Local, Timelike};
+use jiff::tz::{Offset, TimeZone};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::fleet::{self, runner, runner::Watch, Conf};
@@ -20,6 +22,7 @@ use crate::reds::{self, Red, Route};
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
 use crate::tasks;
+use crate::text::zone_text;
 use crate::vocab::Level;
 
 mod ci_state;
@@ -449,9 +452,10 @@ fn cron_walk(cron: &str, at: i64, step: i64) -> Option<i64> {
         (false, false) => floor - 60,
     };
     (0..NEXT_MINUTES).map(|i| start + i * step).find(|&t| {
-        DateTime::from_timestamp(t, 0).is_some_and(|d| {
-            let w = d.weekday().num_days_from_sunday();
-            let on_date = fits(dom, d.day(), 1);
+        Timestamp::from_second(t).is_ok_and(|t| {
+            let d = TimeZone::UTC.to_datetime(t);
+            let w = d.weekday().to_sunday_zero_offset() as u32;
+            let on_date = fits(dom, d.day() as u32, 1);
             let on_weekday = fits(dow, w, 0) || (w == 0 && fits(dow, 7, 0));
             // Cron runs on either when both are restricted, and on both otherwise.
             let on_day = if dom != "*" && dow != "*" {
@@ -459,7 +463,10 @@ fn cron_walk(cron: &str, at: i64, step: i64) -> Option<i64> {
             } else {
                 on_date && on_weekday
             };
-            fits(m, d.minute(), 0) && fits(h, d.hour(), 0) && fits(mon, d.month(), 1) && on_day
+            fits(m, d.minute() as u32, 0)
+                && fits(h, d.hour() as u32, 0)
+                && fits(mon, d.month() as u32, 1)
+                && on_day
         })
     })
 }
@@ -1024,10 +1031,8 @@ fn join(
 }
 
 pub(crate) fn local(t: i64, off: i32, fmt: &str) -> String {
-    let zone = FixedOffset::east_opt(off).unwrap_or(FixedOffset::east_opt(0).expect("UTC"));
-    DateTime::from_timestamp(t, 0)
-        .map(|d| d.with_timezone(&zone).format(fmt).to_string())
-        .unwrap_or_default()
+    let zone = Offset::from_seconds(off).map_or(TimeZone::UTC, TimeZone::fixed);
+    zone_text(t, &zone, fmt)
 }
 
 /// The detail's head line: how it stands, what is on it, when it next runs.
@@ -1280,7 +1285,7 @@ pub fn read_with(
     board: impl FnOnce() -> Result<tasks::Feed, String> + Send,
 ) -> Schedules {
     let at = jobs::now();
-    let off = Local::now().offset().local_minus_utc();
+    let off = gmtoff(at) as i32;
     let home = agent_core::paths::home_or_empty_string();
     let mut errors = vec![];
     let mut rows = vec![];

@@ -584,7 +584,7 @@ impl App {
             return true;
         }
         // The next day with a note may be today's, which is the live view.
-        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let today = fleet_base::clock::today();
         self.focus_day = day.filter(|d| *d != today);
         self.scroll = 0;
         self.read_focus();
@@ -628,7 +628,7 @@ impl App {
     pub(super) fn name_inner(&mut self, q: &str) {
         self.scroll = 0;
         if self.tab == Tab::Reports {
-            let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+            let today = fleet_base::clock::today();
             self.on.reports = reportstab::inner_of(q, &today);
             self.boards_catch_up();
         } else if let Some(id) = innertabs::named(innertabs::of("settings"), q) {

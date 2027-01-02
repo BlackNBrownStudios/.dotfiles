@@ -7,7 +7,6 @@
 
 use std::borrow::Cow;
 
-use chrono::{Local, NaiveDateTime, TimeZone};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -128,10 +127,7 @@ pub fn text(v: &Value) -> String {
 
 /// An epoch as `Tue 24 Nov 22:00`, local: a window runs up to a week, so the day is named.
 pub fn at(epoch: i64) -> String {
-    Local
-        .timestamp_opt(epoch, 0)
-        .single()
-        .map_or("?".into(), |t| t.format("%a %d %b %H:%M").to_string())
+    crate::text::local_text(epoch, "%a %d %b %H:%M")
 }
 
 /// `window to Tue 22:00`, `override` or `default`: where a value came from.
@@ -169,7 +165,7 @@ pub struct End {
 fn is_time(s: &str) -> bool {
     match s.strip_prefix('@') {
         Some(n) => (1..=11).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()),
-        None => s.len() == 16 && NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").is_ok(),
+        None => s.len() == 16 && jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M", s).is_ok(),
     }
 }
 

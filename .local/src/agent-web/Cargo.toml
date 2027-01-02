@@ -18,7 +18,6 @@ hub-core = { path = "../hub-core" }
 fleet-base = { path = "../fleet-base" }
 project-map = { path = "../project-map" }
 anyhow.workspace = true
-chrono.workspace = true
 jiff.workspace = true
 axum.workspace = true
 notify.workspace = true

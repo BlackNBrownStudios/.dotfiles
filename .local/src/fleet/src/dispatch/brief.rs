@@ -138,8 +138,12 @@ pub(super) fn merge_approved(it: &Value, head: &str) -> Option<String> {
     if at != head {
         return None;
     }
-    let said = cli::human_answer(&agent_core::asks::root(), id)?;
-    approve_said(&said).then(|| id.to_string())
+    approved(id).then(|| id.to_string())
+}
+
+/// Whether the human answered ask `id` approve.
+pub(super) fn approved(id: &str) -> bool {
+    cli::human_answer(&agent_core::asks::root(), id).is_some_and(|said| approve_said(&said))
 }
 
 /// Whether the human's answer is approve: the word alone, bar case, closing punctuation and the

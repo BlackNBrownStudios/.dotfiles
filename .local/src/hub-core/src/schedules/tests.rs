@@ -75,10 +75,8 @@ fn cron_prev_finds_the_last_due_minute_before_now() {
 #[test]
 fn cron_next_counts_days_and_months_from_one_and_takes_either_day_field() {
     let at = |y, m, d| {
-        chrono::NaiveDate::from_ymd_opt(y, m, d)
-            .and_then(|x| x.and_hms_opt(0, 0, 0))
-            .map(|x| x.and_utc().timestamp())
-            .unwrap()
+        use agent_core::day;
+        day::between(day::EPOCH, day::new(y, m, d).unwrap()) * 86_400
     };
     // Odd days and January, April...: a */N from zero would land on even days and March.
     assert_eq!(

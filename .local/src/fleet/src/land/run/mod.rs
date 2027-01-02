@@ -425,6 +425,9 @@ impl Land {
 }
 
 #[cfg(test)]
+pub(in crate::land) use args::not_human;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::land::gate::Stop;

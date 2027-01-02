@@ -809,7 +809,6 @@ fn status_in(
     if !queue.errors.is_empty() {
         return Err(crate::display::Shown::joined(&queue.errors, "; "));
     }
-    let at = chrono::DateTime::from_timestamp(now, 0).ok_or_else(|| format!("bad time {now}"))?;
     let today = crate::sheet_view::today_of(&feed);
     let mut card = Card::from_stats(&s, today);
     let joined = crate::projects::build(
@@ -817,7 +816,7 @@ fn status_in(
         Some(&feed),
         fleet,
         Some(&queue),
-        at,
+        now,
     );
     if let Some(j) = joined.cards.into_iter().next() {
         (card.running, card.waiting) = (j.running, j.waiting);

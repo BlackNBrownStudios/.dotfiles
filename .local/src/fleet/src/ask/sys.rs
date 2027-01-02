@@ -1,5 +1,5 @@
-//! What the verbs reach outside the ask files: a child process, a shared bash file run as a program
-//! (what stays bash in `.local/lib` and `.local/bin`), and agent-ask's settings: each default's one home is
+//! What the verbs reach outside the ask files: a child process (`mem0` among them),
+//! and agent-ask's settings: each default's one home is
 //! `Ctx::defaults` here, and a lib's own values are read from that lib.
 
 use super::state;
@@ -166,31 +166,18 @@ pub fn plain(words: &[&str]) -> Ran {
     run(words, &Opt::default())
 }
 
-/// Run the shared bash file `rel` (`lib/mem0.sh`, under this checkout's `.local`) as a program, so what stays bash keeps one home.
-pub fn shared(rel: &str, args: &[&str], o: &Opt) -> Ran {
+/// The crate's one way to mem0: this checkout's `mem0`, which reads the endpoint and the key itself.
+pub fn mem0(args: &[&str], o: &Opt) -> Ran {
     let file = match fleet_base::checkout::local() {
-        Ok(l) => l.join(rel).to_string_lossy().into_owned(),
+        Ok(l) => l.join("bin/mem0").to_string_lossy().into_owned(),
         Err(e) => {
             eprintln!("agent-ask: {e}");
             return Ran::none(EX_NO_RUN);
         }
     };
-    let mut words = vec!["bash", file.as_str()];
+    let mut words = vec![file.as_str()];
     words.extend_from_slice(args);
     run(&words, o)
-}
-
-/// mem0's one caller in the crate: `lib/mem0.sh` run as a program (it reads MEM0_BASE_URL and the key
-/// from the private overlay, so the URL never enters this repo), or `lib`, a copy a test names.
-pub fn mem0(lib: Option<&str>, args: &[&str], o: &Opt) -> Ran {
-    match lib {
-        Some(f) => {
-            let mut words = vec!["bash", f];
-            words.extend_from_slice(args);
-            run(&words, o)
-        }
-        None => shared("lib/mem0.sh", args, o),
-    }
 }
 
 /// A lifted hold starts back what it held: the wake, and a touch of fleet-dispatch's promote wake

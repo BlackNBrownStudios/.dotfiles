@@ -73,8 +73,11 @@ load 'common'
   assert_failure; assert_output --partial "is done, duplicate or moot, not gone"
   run "$AQ" drop d1 --as duplicate
   assert_failure; assert_output --partial "duplicate drops the item's board row with its --why"
+  # --if: another state leaves the item, exit 3; the item's own state drops it (ar-13569)
+  run "$AQ" drop d1 --as duplicate --if running --why "x"
+  assert_failure 3; assert_output --partial "d1 is queued, not running: left as it is"
   [ -n "$(item queued d1)" ]
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop d1 --as duplicate --why "duplicate of d2"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop d1 --as duplicate --if queued --why "duplicate of d2"
   assert_success
   f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-d1.md)"
   [ "$(field "$f" cancel_as)" = duplicate ]

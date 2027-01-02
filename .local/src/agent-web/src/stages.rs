@@ -50,7 +50,7 @@ pub(crate) async fn current() -> Arc<Ladder> {
                 stages::read(
                     &hub_core::session_actions::System,
                     &Paths::from_env(),
-                    chrono::Local::now(),
+                    agent_core::now(),
                 )
             })
             .await

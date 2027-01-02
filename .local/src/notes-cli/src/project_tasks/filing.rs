@@ -1,7 +1,7 @@
 //! the inbox, intake refusals, filing a row and its ids
 
 use super::*;
-use kind_check::{followup_row_refusal, self_filed_refusal, SHARED_RED_FILER};
+use kind_check::{followup_row_refusal, self_filed_refusal};
 
 mod kind_check;
 use crate::admission;
@@ -521,7 +521,7 @@ pub(super) fn followup_refusal(
     // improvement and leaves a paused board's line in the inbox (route.sh `file_routed`), so a split
     // with one unevidenced row is refused by the gate even on a paused board.
     for row in &rows {
-        if ungated || crate::gate::shared_red_line(&line.text, row, SHARED_RED_FILER) {
+        if ungated || crate::gate::runner_row::admits_line(&line.text, row) {
             continue;
         }
         let why = followup_row_refusal(

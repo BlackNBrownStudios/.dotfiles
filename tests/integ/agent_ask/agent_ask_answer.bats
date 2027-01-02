@@ -67,6 +67,37 @@ load 'common'
   relay_fixture typed "wait on $id" "something else"
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --quote "wait on $id" --by human "$id" wait
   assert_success
+  # A judge human-only mark requires the same id proof as the text-based human floor (ar-13561).
+  id="$(post demo 'apply the recommendation?')"
+  printf 'judge_human_only: true\n' >> "$(ask_file "$id")"
+  relay_fixture typed 'only show me the ones that need me' 'The current list is ready.'
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'only show me the ones that need me' "$id" yes
+  assert_failure 1
+  assert_output --partial 'is in neither what the human was shown nor their words'
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  refute_output --partial 'relayed_by:'
+  id="$(post demo 'try the reversible change?')"
+  printf 'judge_human_only: false\n' >> "$(ask_file "$id")"
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'only show me the ones that need me' "$id" yes
+  assert_success
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'; assert_line 'answered_by: human'
+  local proof
+  for proof in shown typed; do
+    id="$(post demo 'apply the recommendation?')"
+    printf 'judge_human_only: true\n' >> "$(ask_file "$id")"
+    if [ "$proof" = shown ]; then
+      relay_fixture answer 'yes' "Ask $id: apply the recommendation?"
+    else
+      relay_fixture typed "yes to $id" 'The current list is ready.'
+    fi
+    run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote yes "$id" yes
+    assert_success
+    run "$AGENT_ASK" show "$id"
+    assert_line 'status: answered'; assert_line 'answered_by: human'
+    assert_line 'relayed_by: sid-r'
+  done
 }
 
 @test "said: the human's words in this attended session pass; other words, a dispatched session or none fail (ar-6059)" {

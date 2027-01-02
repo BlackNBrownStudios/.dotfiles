@@ -9,12 +9,13 @@
 //! T is item_ask's `<id>[=<option>[+<option>]]`.
 
 use super::closers::{tell, Did};
-use super::heldrows::{active, boards, row_home, Queue, PENDING_ASK};
+use super::heldrows::active;
 use super::key_text;
 use super::op::{int, item, text_out, verdict, Ops};
 use super::sys::{self, TOOL};
 use crate::queue::close::note_over;
 use crate::queue::gatetag::{self, Gate};
+use crate::queue::heldrows::{boards, row_home, Queue, PENDING_ASK};
 use fleet_base::call::{need, say};
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
@@ -184,8 +185,8 @@ fn pending(queued: &[Value]) -> Vec<(String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::heldrows::follows;
     use super::*;
+    use crate::queue::heldrows::follows;
     use fleet_base::json;
 
     fn v(text: &str) -> Value {

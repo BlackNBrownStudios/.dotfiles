@@ -549,11 +549,7 @@ impl When {
     }
 
     fn local(epoch: i64, format: &str) -> When {
-        use chrono::{Local, TimeZone};
-        let text = Local
-            .timestamp_opt(epoch, 0)
-            .single()
-            .map_or_else(String::new, |t| t.format(format).to_string());
+        let text = crate::text::local_text(epoch, format);
         When { epoch, text }
     }
 

@@ -149,6 +149,7 @@ mod tests {
         assert!(e.stop_refusal("ended abc123").is_none() && e.stop_refusal("whim abc").is_some());
         assert!(e.stop_refusal("").is_some() && e.field_refusal("land_stop", "").is_none());
         assert!(e.field_refusal("end_reason", "whim").is_some());
+        assert!(e.field_refusal("end_reason", "limit").is_none());
     }
 
     #[test]

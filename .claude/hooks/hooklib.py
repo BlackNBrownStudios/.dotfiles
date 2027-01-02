@@ -40,6 +40,29 @@ def cwd_of(data):
     return data.get("cwd") or os.getcwd()
 
 
+# home-config ansible/inventory.yml, group desktop_workstations: the machine the person sits at.
+WORKSTATIONS = {"cachyos-x8664-main"}
+# Commands that run the command after their own options. forge-guard's walker drops env, sudo and nohup itself.
+WRAPPERS = {"nice", "ionice", "chrt", "taskset", "timeout", "stdbuf", "setsid", "systemd-run", "systemd-inhibit", "xvfb-run"}
+
+
+def on_workstation():
+    """True on a WORKSTATIONS host; HOOK_HOSTNAME stands in for this host's name in tests."""
+    import socket
+    return (os.environ.get("HOOK_HOSTNAME") or socket.gethostname().split(".")[0]) in WORKSTATIONS
+
+
+def program_argv(head, argv, programs):
+    """argv from the first of programs (lowercase names) on, past any wrappers and their options; None when it runs none."""
+    i = 0
+    while head in WRAPPERS:
+        i = next((j for j in range(i + 1, len(argv)) if os.path.basename(argv[j]).lower() in programs | WRAPPERS), None)
+        if i is None:
+            return None
+        head = os.path.basename(argv[i]).lower()
+    return argv[i:] if head.lower() in programs else None
+
+
 _SCRATCH = None  # the scratch roots, normalised and resolved, built on first need
 
 

@@ -380,6 +380,7 @@ impl Land {
         self.c.head = next();
         self.c.cross = next() == "true";
         self.c.head_ref = next();
+        self.approved_head()?;
         self.head_wt()?;
         self.hold();
         if self.c.pr_ref.is_empty() {
