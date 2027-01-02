@@ -32,7 +32,7 @@ const ROWS: [RunnerRow; 2] = [
     RunnerRow {
         runner: "release-cut",
         admission: admission::GATE_RELEASE_PR,
-        head: "run(release): prepare ",
+        head: agent_core::md::RELEASE_PREPARE,
         says: "",
     },
 ];
