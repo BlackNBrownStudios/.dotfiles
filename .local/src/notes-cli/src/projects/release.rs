@@ -543,20 +543,8 @@ fn close_version(p: &Profile, log: &Logger, name: &str, opts: &ReleaseOpts) -> R
     let family = family.zip(tag).filter(|(f, t)| f.has(*t));
     let (content, earlier) = sort_sheet(&dir, content, (cur, next), family);
 
-    // 0. the carry: aim unfinished work forward first, so the gate below passes instead of
-    // being overridden.
-    let (content, carried) = if carry {
-        carry_open(&content, cur, next, &ix)
-    } else {
-        (content, Vec::new())
-    };
-
-    // 1. the gate
-    if !force {
-        if let Some(why) = release_blocker(&content, name, cur, next, &ix) {
-            bail!(why);
-        }
-    }
+    // 0 and 1. the carry, then the gate
+    let (content, carried) = carry_then_gate(content, name, (cur, next), &ix, (carry, force))?;
 
     // 2. the freeze
     let (frozen, append) = frozen_note_path(&dir, shipped, carry)?;
@@ -592,6 +580,29 @@ fn close_version(p: &Profile, log: &Logger, name: &str, opts: &ReleaseOpts) -> R
     open_next_window(&dir, name, (cur, next), today, score.as_deref(), log);
     report_carried(log, name, next, &carried);
     Ok(())
+}
+
+/// With `carry`, aim unfinished work at the next version first, so the gate passes instead of being
+/// overridden; then refuse a version that still has open rows, unless `force`. Returns the sheet
+/// and the rows carried.
+fn carry_then_gate(
+    content: String,
+    name: &str,
+    (cur, next): (V, V),
+    ix: &crate::epics::Index,
+    (carry, force): (bool, bool),
+) -> Result<(String, Vec<(String, u32)>)> {
+    let (content, carried) = if carry {
+        carry_open(&content, cur, next, ix)
+    } else {
+        (content, Vec::new())
+    };
+    if !force {
+        if let Some(why) = release_blocker(&content, name, cur, next, ix) {
+            bail!(why);
+        }
+    }
+    Ok((content, carried))
 }
 
 /// `--tag vX.Y.Z` read as a version. A tag names the version it closes, so it does not go with
