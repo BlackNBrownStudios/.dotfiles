@@ -3,7 +3,10 @@
 //! triage's checks while it is off; and a game on its parent's version and a focus that ends.
 
 use super::caller::as_writer;
-use super::{add_as, add_from, add_human, agent, ids, ok, outbox, Home, HAND, SYSTEMS, TRIAGE_OFF};
+use super::{
+    add_as, add_from, add_human, agent, ids, ok, outbox, Home, CHECK, GOAL, HAND, SYSTEMS,
+    TRIAGE_OFF,
+};
 use std::fs;
 use std::path::PathBuf;
 
@@ -40,6 +43,43 @@ fn a_hand_sessions_row_waits_for_triage_and_files_itself_while_triage_is_off() {
         ev.contains(r#""why":"triage-off""#) && !ev.contains("checked"),
         "{ev}"
     );
+}
+
+#[test]
+fn a_hand_session_moves_to_the_human_only_what_the_sheet_takes_and_closes_only_with_proof() {
+    let h = Home::new("hand-sheet-proof");
+    h.queue("");
+    let docs = h.0.join(".local/src/docs");
+    fs::create_dir_all(&docs).unwrap();
+    fs::copy(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/capabilities.md"),
+        docs.join("capabilities.md"),
+    )
+    .unwrap();
+    h.write_sheet(&format!(
+        "- [ ] fix(ui): bare #size/s #owner/agent <!-- id:dm-1 -->\n  {GOAL}\n  {CHECK}\n\
+         - [ ] fix(ui): keyed #size/s #owner/agent <!-- id:dm-2 -->\n  {GOAL}\n  {CHECK}\n  capability: physical\n"
+    ));
+    let run = |args: &[&str]| {
+        let mut c = h.bare_cmd(&[&["ptask", "demo"], args].concat());
+        as_writer(&mut c, &[HAND]);
+        fleet_base::output(&mut c).unwrap()
+    };
+    // The human sheet takes a row that names what only the human can do, and no other.
+    let o = run(&["owner", "dm-1", "human"]);
+    assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
+    assert!(stderr(&o).contains("no `capability: <key>` line"));
+    ok(&run(&["owner", "dm-2", "human"]));
+    // A row closes with its proof, and stays open without one.
+    let before = h.sheet();
+    let o = run(&["--owner", "agent", "done", "dm-1"]);
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("done needs proof"), "{}", stderr(&o));
+    assert_eq!(h.sheet(), before);
+    ok(&run(&[
+        "--owner", "agent", "done", "dm-1", "--proof", "pr:9",
+    ]));
+    assert_ne!(h.sheet(), before);
 }
 
 #[test]

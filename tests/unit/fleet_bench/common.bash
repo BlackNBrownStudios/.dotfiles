@@ -11,7 +11,7 @@ setup() {
   export AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"
   export FLEET_TOOL_STUBS="$SANDBOX/bin"   # fleet-bench reads the queue in its own process: a stub of agent-queue answers there too
   export BENCH_SESSIONS_CMD=sessions-stub   # on PATH: the sandbox path has a space
-  export TRIAGE_ITEMS_CMD=true TRIAGE_WATCH_STATE="$SANDBOX/no-wc" TRIAGE_PROMOTE_CMD=false TRIAGE_ASK_CMD=false   # nor the real queue, watch state, dispatcher or asks for reds
+  export TRIAGE_ITEMS_CMD=true TRIAGE_WATCH_STATE="$SANDBOX/no-wc" TRIAGE_PROMOTE_CMD=false TRIAGE_DROP_CMD=false TRIAGE_ASK_CMD=false   # nor the real queue, watch state, dispatcher or asks for reds
   export BENCH_BASIS_MIN_N=1   # most fixtures measure one phase; the minimum has its own tests
   export BENCH_PROM_TSV=/dev/null BENCH_MERGES_TSV=/dev/null   # no test here reaches Prometheus or a remote
   export DISPATCH_OFF_PROJECTS=   # nor the real project pages' #dispatch/off tags: no project is off unless a test sets one
@@ -285,7 +285,8 @@ errlog() {
     '{name: $n, finished: $f, outcome: "WORKED", err: [$a, $b]}' >> "$AGENTCTL_STATE_DIR/runs.jsonl"
 }
 
-# log_triage_setup: triage_setup, a promote stub logging to $PLOG and an empty route table
+# log_triage_setup: triage_setup, a promote stub logging to $PLOG, a drop stub logging to $DROPLOG (it exits
+# $DROP_RC) and an empty route table
 log_triage_setup() {
   triage_setup
   mkdir -p "$AGENTCTL_STATE_DIR"; PLOG="$SANDBOX/promote.log"
@@ -300,7 +301,9 @@ log_triage_setup() {
   # ASKWHY and answered_at ASKANSWERED name
   ASKLOG="$SANDBOX/ask.log"; export TRIAGE_ASK_CMD=ask-stub
   printf '#!/usr/bin/env bash\n[ "$1" != capability-keys ] || { printf "sudo-workstation\\nphysical\\n"; exit; }\nprintf "%%s\\n" "$*" >> %q\ncase $1 in post) echo Ask123 ;; show) echo "status: ${ASKSTATUS:-pending}"; [ -z "${ASKCLOSED:-}" ] || echo "closed_at: $ASKCLOSED"; [ -z "${ASKWHY:-}" ] || echo "closed_reason: $ASKWHY"; [ -z "${ASKANSWERED:-}" ] || echo "answered_at: $ASKANSWERED" ;; esac\n' "$ASKLOG" > "$SANDBOX/bin/ask-stub"
-  chmod +x "$SANDBOX/bin/promote-stub" "$SANDBOX/bin/ask-stub"
+  DROPLOG="$SANDBOX/drop.log"; export TRIAGE_DROP_CMD=drop-stub
+  printf '#!/usr/bin/env bash\necho "$*" >> %q\nexit "${DROP_RC:-0}"\n' "$DROPLOG" > "$SANDBOX/bin/drop-stub"
+  chmod +x "$SANDBOX/bin/promote-stub" "$SANDBOX/bin/drop-stub" "$SANDBOX/bin/ask-stub"
   # one error in two runs (the pid, path and stamp differ), one error in a single run, one run
   # outside the window, and a range the log rotation took away
   errlog alpha -7200 '[2026-11-05T01:00:00-08:00] error: lock /run/a/1.lock held by pid 4411' 'just noise'
