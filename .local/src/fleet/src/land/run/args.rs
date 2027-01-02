@@ -357,7 +357,7 @@ pub(super) fn places(a: &Args, tries: u32) -> Result<Ctx, String> {
 }
 
 /// Why `--admin` (or `--outage`, OUTAGE) is refused to CALLER on ITEM of ORIGIN; None for the human's own session.
-fn not_human(
+pub(in crate::land) fn not_human(
     outage: bool,
     item: &str,
     origin: &str,

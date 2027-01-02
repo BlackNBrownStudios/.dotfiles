@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
-# Block commits that add client/employer/infra identifiers to this PUBLIC repo.
-# Patterns live in .githooks/sensitive-tokens.txt. Private content belongs in the
+# Block commits that add a secret, or client/employer/infra identifiers, to this PUBLIC repo.
+# Secrets: gitleaks, by the script CI's lint job runs (tests/secret-scan.sh). Identifiers: patterns live in .githooks/sensitive-tokens.txt. Private content belongs in the
 # ~/.dotfiles-private overlay. Only the human bypasses it, by hand (skip-guard denies an agent --no-verify).
 set -uo pipefail
 
 # This repo sets its own core.hooksPath, so the global dispatcher never checks it here.
 bash "$(dirname "$0")/../.config/git/hooks/local-identity" || exit 1
+
+if ! bash "$(dirname "$0")/../tests/secret-scan.sh" --staged >&2; then
+  echo "pre-commit: the secret scan refused the staged lines (this repo is PUBLIC), or could not run." >&2
+  echo "  Read the value from the environment or a secret store. A known fake in a fixture: gitleaks:allow on its line." >&2
+  exit 1
+fi
 
 repo_root="$(git rev-parse --show-toplevel)"
 tokfile="$repo_root/.githooks/sensitive-tokens.txt"

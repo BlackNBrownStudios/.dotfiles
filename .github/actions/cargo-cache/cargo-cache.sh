@@ -25,7 +25,8 @@
 # does. cache-hit is true only for an exact key. How long a tag stays is the
 # registry's retention, per repo (home-config apps/ci-registry/README.md).
 # A restore or lookup that cannot reach the registry, or a layer whose digest does not match, is a
-# miss with a warning: the job compiles cold, as on any cache miss. A failed save fails the step.
+# miss with a warning: the job compiles cold, as on any cache miss. A failed save fails the step, unless the
+# registry holds its tag: it may refuse a second write, as when a first try landed and its answer was lost.
 # One request a run is tried again, when its answer was transient (twice), and each layer stored or
 # fetched gives that try back, since the requests grow with the layers (ar-13583): a job that needs a handed-over
 # binary has no cold path, so one reset connection must not fail it (ar-11057). Every try ends within 30 s
@@ -239,6 +240,9 @@ push_layers() {
   [ ${#all[@]} -eq 0 ] || add_layer '' "${all[@]}"
 }
 
+# held <tag>: the registry has the tag. It says nothing, so last_err stays the push's.
+held() { reg --max-time 30 -I -H 'Accept: application/vnd.oci.image.manifest.v1+json' -o /dev/null "$base/manifests/$1" 2>/dev/null; }
+
 # cache_save: the paths that exist, under a new tag.
 cache_save() {
   local start=$SECONDS total=0 tag
@@ -256,7 +260,7 @@ cache_save() {
       config: {mediaType: "application/vnd.oci.empty.v1+json", digest: $e, size: 2},
       layers: .
     }' "$tmp/layers" >"$tmp/manifest.json"
-    if twice reg --max-time 30 -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary @"$tmp/manifest.json" -o /dev/null "$base/manifests/$tag"; then
+    if twice reg --max-time 30 -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary @"$tmp/manifest.json" -o /dev/null "$base/manifests/$tag" || held "$tag"; then
       echo "cargo cache: pushed $tag for $KEY, $total B in $((SECONDS - start)) s"
       return
     fi
