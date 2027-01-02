@@ -28,6 +28,7 @@ pub mod epicask;
 pub mod events;
 pub mod feed;
 pub mod fill;
+mod follows;
 pub(crate) mod grants;
 pub(crate) mod greenreap;
 pub mod headroom;
