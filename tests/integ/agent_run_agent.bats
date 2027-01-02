@@ -41,7 +41,7 @@ fake_claude() {
     echo '#!/usr/bin/env bash'
     echo "printf '%s\n' \"\$@\" > '$SANDBOX/claude.argv'"
     echo "[ -t 0 ] || cat > '$SANDBOX/claude.stdin'"
-    echo "printf 'OTEL=%s\nNAME=%s\nNO_MDS=%s\n' \"\${OTEL_RESOURCE_ATTRIBUTES:-}\" \"\${AGENTCTL_NAME:-}\" \"\${CLAUDE_CODE_DISABLE_CLAUDE_MDS:-}\" > '$SANDBOX/claude.env'"
+    echo "printf 'ENDPOINT=%s\nOTEL=%s\nNAME=%s\nNO_MDS=%s\n' \"\${OTEL_EXPORTER_OTLP_ENDPOINT:-}\" \"\${OTEL_RESOURCE_ATTRIBUTES:-}\" \"\${AGENTCTL_NAME:-}\" \"\${CLAUDE_CODE_DISABLE_CLAUDE_MDS:-}\" > '$SANDBOX/claude.env'"
     echo "case \" \$* \" in *' --output-format json '*) cat '$SANDBOX/claude.reply' ;; *) echo plain ;; esac"
   } > "$SANDBOX/bin/claude"
   chmod +x "$SANDBOX/bin/claude"
@@ -79,6 +79,25 @@ fake_claude() {
   run cat "$SANDBOX/claude.env"
   assert_line 'OTEL=service.name=claude-code,host.name=h,agentctl.runner=judge'
   assert_line 'NAME=judge'
+}
+
+@test "a call whose caller exports no telemetry exports its own at home, and none away (ar-13605)" {
+  unset "${!OTEL_@}" CLAUDE_CODE_ENABLE_TELEMETRY CLAUDE_TELEMETRY_SERVICE
+  mkdir -p "$HOME/.config/command-center"
+  echo 'CC_OTLP_ADDR=10.0.0.9' > "$HOME/.config/command-center/env"
+  printf '#!/bin/sh\necho "10.0.0.9  STREAM hp-victus.lan"\n' > "$SANDBOX/bin/getent"
+  chmod +x "$SANDBOX/bin/getent"
+  AGENT_QUEUE_ITEM=ask-resume-x run "$RUN" --agent judge -p x
+  assert_success
+  run cat "$SANDBOX/claude.env"
+  assert_line 'ENDPOINT=http://hp-victus.lan:4318'
+  assert_line --regexp '^OTEL=service.name=claude-agentctl,host.name=[^,]+,agentctl.runner=judge,(project=[^,]+,)?queue.item=ask-resume-x$'
+  printf '#!/bin/sh\nexit 2\n' > "$SANDBOX/bin/getent"
+  run "$RUN" --agent judge -p x
+  assert_success
+  run cat "$SANDBOX/claude.env"
+  assert_line 'ENDPOINT='
+  assert_line 'OTEL='
 }
 
 @test "a caller's call id links its record to the call line" {

@@ -1,7 +1,8 @@
 //! Claude Code's launch environment, the one definition of it: the launch defaults every start shares,
 //! the OTel export and the LAN guard that keeps it on the home LAN ([`computed`]), the resource labels
 //! and the launch-line prefix. A shell takes it by one line, `eval "$(agent-core telemetry env)"` (`.ai-rc`,
-//! the agentctl unit); a Rust caller computes it in-process ([`sourced`]). `agent-core telemetry <verb>`:
+//! the agentctl unit); a Rust caller computes it in-process ([`sourced`], and [`headless`] for agentctl-run,
+//! whose caller may hold none of it). `agent-core telemetry <verb>`:
 //!
 //! - `env`: `export NAME=<%q value>` lines for this process's environment and, on the LAN, the shell
 //!   function `claude_telemetry_launch [dir]` that prints the labels of one start (`launch` below)
@@ -226,6 +227,42 @@ fn launch(attrs: &str, item: &str, project: &str) -> String {
     let item_kv = format!("queue.item={item}");
     edits.extend([project.as_str(), item_kv.as_str()]);
     edit(attrs, &edits)
+}
+
+/// What a headless call in `dir` (agentctl-run) adds to the environment `get` reads: nothing when its caller
+/// already exports, else the launch environment, labelled for the call. A call started outside the agentctl
+/// unit and a shell inherits none: an answered ask's resume ran 2.5 hours dark that way (ar-13605).
+pub(crate) fn headless(
+    get: &dyn Fn(&str) -> Option<String>,
+    home: &Path,
+    dir: &str,
+) -> Vec<(String, String)> {
+    if get("OTEL_EXPORTER_OTLP_ENDPOINT").is_some_and(|v| !v.is_empty()) {
+        return Vec::new();
+    }
+    headless_exports(get, home_answers(home), &|| project_of(dir))
+}
+
+/// [`headless`] for a caller that exports nothing, `lan` the guard's answer. The runner label stays the
+/// call's own name (AGENTCTL_NAME), never [`launch`]'s fleet-dispatch.
+fn headless_exports(
+    get: &dyn Fn(&str) -> Option<String>,
+    lan: bool,
+    project: &dyn Fn() -> String,
+) -> Vec<(String, String)> {
+    let unattended = |k: &str| {
+        get(k).or_else(|| (k == "CLAUDE_TELEMETRY_SERVICE").then(|| "claude-agentctl".to_string()))
+    };
+    let mut exports = computed(&unattended, lan).exports;
+    if let Some((_, attrs)) = exports
+        .iter_mut()
+        .find(|(k, _)| k == "OTEL_RESOURCE_ATTRIBUTES")
+    {
+        let project = format!("project={}", project());
+        let item = format!("queue.item={}", get("AGENT_QUEUE_ITEM").unwrap_or_default());
+        *attrs = edit(attrs, &[&project, &item]);
+    }
+    exports
 }
 
 /// The project `dir` belongs to, as `agent-core project for-path` gives it.
@@ -525,6 +562,40 @@ mod tests {
         let text = env_text(&c, "/x/agent-core");
         assert!(text.contains("export OTEL_LOG_USER_PROMPTS=1\n"));
         assert!(text.contains("claude_telemetry_launch() { /x/agent-core telemetry launch "));
+    }
+
+    #[test]
+    fn a_headless_call_whose_caller_exports_nothing_gets_the_whole_environment_under_its_own_name()
+    {
+        let get = |k: &str| match k {
+            "AGENTCTL_NAME" => Some("ask-resume".to_string()),
+            "AGENT_QUEUE_ITEM" => Some("ask-resume-b6dc17".to_string()),
+            _ => None,
+        };
+        let find = |e: &[(String, String)], n: &str| {
+            e.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone())
+        };
+        let on = headless_exports(&get, true, &|| "my-app".into());
+        for (k, _) in TELEMETRY {
+            assert!(find(&on, k).is_some(), "{k} is exported on the LAN");
+        }
+        let host = crate::hosts::host_name();
+        assert_eq!(
+            find(&on, "OTEL_RESOURCE_ATTRIBUTES").unwrap(),
+            format!("service.name=claude-agentctl,host.name={host},agentctl.runner=ask-resume,project=my-app,queue.item=ask-resume-b6dc17")
+        );
+        let off = headless_exports(&get, false, &|| panic!("no label off the LAN"));
+        assert!(!off.iter().any(|(k, _)| k.starts_with("OTEL_")));
+        assert_eq!(
+            find(&off, "CLAUDE_AUTO_DROP_TOOLS").unwrap(),
+            AUTO_DROP_TOOLS
+        );
+    }
+
+    #[test]
+    fn a_headless_call_keeps_what_its_caller_already_exports() {
+        let get = |k: &str| (k == "OTEL_EXPORTER_OTLP_ENDPOINT").then(|| "http://x:4318".into());
+        assert!(headless(&get, Path::new("/nonexistent"), "/").is_empty());
     }
 
     #[test]
