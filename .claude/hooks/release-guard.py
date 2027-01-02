@@ -73,7 +73,7 @@ PUSH_ALL_TAGS = {"--tags", "--follow-tags", "--mirror"}
 WF_FIELD = {"-f", "--raw-field", "-F", "--field"}
 CREATE_OPT_ARG = {"-R", "--repo", "-t", "--title", "-n", "--notes", "-F", "--notes-file", "--target",
                   "--discussion-category", "--notes-start-tag"}
-WF_OPT_ARG = {"-R", "--repo", "-r", "--ref", "--json"} | WF_FIELD
+WF_OPT_ARG = {"-R", "--repo", "-r", "--ref"} | WF_FIELD
 
 WHY = ("No agent cuts a release: the repo's own cut does (release.md: the playground's cut.yml on "
        "the sprint's window, bnb-game-servers' registry.yaml on each merge; ucp-2709, the human "
@@ -216,8 +216,7 @@ def gh_repo(argv, env):
 
 
 def check_workflow_run(argv, env, cwd):
-    i = argv.index("run", argv.index("workflow"))
-    wf, fields, refs, j = None, [], [], i + 1
+    wf, fields, refs, j = None, [], [], 3  # past gh_args' `gh workflow run`
     while j < len(argv):
         a, nxt = argv[j], argv[j + 1] if j + 1 < len(argv) else ""
         if a in WF_FIELD:

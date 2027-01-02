@@ -150,6 +150,7 @@ each() {
   each denied "$T/wt" "gh api repos/o/r/statuses/abc -f state=success -f context=$c -f description=x" \
     "gh api -X POST repos/o/r/statuses/abc -f context=$c -f state=success" "gh api --method POST repos/o/r/statuses/abc -F context=$c" \
     "gh api repos/o/r/statuses/abc --raw-field=context=$c -f state=success" "gh api repos/o/r/statuses/abc -Fcontext=$c" \
+    "gh api repos/o/r/statuses/abc -ifcontext=$c" "gh api -X POST repos/o/r/statuses/abc --input=/tmp/s.json" \
     "gh api -X POST repos/o/r/statuses/abc --input /tmp/s.json" "cd '$T/wt' && gh api repos/o/r/statuses/abc -f context=$c"
   run at "$T/wt" "gh api repos/o/r/statuses/abc -f state=success -f context=$c"
   assert_output --partial 'agent-land'

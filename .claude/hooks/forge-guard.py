@@ -96,8 +96,9 @@ SHORT_VALUE = set("AbcCDeEHKmoPqQrtuUwxyYz")
 
 # gh's short options that take no value, by command (`gh <command> --help`, gh 2.105). Any other letter
 # takes one, so gh_args reads the rest of its token, or the next token, as that value.
-GH_SWITCHES = {("api",): "i", ("issue", "create"): "ew", ("pr", "create"): "defw", ("pr", "merge"): "dmrs",
-               ("release", "create"): "dp", ("secret", "set"): "u", ("secret", "delete"): "u", ("secret", "remove"): "u"}
+GH_SWITCHES = {"api": "i", "issue create": "ew", "pr create": "defw", "pr merge": "dmrs", "release create": "dp",
+               "secret set": "u", "secret delete": "u", "secret remove": "u"}
+GH_DEPTH = {"api": 1, "repo deploy-key": 3}  # how many words name a gh command, where it is not 2
 
 
 @functools.lru_cache(maxsize=None)
@@ -354,29 +355,36 @@ def check_git(cwd, argv):
     return MSG.format(top=top, marker=marker, what="`git push %s` (%s)" % (target, url), forgejo=forgejo_remote(top))
 
 
-def gh_words(argv):
-    """gh's command words, without its flags: `gh -R o/r pr merge 1` is a merge too. Until the command
-    is named, any `-x` or `--name` takes the next word, as gh finds its command: `gh -e prod secret set X`
-    is a secret set. argv is the one typed, not gh_args': an attached value (`-eprod`) takes no word."""
-    words, rest = [], iter(argv[1:])
+def gh_command(argv):
+    """(words, args) of a gh argv: the command it names and every other word, found as gh finds it. Until
+    the command is named, a `-x` or `--name` takes the next word (`gh -e prod secret set X` is a secret
+    set) and an attached value (`-eprod`) takes none."""
+    words, args, rest = [], [], iter(argv[1:])
     for a in rest:
-        if not a.startswith("-"):
-            words.append(a)
-        elif a in ("-R", "--repo"):
-            next(rest, None)
-        elif len(words) < (3 if words[:2] == ["repo", "deploy-key"] else 2) and "=" not in a and (len(a) == 2 or a.startswith("--")):
-            next(rest, None)
-    return words
+        if a.startswith("-"):
+            args.append(a)
+            if "=" not in a and (len(a) == 2 or a.startswith("--")):
+                args += itertools.islice(rest, 1)
+            continue
+        words.append(a)
+        if len(words) >= GH_DEPTH.get(" ".join(words), 2):
+            break
+    return words, [*args, *rest]
+
+
+def gh_words(argv):
+    """gh's command words, without its flags: `gh -R o/r pr merge 1` is a merge too."""
+    return gh_command(argv)[0]
 
 
 def gh_args(argv):
-    """argv with each short option of a gh command apart from its value, as gh's flag parser reads it:
-    `-eprod`, `-e=prod` and `-e prod` are all `-e`, `prod`, and a cluster splits (`-dRo/r` is `-d`, `-R`,
-    `o/r`). A value is never split. The one gh option parser: forge-guard, skip-guard and release-guard
-    all read a gh command's options through it (ar-4040, ar-13593)."""
-    words = gh_words(argv)
-    switches = GH_SWITCHES.get(tuple(words[:2])) or GH_SWITCHES.get(tuple(words[:1]), "")
-    out, rest = argv[:1], iter(argv[1:])
+    """A gh argv with its command words first and each short option apart from its value, as gh's flag
+    parser reads it: `-eprod`, `-e=prod` and `-e prod` are all `-e`, `prod`, and a cluster splits (`-dRo/r`
+    is `-d`, `-R`, `o/r`). A value is never split. forge-guard, skip-guard and release-guard match a gh
+    command's options on this (ar-4040, ar-13593); request_method reads a `gh api` method, as it does curl's."""
+    words, args = gh_command(argv)
+    switches = GH_SWITCHES.get(" ".join(words), "")
+    out, rest = [argv[0], *words], iter(args)
     for a in rest:
         if a == "--":
             return out + [a, *rest]

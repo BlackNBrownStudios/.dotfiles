@@ -237,6 +237,7 @@ allowed() { assert_success; assert_output ''; }
               'gh release create v0.5.2 -R o/other|gh release create v0.5.2 -R=o/other' \
               'gh release create v0.5.2 -d -R o/other|gh release create v0.5.2 -dRo/other' \
               'gh -R o/other release create v0.5.2|gh -Ro/other release create v0.5.2' \
+              'gh release create v0.5.2 -d -R o/other|gh release -dR create o/other v0.5.2' \
               'gh release create -n -t v9.9.9|gh release create -n-t v9.9.9' \
               'gh workflow run release.yml -R o/other -f tag=v0.5.2|gh workflow run release.yml -Ro/other -ftag=v0.5.2' \
               'gh repo deploy-key -t x add k.pub|gh repo deploy-key -tx add k.pub' \
@@ -247,6 +248,11 @@ allowed() { assert_success; assert_output ''; }
     run at "$T/game" "${pair#*|}"
     denied
     assert_output "$spaced"
+  done
+  # --json takes no value, so the word after it is the workflow
+  for pair in 'gh workflow run --json cut.yml' 'gh workflow run --json release.yml -f tag=v9.9.9'; do
+    run at "$T/game" "$pair"
+    denied
   done
   # the same letters inside another option's value, or naming a repo that has the tag, stay allowed
   for pair in 'gh release create v0.5.2 -R o/game|gh release create v0.5.2 -Ro/game' \
