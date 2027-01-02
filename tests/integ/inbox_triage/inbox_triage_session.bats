@@ -454,30 +454,32 @@ ask_state() { printf 'id: AbC12x\noptions: approve|hold\n%b' "$1" >"$AGENT_ASK_R
   assert_output --partial 'improvements 1'
 }
 
-# captured <ts>: the record's line for ask_line's capture in the outbox.
+# captured <when>: the record's line for ask_line's capture in the outbox, at a date(1) time inside the days
+# the record keeps: a prune on the next write takes an older one. answered <by> <when>: the ask's status lines.
 captured() {
   mkdir -p "$HOME/.local/state/notes"
-  jq -nc --arg ts "$1" '{ts: $ts, action: "added", from: "outbox", text: "#agent #from/ab12cd34 fix(ci): open the big job room #ask/AbC12x/approve #normal #p:scratch", key: "fix ci open the big job room", stage: "intake"}' \
+  jq -nc --arg ts "$(date -d "$1" +%FT%T%:z)" '{ts: $ts, action: "added", from: "outbox", text: "#agent #from/ab12cd34 fix(ci): open the big job room #ask/AbC12x/approve #normal #p:scratch", key: "fix ci open the big job room", stage: "intake"}' \
     >>"$HOME/.local/state/notes/ingest.jsonl"
 }
+answered() { printf 'status: answered\\nanswer: approve\\nanswered_by: %s\\nanswered_at: %s\\n' "$1" "$(date -d "$2" +%FT%T%z)"; }
 
 @test "ask line: only the human's answer after the line was captured files it (ar-13579)" {
   # NEGATIVE CONTROL: answered after the capture.
-  captured 2026-01-02T09:00:00-08:00
-  ask_line 'status: answered\nanswer: approve\nanswered_by: human\nanswered_at: 2026-01-02T10:00:00-0800\n'
+  captured '3 hours ago'
+  ask_line "$(answered human '2 hours ago')"
   run "$TRIAGE"
   assert_success
   assert_output --partial 'filed 1'
 }
 
 @test "ask line: an answer older than the line, or the judge's, keeps it as an improvement (ar-13579)" {
-  captured 2026-01-02T11:00:00-08:00
-  ask_line 'status: answered\nanswer: approve\nanswered_by: human\nanswered_at: 2026-01-02T10:00:00-0800\n'
+  captured '1 hour ago'
+  ask_line "$(answered human '2 hours ago')"
   run "$TRIAGE"
   assert_success
   assert_output --partial 'filed 0'
   assert_output --partial 'improvements 1'
-  ask_state 'status: answered\nanswer: approve\nanswered_by: judge\nanswered_at: 2026-01-02T12:00:00-0800\n'
+  ask_state "$(answered judge '1 minute ago')"
   outbox '- [ ] #agent #from/ab12cd34 fix(ci): open the big job room #ask/AbC12x/approve #normal #p:scratch\n'
   run "$TRIAGE"
   assert_success
