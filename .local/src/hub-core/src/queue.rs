@@ -564,7 +564,7 @@ impl Item {
         }
     }
 
-    fn extra_str(&self, key: &str) -> Option<&str> {
+    pub(crate) fn extra_str(&self, key: &str) -> Option<&str> {
         self.extra
             .get(key)
             .and_then(Value::as_str)
