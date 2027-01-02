@@ -65,7 +65,7 @@ struct Reopen {
     queue: bool,
     /// Its row's promote reopens it, which claimed the row past its gates: returned_open is not read again.
     promoted: bool,
-    /// The promote's tags, added to the item's own (an `ask:<id>=<options>` tag carries the human's answer to
+    /// The promote's tags, added to the item's own (an `ask/<id>/<option>` tag carries the human's answer to
     /// the brief), and its priority, which replaces the item's; empty keeps the item's.
     tags: String,
     priority: String,

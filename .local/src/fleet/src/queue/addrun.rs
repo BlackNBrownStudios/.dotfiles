@@ -118,7 +118,7 @@ pub(super) enum End {
 }
 
 /// A promote's add that reopens its row's returned item (returned_work): the item, its row, and the tags and
-/// priority the add carried, which the item takes (an `ask:<id>=<options>` tag is the human's answer).
+/// priority the add carried, which the item takes (an `ask/<id>/<option>` tag is the human's answer).
 pub(super) struct Promoted {
     pub slug: String,
     pub row: String,

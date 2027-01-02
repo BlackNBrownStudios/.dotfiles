@@ -104,10 +104,18 @@ pub fn is_time(tag: &str) -> bool {
     matches!(Gate::parse(tag), Some(Gate::Clock(_) | Gate::Moment(_)))
 }
 
-/// Whether `text` (a hold's reason, which quotes its tag as written) leads with a gate of `kind`
-/// (`ask`, `pr`, `hold`, `at`, `rbw`, `nightly`, `ci`).
+/// The kinds of gate a tag can be.
+const KINDS: [&str; 7] = ["at", "pr", "rbw", "ask", "hold", "nightly", "ci"];
+
+/// The gate kind `text` (a hold's reason, which quotes its tag as written) leads with, and what
+/// follows its slash; None for a reason that leads with any other word.
+pub fn lead(text: &str) -> Option<(&str, &str)> {
+    text.split_once('/').filter(|(k, _)| KINDS.contains(k))
+}
+
+/// Whether `text` (a hold's reason) leads with a gate of `kind`, one of [`KINDS`].
 pub fn leads_with(text: &str, kind: &str) -> bool {
-    text.strip_prefix(kind).is_some_and(|r| r.starts_with('/'))
+    lead(text).is_some_and(|(k, _)| k == kind)
 }
 
 fn at(a: At) -> Gate {
@@ -256,5 +264,7 @@ mod tests {
         assert!(leads_with("ask/A1 (pending)", "ask"));
         assert!(!leads_with("ask:A1 (pending)", "ask"));
         assert!(!leads_with("asked (pending)", "ask"));
+        assert_eq!(lead("hold/gpu (by x)"), Some(("hold", "gpu (by x)")));
+        assert_eq!(lead("src/a.rs, which x changes"), None);
     }
 }

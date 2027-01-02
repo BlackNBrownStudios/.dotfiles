@@ -69,10 +69,10 @@ fn requeue_class(
 }
 
 /// The cause a move files: the one its mover passed, else `deferred` for an item put back in the queue behind an
-/// `at:` hold still ahead of `now` (UTC `Z` stamp), or behind an `after:` prerequisite still open (`after_open`,
+/// `at/` hold still ahead of `now` (UTC `Z` stamp), or behind an `after:` prerequisite still open (`after_open`,
 /// asked only of a non-empty one with no hold ahead: hold.rs first_open; ucp-5031 behind ucp-5030, ar-12957): a
 /// wait the run chose, e.g. a proof chain (UNRATED_CAUSES), so no redo counts against the pair. A stale or
-/// unreadable `at:` tag holds nothing, so a run that died on an item whose time has passed is still a redo.
+/// unreadable `at/` tag holds nothing, so a run that died on an item whose time has passed is still a redo.
 pub(super) fn deferred_cause<'a>(
     to: &str,
     cause: &'a str,

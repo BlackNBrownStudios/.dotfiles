@@ -1,4 +1,4 @@
-//! What an `ask:<id>[=<option>[+<option>]]` hold waits on: the ask's own file under the asks root
+//! What an `ask/<id>[/<option>[/<option>]]` hold waits on: the ask's own file under the asks root
 //! (`<root>/<project>/<id>.md`), its `status:`, `answer:` and `options:` read through agent-core's
 //! [`Ask`], the one reader of an ask file, so the queue reads an ask as agent-ask does. The decision
 //! is a pure function of the ask.
@@ -21,7 +21,7 @@ pub fn is_id(s: &str) -> bool {
 }
 
 /// The asks an item waits on: its `ask` field, its `merge_ask` (`<id> <head sha>`, the approval
-/// agent-land waits on) and each ask gate tag, `ask/<id>[/...]` or `ask:<id>[=...]`.
+/// agent-land waits on) and each ask gate tag, `ask/<id>[/...]`.
 pub fn item_asks(i: &Value) -> Vec<String> {
     let mut v: Vec<String> = i
         .str_at("tags")

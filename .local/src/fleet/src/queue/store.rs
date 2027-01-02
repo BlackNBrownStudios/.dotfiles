@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// The active states, in the order a lookup and a listing read them. An item that waits on the
-/// human is queued with an `ask:` hold tag; there is no waiting state.
+/// human is queued with an `ask/` hold tag; there is no waiting state.
 pub const ACTIVE: [&str; 3] = ["queued", "running", "review"];
 
 /// header's value, empty for no such line or no readable file.

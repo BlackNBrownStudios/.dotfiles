@@ -790,7 +790,7 @@ tags: validate" --project game --from shepherd "validate a"
   "$AQ" set ea row=game:gm-1; "$AQ" set eb row=game:gm-2
   # NEGATIVE CONTROL: the PR still open holds them, and nothing is returned or asked.
   run bash -c "'$AQ' show ea --json | jq -r .hold"
-  assert_output "pr:Org/game#7 not merged, which v7 reviewed"
+  assert_output "pr/Org/game/7 not merged, which v7 reviewed"
   run "$AQ" settle-after --all
   assert_success
   [ -n "$(item queued ea)" ]

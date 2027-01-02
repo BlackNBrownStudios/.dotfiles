@@ -1,4 +1,4 @@
-//! The PR state cache behind a `pr:` hold and a merge proof: pr_state and pr_state_now on Eval,
+//! The PR state cache behind a `pr/` hold and a merge proof: pr_state and pr_state_now on Eval,
 //! and warm_prs, which fills it for a whole listing at once.
 
 use super::{has_word, pr_ref, run, Eval, World};
@@ -54,7 +54,7 @@ impl<'a> Eval<'a> {
     }
 
     /// The PRs the hold of one queued item asks for: its review stack's, those its closed `after:` reviews
-    /// left, and, when no `after:` holds it, its `pr:` tags'.
+    /// left, and, when no `after:` holds it, its `pr/` tags'.
     fn asked_prs(&mut self, i: &Asks<'_>) -> Vec<String> {
         let mut out = Vec::new();
         if has_word(i.tags, "validate") {
@@ -83,7 +83,7 @@ pub(in crate::queue) struct Asks<'f> {
     pub review_pr: &'f str,
 }
 
-/// The PR a `pr:` or `pr/` gate waits on; None for any other tag.
+/// The PR a `pr/` gate waits on; None for any other tag.
 pub(in crate::queue) fn gate_pr(tag: &str) -> Option<String> {
     match Gate::parse(tag)? {
         Gate::Pr(r) => pr_ref(&r).map(String::from),

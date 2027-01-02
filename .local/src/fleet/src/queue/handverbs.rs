@@ -233,7 +233,7 @@ fn area_held(s: &Setting, f: &Path, slug: &str) -> Result<(), i32> {
 /// dispatch starts it once the resource frees. For a session that finds a resource it needs held by another
 /// (`agent-hold claim` said busy). A wait on the human is no requeue (ar-7309): a run posts its ask
 /// (`agent-ask post --task <slug>`) and stops, and fleet-dispatch reap puts the item on its board row behind
-/// the ask, or holds it in queued/ on the ask (ask_home, an `ask:<id>` tag). Not a redo: the model did nothing
+/// the ask, or holds it in queued/ on the ask (ask_home, an `ask/<id>` tag). Not a redo: the model did nothing
 /// wrong, so its lane run is dropped, not reported to model-lane, as a cancel is. The session that asked is
 /// not closed: it is the caller, and stops.
 pub fn requeue(args: &[String]) -> i32 {

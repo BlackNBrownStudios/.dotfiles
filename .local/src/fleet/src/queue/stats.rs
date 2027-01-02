@@ -48,7 +48,7 @@ fn event_gate(tag: &str) -> bool {
                 | Gate::Rbw(_)
                 | Gate::Hold(_)
         )
-    ) || ["ask:", "pr:", "nightly:", "rbw:", "hold:"]
+    ) || ["ask:", "pr:", "nightly:", "ci:", "rbw:", "hold:"]
         .iter()
         .any(|p| tag.starts_with(p))
 }
@@ -1053,6 +1053,30 @@ mod tests {
     }
 
     const NOW: f64 = 1_793_000_000.0; // 2026-10-26T07:33:20Z
+
+    #[test]
+    fn an_event_gate_reads_in_either_spelling_and_a_time_is_none() {
+        let sha = "0123456789abcdef";
+        for t in [
+            "ask/A1/go",
+            "pr/o/r/7",
+            "nightly/game",
+            &format!("ci/o/r/tests.yml/{sha}"),
+            "rbw/infra/k",
+            "hold/gpu",
+            "ask:A1=go",
+            "pr:o/r#7",
+            "nightly:game",
+            &format!("ci:o/r/tests.yml/{sha}"),
+            "rbw:infra/k",
+            "hold:gpu",
+        ] {
+            assert!(event_gate(t), "{t}");
+        }
+        for t in ["at/0930", "at:09:30", "cleanup", "askew"] {
+            assert!(!event_gate(t), "{t}");
+        }
+    }
 
     #[test]
     fn a_hold_kind_is_the_gate_kind_in_either_spelling() {

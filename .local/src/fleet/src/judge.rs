@@ -120,8 +120,8 @@ fn line_with<'a>(paths: &'a str, hit: &str) -> &'a str {
         .unwrap_or("")
 }
 
-/// The ask ids a queue item carries out: `from: ask:<id>` and each `ask:<id>` tag (a tag's
-/// `=...` cut), sorted and distinct.
+/// The ask ids a queue item carries out: `from: ask:<id>` and each `ask/<id>` tag (its
+/// options cut), sorted and distinct.
 fn item_asks(item: &str) -> Vec<String> {
     let Some(it) = json::parse(item) else {
         return Vec::new();

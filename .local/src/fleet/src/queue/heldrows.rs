@@ -14,20 +14,20 @@ use std::collections::{HashMap, HashSet};
 pub(crate) const FILE_HOLD: &str = "^file [^ ]+, which [^ ]+ changes$";
 
 /// The hold of an item a pending ask holds, group 1 the ask's tag.
-pub(crate) const PENDING_ASK: &str = "^(ask[:/][^ ]+) \\(pending\\)";
+pub(crate) const PENDING_ASK: &str = "^(ask/[^ ]+) \\(pending\\)";
 
 /// The hold of an item an agent-hold someone holds, as hold.rs resource_hold prints `agent-hold
 /// check`: a pause such as a human's, or a desk a session claimed. Not a desk turn ("behind <slug>"),
 /// which starts on the next release, nor a check that failed, which reads nothing.
-const PAUSE: &str = "^hold[:/][A-Za-z0-9._-]+ \\(since ";
+const PAUSE: &str = "^hold/[A-Za-z0-9._-]+ \\(since ";
 
-/// The hold of an item a pr gate holds on a PR still open, as hold.rs tag_hold prints it (in either
-/// spelling, `pr/o/r/N` or `pr:o/r#N`): the row carries it as `#pr/`. Not a validate's "which <slug> reviewed", nor a PR closed unmerged.
-const OPEN_PR: &str = "^pr(:[^ ]+#|/[^ ]+/)[0-9]+ not merged$";
+/// The hold of an item a pr gate holds on a PR still open, as hold.rs tag_hold prints it: the row
+/// carries it as `#pr/`. Not a validate's "which <slug> reviewed", nor a PR closed unmerged.
+const OPEN_PR: &str = "^pr/[^ ]+/[0-9]+ not merged$";
 
 /// The hold of a land step on the PR its pair's validate reviewed, as hold.rs after_hold prints it: the
 /// add queues it held by design (addsteps admit `queue_holds`) and that PR's merge releases it.
-const REVIEWED_PR: &str = "^pr(:[^ ]+#|/[^ ]+/)[0-9]+ not merged, which [^ ]+ reviewed$";
+const REVIEWED_PR: &str = "^pr/[^ ]+/[0-9]+ not merged, which [^ ]+ reviewed$";
 
 /// Whether a hold never clears by itself (hold.rs after_hold `never releases`, taken_wait `never
 /// clears`): it needs a person, wherever the item waits.
@@ -44,7 +44,7 @@ fn has(it: &Value, keys: &[&str]) -> bool {
     keys.iter().any(|k| !key_text(it, k).is_empty())
 }
 
-/// Whether a `pr:` hold names one of the item's own PRs: the return drops that gate (writers.rs
+/// Whether a `pr/` hold names one of the item's own PRs: the return drops that gate (writers.rs
 /// tag_gate, ar-4042), so its row would start at once and the item come straight back.
 fn own_pr_hold(it: &Value, hold: &str) -> bool {
     let tag = match hold.split(' ').next().and_then(Gate::parse) {
@@ -112,7 +112,6 @@ pub struct Queue<'a> {
     /// whose row another live item works (an ask-resume item on its asker's row) is never returned.
     named: HashMap<String, usize>,
     after: Ere,
-    at: Ere,
     takes: Ere,
     rbw: Ere,
     pause: Ere,
@@ -147,9 +146,8 @@ impl<'a> Queue<'a> {
                 .collect(),
             named,
             after: Ere::new("^after ([A-Za-z0-9._-]+( [A-Za-z0-9._-]+)*)$"),
-            at: Ere::new("^at[: ]([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2})$"),
             takes: Ere::new("^takes [^ ,]+, whose gate #[^ ]+ waits: (.+)$"),
-            rbw: Ere::new("^rbw[:/ ][^ ]+ \\(not in rbw yet\\)$"),
+            rbw: Ere::new("^rbw[/ ][^ ]+ \\(not in rbw yet\\)$"),
             pause: Ere::new(PAUSE),
             pr: Ere::new(OPEN_PR),
             reviewed: Ere::new(REVIEWED_PR),
@@ -173,7 +171,7 @@ impl<'a> Queue<'a> {
     ///   `#after/<their rows>`, or `#after/<slug>` for a leader with no row, which stays pending while
     ///   that row or item is open, whatever PR it has (gate.rs after_line, ar-10426, ar-12084). Not a
     ///   wait the queue is the home of (queue_home);
-    /// - an `at:` still to come, however near: the row starts at its minute as the item would;
+    /// - an `at/` still to come, however near: the row starts at its minute as the item would;
     /// - a gate a row already carries (hold.rs taken_wait), unless it is one that would keep the item
     ///   queued as its own tag (row_gate). One that `never clears` counts only on
     ///   the item's own row, where the board's dead-gate steps reach it once no item names the row;
@@ -182,7 +180,7 @@ impl<'a> Queue<'a> {
     ///   locked rbw moves nothing;
     /// - an agent-hold someone holds (PAUSE): the return writes `#hold/<res>` on the row, and the
     ///   board queues it again once the hold lifts;
-    /// - a `pr:` tag on a PR still open (OPEN_PR) that is not its own (own_pr_hold): the row waits
+    /// - a `pr/` tag on a PR still open (OPEN_PR) that is not its own (own_pr_hold): the row waits
     ///   gated `#pr/`;
     /// - a file another item changes (FILE_HOLD). The row carries no gate for it: its promote reads the
     ///   same lock (promote.rs past_files), so it starts once the holder merges, closes or is dropped.
@@ -196,11 +194,7 @@ impl<'a> Queue<'a> {
             let gated = deps.iter().all(|d| self.row_after(d));
             return gated.then(|| format!("waits after {}", deps.join(" ")));
         }
-        let at = match Gate::parse(&hold) {
-            Some(Gate::Moment(m)) => m,
-            _ => self.at.group(&hold, 1),
-        };
-        if !at.is_empty() {
+        if let Some(Gate::Moment(at)) = Gate::parse(&hold) {
             return Some(format!("held until {at}"));
         }
         let dead = dead_own_gate(&row, &hold);
@@ -282,7 +276,7 @@ impl<'a> Queue<'a> {
         })
     }
 
-    /// Whether the hold is a row's waiting gate, not an rbw listing that could not be read. The gate reads as its queue tag's hold, a space for its colon.
+    /// Whether the hold is a row's waiting gate, not an rbw listing that could not be read. The gate reads as its queue tag's hold, a space for its first slash.
     fn row_gate(&self, hold: &str) -> bool {
         let gate = self.takes.group(hold, 1);
         let unread = gate.starts_with("rbw ") && !self.rbw.is_match(&gate);
@@ -384,7 +378,7 @@ impl<'a> Queue<'a> {
     /// - a land step on the PR its pair's validate reviewed (REVIEWED_PR): admit queues it held
     ///   (`queue_holds`), the reap leaves it (OPEN_PR), and that PR's merge starts it;
     /// - a machine filer's item with no row (no return files one but adopt-prs', hold::files_row_kind) on a dated
-    ///   `at:` or a PR still open: the clock or the merge starts it, and a return would drop the gate
+    ///   `at/` or a PR still open: the clock or the merge starts it, and a return would drop the gate
     ///   its filer files it again without. Any other hold on one (a pause, an rbw entry, a file, an
     ///   ask) waits on a person or a step, so it counts.
     fn queue_home(&self, it: &Value, why: &str) -> bool {
@@ -392,9 +386,8 @@ impl<'a> Queue<'a> {
             let all = |slugs: &HashSet<String>| d.iter().all(|s| slugs.contains(s));
             all(&self.reviews) || (is_review(it) && all(&self.live))
         });
-        let self_clearing = matches!(Gate::parse(why), Some(Gate::Moment(_)))
-            || self.at.is_match(why)
-            || self.pr.is_match(why);
+        let self_clearing =
+            matches!(Gate::parse(why), Some(Gate::Moment(_))) || self.pr.is_match(why);
         let rowless_auto =
             key_text(it, "row").is_empty() && key_text(it, "from").starts_with("auto:");
         pair || self.reviewed.is_match(why) || (rowless_auto && self_clearing)
@@ -553,7 +546,7 @@ mod tests {
                 "takes ar-5, whose gates cannot be read (notes board --json failed)",
                 "{}",
             ),
-            it("locked", "rbw:infra/k (rbw locked or missing)", "{}"),
+            it("locked", "rbw/infra/k (rbw locked or missing)", "{}"),
             it(
                 "rowlocked",
                 "takes ar-6, whose gate #rbw/infra/k waits: rbw infra/k (rbw locked or missing)",
@@ -653,7 +646,7 @@ mod tests {
         assert_eq!(held(&stacked), ["a"]);
     }
 
-    /// ar-12003: a `pr:` hold and a phase a follower its return carries kept queued were gated items
+    /// ar-12003: a `pr/` hold and a phase a follower its return carries kept queued were gated items
     /// left queued after ar-11992.
     #[test]
     fn an_open_pr_and_a_followed_pause_return() {
@@ -665,7 +658,7 @@ mod tests {
             it("then", "after next", r#"{"after":"next","row":"ar:t"}"#),
             // none of these: a validate's review, a PR closed unmerged, an item with no row that no
             // return files one for (a red's on an ask, ar-12008)
-            it("review", "pr:o/r#7 not merged, which v7 reviewed", "{}"),
+            it("review", "pr/o/r/7 not merged, which v7 reviewed", "{}"),
             it(
                 "closed",
                 "pr/o/r/8 closed unmerged, never releases: drop the item or set its tags without it",
@@ -706,13 +699,13 @@ mod tests {
         assert_eq!(held(&items), ["solo", "pinned"]);
     }
 
-    /// hc-2407 sat queued on an `at:` hours away under a rule that kept the last day's (ar-12064).
+    /// hc-2407 sat queued on an `at/` hours away under a rule that kept the last day's (ar-12064).
     #[test]
     fn an_at_hold_returns_however_near() {
-        let own = it("own", "at:2026-12-29T15:00", "{}");
+        let own = it("own", "at/2026-12-29/1500", "{}");
         let row = it(
             "row",
-            "takes ar-1, whose gate #at/x waits: at 2026-12-29T15:00",
+            "takes ar-1, whose gate #at/2026-12-29/1500 waits: at 2026-12-29/1500",
             "{}",
         );
         let items = [
@@ -722,24 +715,24 @@ mod tests {
             // reopens the job with its `run` (ar-12146)
             it(
                 "deploy",
-                "at:2026-12-29T15:00",
+                "at/2026-12-29/1500",
                 r#"{"row":"","mode":"job","from":"item:a","run":"deploy-step x"}"#,
             ),
             // none of these: a daily window, a job on a project with no sheet, a job a machine filer refiles
             it("window", "at/2000", "{}"),
             it(
                 "nosheet",
-                "at:2026-12-29T15:00",
+                "at/2026-12-29/1500",
                 r#"{"row":"","mode":"job","run":"x","project":"nosheet"}"#,
             ),
             it(
                 "auto",
-                "at:2026-12-29T15:00",
+                "at/2026-12-29/1500",
                 r#"{"row":"","mode":"job","run":"x","from":"auto:x"}"#,
             ),
             it(
                 "plain",
-                "at:2026-12-29T15:00",
+                "at/2026-12-29/1500",
                 r#"{"row":"","from":"item:a"}"#,
             ),
         ];
@@ -922,7 +915,7 @@ mod tests {
                 "file a/b.rs, which hc-2271 changes",
                 r#"{"tags":"red"}"#,
             ),
-            it("outside", "", r#"{"outside_hold":"ask:k (pending)"}"#),
+            it("outside", "", r#"{"outside_hold":"ask/k (pending)"}"#),
             it("free", "", "{}"),
             it("desk", "hold/unity (behind c, unity-build)", "{}"),
             it("away", "hold/x (desk:auth waits for the human, away)", "{}"),
@@ -987,7 +980,7 @@ mod tests {
             it("lost", "after gone", review),
             it(
                 "paused",
-                "hold:x (since 2026-12-28T15:54:28-0800 by x: paused)",
+                "hold/x (since 2026-12-28T15:54:28-0800 by x: paused)",
                 review,
             ),
             // an item that waits on more than the review goes back to its row
@@ -1003,7 +996,7 @@ mod tests {
 
     #[test]
     fn an_item_with_no_hold_names_its_first_outside_one() {
-        let v = it("a", "", r#"{"outside_hold":"ask:k (pending), at:x"}"#);
-        assert_eq!(why(&v), "ask:k (pending)");
+        let v = it("a", "", r#"{"outside_hold":"ask/k (pending), at/x"}"#);
+        assert_eq!(why(&v), "ask/k (pending)");
     }
 }

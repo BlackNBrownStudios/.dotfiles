@@ -322,7 +322,7 @@ const ASK_ROW_FILERS: [&str; 2] = ["auto:validate", "auto:epics"];
 /// files_row_kind: an item with no row whose return files it a new one (humanwork return_files_row
 /// adds the board check): not a machine filer's (`from: auto:*`), which files it again when due,
 /// unless it is ROW_FILER's, or one of ASK_ROW_FILERS returned behind an ask (`asked`: the return names an ask gate,
-/// not a stale `ask:` tag). The one home of that rule, which dispatch's row_home reads too.
+/// not a stale `ask/` tag). The one home of that rule, which dispatch's row_home reads too.
 pub(crate) fn files_row_kind(from: &str, asked: bool) -> bool {
     !from.starts_with("auto:") || from == ROW_FILER || (asked && ASK_ROW_FILERS.contains(&from))
 }
@@ -421,7 +421,7 @@ impl<'a> Eval<'a> {
 
     /// The rbw listing is read once per pr_ttl seconds a host, not once per evaluation: a listing
     /// or a dispatch pass answers from the last read (as pr_state does), so a queued item with an
-    /// `rbw:` tag no longer costs an ssh hop to the tools lease holder on every `list` (0.73 s on
+    /// `rbw/` tag no longer costs an ssh hop to the tools lease holder on every `list` (0.73 s on
     /// hp-victus, ar-9143). Only the listing's hold-for asks for it: a hand start and the gate verb
     /// read rbw live, so a key a session just added shows at once.
     pub fn cache_rbw(mut self) -> Self {
@@ -870,8 +870,9 @@ impl<'a> Eval<'a> {
                         format!("after {s} closed ok, but {r}, the PR it reviewed, closed unmerged, dead: it never releases; settle-after --all sends it back to its row")
                     }
                     Some((r, _)) => {
-                        // The words of a pr: tag's hold: a reader takes what follows "after " as live slugs.
-                        unmerged = format!("pr:{r} not merged, which {s} reviewed");
+                        // The words of a pr gate's hold: a reader takes what follows "after " as live slugs.
+                        let gate = Gate::Pr(r).board();
+                        unmerged = format!("{gate} not merged, which {s} reviewed");
                         continue;
                     }
                 },

@@ -49,7 +49,7 @@ pub(crate) fn row_id(row: &str) -> &str {
 /// The board gate tags (space-separated) for what an item still waits on, so its row waits on the board
 /// for the same: each live `after:` slug as `after/<its row's id>`, or `after/<slug>` for an item with no
 /// row (gate.rs item_line reads the item, ar-12084), and each hold tag holding it now. An
-/// `ask:` tag goes back answered or not, so the human's answer still reaches the work when the row is
+/// `ask/` tag goes back answered or not, so the human's answer still reaches the work when the row is
 /// promoted again. An `after:` slug that closed ok is met, and one that closed otherwise is the dead
 /// cause the return settles, so neither goes, but each failed item a settle-after return keeps goes as
 /// `after/<its row's id>`, since that row runs again. A validate item goes as `pr/<the PR it reviews>` until
@@ -915,7 +915,7 @@ mod tests {
             let e = Eval::new(&w).owning(prs);
             start_gate(e, "x", "v", "", "start", "f", "")
         };
-        assert!(of("").unwrap_err().contains("pr:o/r#7 not merged"));
+        assert!(of("").unwrap_err().contains("pr/o/r/7 not merged"));
         assert!(of("o/r#7").is_ok());
         assert_eq!(
             waits_turn("x", "normal").unwrap(),

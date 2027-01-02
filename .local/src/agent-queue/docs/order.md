@@ -21,7 +21,7 @@ The class mix is `~/.config/fleet-dispatch/classes.json`: `on`, `window_days`, a
 
 Only a `validate` item stacks on a PR that is not merged. It needs `review_pr:`, exactly one `after:` slug that is live or closed ok, and the PR open. It carries no hold, and its stack is `<author>=<PR>`. `kblab item start` cuts its worktree from that PR's head. A validate item whose `after:` names no author is dead.
 
-If the `after:` item closed ok but the reviewed PR closed unmerged, the item is dead. If that PR is still open, it holds as `pr:<repo> not merged, which <slug> reviewed`.
+If the `after:` item closed ok but the reviewed PR closed unmerged, the item is dead. If that PR is still open, it holds as `pr/<owner>/<repo>/<N> not merged, which <slug> reviewed`.
 
 ## Red cleared
 

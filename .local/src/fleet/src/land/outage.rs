@@ -542,8 +542,7 @@ fn record(pr: &Pr, base: &str, merged: &str, line: &str, now: i64) -> [String; 5
     let slug = format!("outage-ci-{}-{short}", pr.n);
     // Local time, as agent-queue reads an at/ gate (ar-9207).
     let at = fleet_base::clock::local_minute(now + RECHECK_S);
-    let gate = crate::queue::tags::time_gate(&at)
-        .expect("local_minute writes YYYY-MM-DDTHH:MM, a time time_gate reads");
+    let gate = crate::queue::gatetag::Gate::Moment(at.clone()).board();
     let pr_ref = &pr.pr_ref;
     let detail = format!(
         "{pr_ref} merged at {} by agent-land --outage ({line}). No CI has judged it. Once provider-status --json GitHub names no open incident on Actions or Webhooks, run gh workflow run tests.yml -R {repo} --ref {base} and wait on that run; a red there is a red item (fix-red). Still open: agent-queue set {slug} tags=at/<YYYY-MM-DD>/<HHMM an hour on> and stop.",

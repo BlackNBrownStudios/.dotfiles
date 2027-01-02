@@ -121,7 +121,7 @@ mod tests {
         let h = e.hold("v7", "", &land, "", false);
         assert_eq!(
             (h.why.as_str(), h.dead),
-            ("pr:o/r#7 not merged, which v7 reviewed", false)
+            ("pr/o/r/7 not merged, which v7 reviewed", false)
         );
         // A hand start (dep alone) and an add (neither) wait the same; a live slug is named first.
         assert!(!e.hold("v7", "", "", &land, false).why.is_empty());

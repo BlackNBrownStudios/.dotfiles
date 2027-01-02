@@ -595,7 +595,7 @@ mod tests {
             admit(&w, &a, || false)
         };
         let held = try_add(false, "land o/s#1 once o/r#7 merges", "").unwrap();
-        assert_eq!(held.hold, "pr:o/r#7 not merged, which v reviewed");
+        assert_eq!(held.hold, "pr/o/r/7 not merged, which v reviewed");
         assert_eq!(try_add(false, "land o/r#7 (b)", "").unwrap().hold, "");
         assert!(try_add(true, "carry on", "").is_err());
         assert!(try_add(true, "carry on", "o/r#7").is_ok());

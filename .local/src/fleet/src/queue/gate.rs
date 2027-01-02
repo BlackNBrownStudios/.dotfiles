@@ -534,9 +534,9 @@ impl<'a> Engine<'a> {
                         State::Pending
                     };
                     // The reason leads with its tag (`hold/gpu (by x)`), read as words: `hold gpu (by x)`.
-                    let why = match why.split_once('/') {
-                        Some((k, rest)) if !k.contains(' ') => format!("{k} {rest}"),
-                        _ => why.clone(),
+                    let why = match super::gatetag::lead(why) {
+                        Some((kind, rest)) => format!("{kind} {rest}"),
+                        None => why.clone(),
                     };
                     (state, why)
                 }
