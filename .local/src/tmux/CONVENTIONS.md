@@ -49,7 +49,7 @@ before you know where the library is. One honest line beats a probe loop.
 `-u` turns a typo'd variable into a stop instead of an empty string. `pipefail` because these
 scripts are pipelines end to end.
 
-`-e` is **absent on purpose**, in all eleven panels. A `grep -q` miss and a failing command
+`-e` is **absent on purpose**, in every bash panel. A `grep -q` miss and a failing command
 substitution are ordinary control flow here, so `-e` aborts a picker mid-render. If you "fix"
 this, panels start dying on ordinary misses. `tests/unit/panel_lib.bats` asserts `errexit` is
 *off*, so the omission cannot be quietly reverted.
@@ -63,17 +63,15 @@ just the tier.
 Every tunable is `${VAR:-default}` at the top of the script.
 
 - **No** sourced sibling `.conf`.
-- **No** `$HOME/.dotfiles/...` literal. `pr-viewer.sh:18` used to have one, and it broke the
-  moment the repo moved - and, worse, made the script untestable, because a fixture could not
-  redirect it. It now uses `${PR_REPOS_CONF:-$PANEL_DIR/pr-repos.conf}`: correct under stow,
-  overridable from the sandbox, and `integ/pr_viewer.bats` asserts the key is actually read
-  rather than merely present.
+- **No** `$HOME/.dotfiles/...` literal. It breaks the moment the repo moves, and a fixture
+  cannot redirect it. Use `${<NAME>_CONF:-$PANEL_DIR/<name>.conf}`: correct under stow and
+  overridable from the sandbox.
 
 `$PANEL_DIR` is the realpath'd directory of the running script, so it is right under stow.
 
 **A data file that names machine-specific paths must be machine-independent.** The
 `.config/tmux-servers/*.conf` manifests are the case in point: they are identical on every
-host, and `cmd_ensure` skips (and counts) any entry whose directory does not exist, so each
+host, and `tmx ensure` skips (and counts) any entry whose directory does not exist, so each
 machine materialises only its own subset. Do not fork such a file per host, and do not
 fall back to a default path when the declared one is missing - a fallback silently
 produces a wrong-but-plausible result, which is exactly how a `home-config` session ended
@@ -99,7 +97,7 @@ The `$'..'` form matters too. `pr-viewer.sh` used to define its own palette with
 
 ## `panel_fail` vs `panel_die`
 
-`fail` returns 1; `die` exits 1. The distinction is load-bearing, and is `tags.sh:66`'s rule:
+`fail` returns 1; `die` exits 1. The distinction is load-bearing, and is the rule above `fail` in `tags.sh`:
 
 > A helper running inside a command substitution MUST use `fail` + `return 1`. An `exit` there
 > kills only the subshell, leaving the caller to carry on with an **empty result** - and for a
@@ -187,7 +185,7 @@ function. This is the one duplication the library deliberately keeps.
 key="$(trap 'exit 0' WINCH; read -rsn1 -t "$SECS" k && printf '%s' "$k")"
 ```
 
-A board that redraws on a timer waits for a key like this, so a resize (a popup opening over it) redraws at once. A trap in the main shell does not do it: bash 5.3 runs the trap during `read -t` and then keeps reading until the timeout, so `trap ':' WINCH` around a plain `read` silently waits the whole tick. Measure the width after the wait, where stdout is the terminal. Tested in `tests/unit/fleet_sessions/fleet_sessions.bats` (wait_key).
+A board that redraws on a timer waits for a key like this, so a resize (a popup opening over it) redraws at once. A trap in the main shell does not do it: bash 5.3 runs the trap during `read -t` and then keeps reading until the timeout, so `trap ':' WINCH` around a plain `read` silently waits the whole tick. Measure the width after the wait, where stdout is the terminal.
 
 ## Geometry lives in `.tmux.conf`
 

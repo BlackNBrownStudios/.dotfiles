@@ -9,7 +9,7 @@ An item's `agent:` names its harness; `claude` is the default.
 - A pass routes a `claude` item. `model-lane classify` gives the lane's (harness, model) candidates in fit order (`candidates` in `lanes.yaml`). Within a fit, fleet-dispatch orders them by the rank of each one's source, the one that would leave the most unused at its reset first (claude-acct's `rank`), and starts the first candidate whose source has room and that may take the item (`Router::route`).
 - A routed start records `agent: <harness>` and `routed: <harness>`, so a requeued item routes again.
 - An item whose `agent:` names another harness is pinned to it. A pass starts it when that harness's source has room, and the run logs under lane `eval`.
-- A worker takes an item only on a launcher its kit lists (`fleet-dispatch kit`: claude, codex, opencode, agy, claude-lazer, and srt for a sandboxed start).
+- A worker takes an item only on a launcher its kit lists (`fleet-dispatch kit`: claude, codex, opencode, agy, claude-lazer, srt for a sandboxed start, and ghwf when its gh token holds the workflow scope).
 
 A harness is refused an item, routed or pinned, when (`Router::refusal`, `pass_why`):
 
