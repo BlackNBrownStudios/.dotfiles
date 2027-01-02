@@ -233,15 +233,6 @@ pub fn waiting(root: &Path) -> HashMap<String, String> {
         .collect()
 }
 
-/// The PR an ask `post` made is for, as its token names it.
-fn pr_of(a: &Ask) -> Option<&str> {
-    if !asks_for_one(a) {
-        return None;
-    }
-    let (_, t) = a.get("context").rsplit_once("(change ")?;
-    t.get(16..t.len() - 1)
-}
-
 /// The ask that took over from OLD, an ask for one protected change, once its PR changed: the newest
 /// one `post` made for the same PR after it, None while there is none. A row gated on OLD follows it
 /// (fleet-dispatch's settle_answered_gates): a copy of OLD posed again would hold content the PR no
