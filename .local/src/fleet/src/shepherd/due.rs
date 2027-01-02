@@ -230,8 +230,8 @@ fn held_off(ctx: &Ctx, doc: &Doc) -> HashSet<String> {
             continue;
         }
         let at = nudged_at(&nudges, &sid);
-        if (at > 0 && now - at < NUDGE_GAP_MIN * 60)
-            || last_human_epoch(&sid, 1).is_some_and(|at| now - at < ctx.lease_min * 60)
+        if (at > 0 && sys::within(now - at, NUDGE_GAP_MIN))
+            || last_human_epoch(&sid, 1).is_some_and(|at| sys::within(now - at, ctx.lease_min))
         {
             held.insert(sid);
         }
@@ -254,12 +254,14 @@ fn nudged_at(nudges: &str, sid: &str) -> i64 {
 /// `first` (a pass skips 1, its own prompt). None with no transcript or no such turn.
 pub fn last_human_epoch(sid: &str, first: usize) -> Option<i64> {
     let tp = crate::ask::session::transcript(sid)?;
-    let body = std::fs::read_to_string(tp).ok()?;
+    human_epoch(&std::fs::read_to_string(tp).ok()?, first)
+}
+
+/// [`last_human_epoch`] of a transcript's text. A line that does not parse is passed over, so a torn one hides no
+/// turn after it.
+fn human_epoch(body: &str, first: usize) -> Option<i64> {
     let mut stamps = Vec::new();
-    for l in body.lines().filter(|l| !l.trim().is_empty()) {
-        let Some(v) = fleet_base::json::parse(l) else {
-            break;
-        };
+    for v in body.lines().filter_map(fleet_base::json::parse) {
         if s(v.at("type")) == "user" && s(v.at("turnOrigin")) == "human" {
             stamps.push(tostring(v.at("timestamp")));
         }
@@ -274,17 +276,7 @@ pub fn last_human_epoch(sid: &str, first: usize) -> Option<i64> {
 /// The pace lines: a hold the machine no longer needs, a machine over budget with no hold, a
 /// host over its mark, and a park nothing else resumes.
 fn pace_lines(ctx: &Ctx, doc: &Doc) -> Vec<String> {
-    let verdict = sys::run(sys::cmd(&["fleet-assess"]))
-        .out
-        .lines()
-        .find_map(|l| {
-            l.strip_prefix("verdict: ").map(|v| {
-                v.chars()
-                    .take_while(char::is_ascii_uppercase)
-                    .collect::<String>()
-            })
-        })
-        .unwrap_or_default();
+    let verdict = machine_verdict(&sys::run(sys::cmd(&["fleet-assess"])).out);
     let fleet = sys::run(sys::cmd(&["fleet-assess", "--fleet"]));
     let mut out = if fleet.rc == 0 {
         Vec::new()
@@ -300,6 +292,29 @@ fn pace_lines(ctx: &Ctx, doc: &Doc) -> Vec<String> {
     };
     let holds = col1(&["agent-hold", "list", "--kind", "load"]);
     let ended = col1(&["agent-hold", "list", "--expired"]);
+    out.extend(machine_pace(&verdict, &holds, &ended, || {
+        parked_free(ctx, doc)
+    }));
+    out
+}
+
+/// The word `fleet-assess` gives this machine: CLEAR, HOLD ..., "" when it gave none.
+fn machine_verdict(text: &str) -> String {
+    text.lines()
+        .find_map(|l| l.strip_prefix("verdict: "))
+        .map(|v| v.chars().take_while(char::is_ascii_uppercase).collect())
+        .unwrap_or_default()
+}
+
+/// This machine's pace lines, from its verdict, its load holds and the ended ones; `parked` names the
+/// parked rows nothing else resumes.
+fn machine_pace(
+    verdict: &str,
+    holds: &[String],
+    ended: &[String],
+    parked: impl FnOnce() -> String,
+) -> Vec<String> {
+    let mut out = Vec::new();
     if !ended.is_empty() {
         out.push(format!(
             "pace: ended hold {} (past its until); then: agent-hold release each",
@@ -307,9 +322,12 @@ fn pace_lines(ctx: &Ctx, doc: &Doc) -> Vec<String> {
         ));
     }
     // `restore` is fleet-dispatch restore's own hold: it lifts it itself once none waits.
-    let lift: Vec<&String> = holds.iter().filter(|h| *h != "restore").collect();
+    let lift: Vec<&str> = holds
+        .iter()
+        .map(String::as_str)
+        .filter(|h| *h != "restore")
+        .collect();
     if !lift.is_empty() && verdict == "CLEAR" {
-        let lift: Vec<&str> = lift.iter().map(|h| h.as_str()).collect();
         out.push(format!(
             "pace: hold {} while the machine reads CLEAR",
             lift.join(",")
@@ -318,7 +336,7 @@ fn pace_lines(ctx: &Ctx, doc: &Doc) -> Vec<String> {
         // FLEET_SHEPHERD_URGENT_RE matches this text: reword both together.
         out.push("pace: machine reads HOLD with no hold set".into());
     } else if holds.is_empty() && verdict == "CLEAR" {
-        let parked = parked_free(ctx, doc);
+        let parked = parked();
         if !parked.is_empty() {
             out.push(format!("pace: parked {parked} while the machine reads CLEAR with no hold; then: claude-acct unpark each"));
         }
@@ -375,6 +393,8 @@ fn parked_free(ctx: &Ctx, doc: &Doc) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shepherd::cli::tests::ctx;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn fleet_pace_cuts_each_failing_line_to_its_hosts() {
@@ -419,5 +439,202 @@ mod tests {
             epoch_of("2026-12-01T12:00:00Z").unwrap()
         );
         assert_eq!(nudged_at(ledger, "b"), 0);
+    }
+
+    fn doc(text: &str) -> Doc {
+        Doc {
+            doc: fleet_base::json::parse(text).unwrap(),
+            fin: vec!["DONE".into(), "LANDED".into()],
+        }
+    }
+
+    /// A Ctx on an empty ledger; the Scratch keeps its directory for the test.
+    fn on_ledger(name: &str) -> (Scratch, Ctx) {
+        let d = Scratch::new(name);
+        let c = ctx(&d.0);
+        std::fs::create_dir_all(&c.ledger).unwrap();
+        (d, c)
+    }
+
+    #[test]
+    fn a_nightly_red_is_due_until_owned_escalated_or_waiting() {
+        let later = sys::now() + 3600;
+        let past = sys::now() - 3600;
+        let d = doc(&format!(
+            r#"{{"main":[{{"repo":"a","reason":"red 3 nights"}},{{"repo":"b","wait_until":{past}}},
+            {{"repo":"c","wait_until":{later}}},{{"repo":"d","escalated":true}},{{"repo":"e","owners":["hub:1"]}},
+            {{"repo":"f","wait_until":false}},{{"repo":"g","wait_until":"soon"}}]}}"#
+        ));
+        assert_eq!(
+            main_lines(&d),
+            [
+                "nightly red: a (red 3 nights)",
+                "nightly red: b (-)",
+                "nightly red: f (-)"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_shared_red_is_escalated_with_no_owner_and_told_once_with_one() {
+        let (_d, c) = on_ledger("due-shared");
+        std::fs::write(
+            c.ledger.join(".shared"),
+            "f1\told\nf1\tar-1\nf2\trow:ar-2\nf3\tboard:proj:ar-3\nf4\tar-4\tthird field\nf5\tar-5\nf6\tar-6\n",
+        )
+        .unwrap();
+        let d = doc(r#"{"shared":[
+            {"id":"i1","fact":"f1","test":"T1","owners":["hub:a","hub:b"]},
+            {"id":"i2","fact":"f2","test":"T2","owners":["hub:a"]},
+            {"id":"i3","fact":"f3","test":"T3","owners":["hub:a"]},
+            {"id":"i4","fact":"f4","test":"T4","reason":"T4 red in 2 PRs","owners":["hub:a"]},
+            {"id":"i5","fact":"f5","test":"T5","owners":["hub:a"],"nudged":true},
+            {"id":"i6","fact":"f6","test":"T6","owners":[]},
+            {"id":"i7","fact":"f7","test":"T7","escalated":true}]}"#);
+        assert_eq!(
+            shared_lines(&c, &d),
+            [
+                "nudge SHARED: T1 is owned by queue item ar-1; tell hub:a,hub:b: do not gate again on it, merge main once ar-1 lands; then: fleet-sessions mark i1 \"f1\"",
+                "nudge SHARED: T2 is quarantined on main under board row ar-2; tell hub:a: do not gate again on it, merge main to take the quarantine; then: fleet-sessions mark i2 \"f2\"",
+                "nudge SHARED: T3 is owned by board row ar-3 on proj, which dispatch starts; tell hub:a: do not gate again on it, merge main once it lands; then: fleet-sessions mark i3 \"f3\"",
+                "shared red: T4 red in 2 PRs; then: fleet-sessions escalate i4 \"f4\"",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_session_line_is_a_nudge_an_escalation_or_a_needs_nudge() {
+        let (_d, c) = on_ledger("due-sessions");
+        let d = doc(r#"{"sessions":[
+            {"target":"hub:a","pane":"%1","session_id":"due-a","bucket":"STALLED","fact":"idle 40m"},
+            {"target":"hub:b","session_id":"due-b","bucket":"STALLED","nudged":true},
+            {"target":"hub:c","session_id":"due-c","bucket":"STALLED","own_asks":1},
+            {"target":"hub:d","session_id":"due-d","bucket":"STALLED","labels":["stay"]},
+            {"target":"hub:e","session_id":"due-e","bucket":"DONE","close":{"verdict":"now"}},
+            {"target":"hub:f","session_id":"ses_eval1","harness":"opencode","bucket":"STALLED"},
+            {"target":"hub:g","session_id":"due-g","bucket":"CHAT"},
+            {"target":"hub:h","session_id":"due-h","bucket":"NEEDS","reason":"plan approval","fact":"plan"},
+            {"target":"hub:i","session_id":"due-i","bucket":"NEEDS","reason":"1 pending ask"},
+            {"target":"hub:j","session_id":"due-j","bucket":"NEEDS","reason":"1 pending ask","fact":"ask 3h",
+             "asks":1,"own_asks":1,"activity":"idle","idle_min":120},
+            {"target":"hub:k","session_id":"due-k","bucket":"NEEDS","reason":"dialog","escalated":true},
+            {"target":"hub:l","session_id":"due-l","bucket":"DONE","fact":"its item","close":{"left":"ar-1"}},
+            {"target":"hub:m","session_id":"due-m","bucket":"WORKING"}]}"#);
+        assert_eq!(
+            session_lines(&c, &d),
+            [
+                "nudge STALLED: hub:a [%1] idle 40m",
+                "escalate NEEDS: hub:h plan approval; then: fleet-sessions escalate due-h \"plan\"",
+                "nudge NEEDS: hub:j ask 3h",
+                "nudge DONE: hub:l its item",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_nudge_waits_an_hour_after_the_last_one() {
+        let (_d, c) = on_ledger("due-held");
+        let nudge = |sid: &str, min: i64| {
+            let at = fleet_base::clock::utc_z(sys::now() - min * 60);
+            format!("{{\"kind\":\"nudge\",\"sid\":\"{sid}\",\"at\":\"{at}\"}}\n")
+        };
+        std::fs::write(
+            c.ledger.join("nudges.jsonl"),
+            nudge("held-new", 50) + &nudge("held-old", 70) + &nudge("held-kept", 5),
+        )
+        .unwrap();
+        let d = doc(
+            r#"{"sessions":[{"target":"a","session_id":"held-new","bucket":"STALLED"},
+            {"target":"b","session_id":"held-old","bucket":"STALLED"},
+            {"target":"c","session_id":"held-never","bucket":"STALLED"},
+            {"target":"d","session_id":"held-kept","bucket":"STALLED","labels":["manual"]}]}"#,
+        );
+        assert_eq!(held_off(&c, &d), HashSet::from(["held-new".to_string()]));
+        assert_eq!(
+            session_lines(&c, &d),
+            ["nudge STALLED: b ", "nudge STALLED: c "]
+        );
+    }
+
+    #[test]
+    fn the_verdict_is_the_capital_word_after_its_label() {
+        assert_eq!(
+            machine_verdict("load 3\nverdict: CLEAR (load 3)\n"),
+            "CLEAR"
+        );
+        assert_eq!(machine_verdict("verdict: HOLD"), "HOLD");
+        assert_eq!(machine_verdict("load 3"), "");
+    }
+
+    #[test]
+    fn a_hold_is_named_on_a_clear_machine_and_a_missing_one_on_a_held_machine() {
+        let pace = |verdict: &str, holds: &[&str], parked: &str| {
+            let holds: Vec<String> = holds.iter().map(ToString::to_string).collect();
+            machine_pace(verdict, &holds, &[], || parked.to_string())
+        };
+        assert_eq!(
+            pace("CLEAR", &["gpu", "restore", "cpu"], "hub:p"),
+            ["pace: hold gpu,cpu while the machine reads CLEAR"]
+        );
+        assert!(
+            pace("CLEAR", &["restore"], "hub:p").is_empty(),
+            "dispatch lifts its own restore hold"
+        );
+        assert!(pace("HOLD", &["gpu"], "").is_empty());
+        assert_eq!(
+            pace("HOLD", &[], ""),
+            ["pace: machine reads HOLD with no hold set"]
+        );
+        assert_eq!(
+            pace("CLEAR", &[], "hub:p"),
+            ["pace: parked hub:p while the machine reads CLEAR with no hold; then: claude-acct unpark each"]
+        );
+        assert!(pace("CLEAR", &[], "").is_empty());
+        assert!(pace("", &[], "hub:p").is_empty(), "no verdict, no line");
+        assert_eq!(
+            machine_pace("", &[], &["a".into(), "b".into()], String::new),
+            ["pace: ended hold a,b (past its until); then: agent-hold release each"]
+        );
+    }
+
+    #[test]
+    fn a_park_another_flow_resumes_is_not_named() {
+        let (_d, c) = on_ledger("due-parked");
+        std::fs::create_dir_all(&c.parked_dir).unwrap();
+        let park = |name: &str, text: &str| std::fs::write(c.parked_dir.join(name), text).unwrap();
+        park("1", "why=budget\ntarget=hub:budget\n");
+        park("2", "why=park\ntarget=hub:mine\n");
+        park("3", "target=hub:nowhy\n");
+        let d = doc(r#"{"sessions":[{"target":"hub:budget","bucket":"PARKED"},
+            {"target":"hub:mine","pane":"%2","bucket":"PARKED"},{"target":"hub:nowhy","bucket":"PARKED"},
+            {"target":"hub:gone","bucket":"PARKED","activity":"gone"},
+            {"target":"hub:kept","bucket":"PARKED","labels":["stay"]},{"target":"hub:w","bucket":"WORKING"}]}"#);
+        assert_eq!(parked_free(&c, &d), "hub:mine [%2], hub:nowhy");
+    }
+
+    #[test]
+    fn a_state_document_that_cannot_be_read_is_exit_2() {
+        let (_d, c) = on_ledger("due-nostate");
+        assert_eq!(due(&c), 2, "no document");
+        std::fs::write(&c.state, "{not json").unwrap();
+        assert_eq!(due(&c), 2, "no JSON in it");
+    }
+
+    #[test]
+    fn the_humans_last_turn_skips_a_passs_own_prompt_and_every_tool_result() {
+        let turn = |origin: &str, at: &str| {
+            format!(
+                r#"{{"type":"user","turnOrigin":"{origin}","timestamp":"2026-12-01T10:{at}:00.000Z"}}"#
+            )
+        };
+        let at = |min: &str| epoch_of(&format!("2026-12-01T10:{min}:00.000Z"));
+        let prompt = turn("human", "00");
+        let one = format!("{prompt}\n\n{}\n", turn("tool", "05"));
+        assert_eq!(human_epoch(&one, 1), at("00"));
+        assert_eq!(human_epoch(&one, 2), None, "nobody but its prompt");
+        let two = format!("{one}{}\n", turn("human", "07"));
+        assert_eq!(human_epoch(&two, 2), at("07"));
+        let torn = format!("{one}{{\"type\n{}\n", turn("human", "07"));
+        assert_eq!(human_epoch(&torn, 2), at("07"), "a torn line hides no turn");
     }
 }

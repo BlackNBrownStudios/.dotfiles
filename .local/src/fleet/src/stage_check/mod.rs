@@ -35,6 +35,11 @@ const MIRROR_REF: &str = "refs/stage-check/tip";
 /// An exit code: Err carries the code a failed step exits with, its reason already said.
 type R<T> = Result<T, i32>;
 
+/// The title project-stage-check files `target`'s rollup row under, the one `rollup` knows it by.
+pub(crate) fn rollup_title(target: &str) -> String {
+    format!("chore(stage): meet the {target} stage standard")
+}
+
 /// Say `msg` as this tool's error and give exit 2.
 fn die(msg: &str) -> i32 {
     crate::die("project-stage-check", 2, msg)
@@ -493,7 +498,7 @@ fn md_files(dir: &str) -> Vec<PathBuf> {
     files
 }
 
-/// The stage ladder: LAB_STAGES, else `notes projects --stages` (lab-feed.sh `lab_stages`).
+/// The stage ladder: LAB_STAGES, else `notes projects --stages`.
 pub(crate) fn ladder_text() -> String {
     crate::env_set("LAB_STAGES").unwrap_or_else(notes_stages)
 }
@@ -515,7 +520,7 @@ fn at_least(ladder: &[&str], stage: &str, floor: &str) -> bool {
     !stage.is_empty() && matches!((at(stage), at(floor)), (Some(s), Some(f)) if s >= f)
 }
 
-/// lab-feed.sh `lab_front_page`: the lab's front page as notes names it; said and exit 2 when none.
+/// The lab's front page as notes names it; said and exit 2 when none.
 pub(crate) fn front_page(lab: &str) -> R<String> {
     let dir = lab.strip_suffix('/').unwrap_or(lab);
     let (rc, out) = fleet_base::code_and_out(
@@ -526,13 +531,13 @@ pub(crate) fn front_page(lab: &str) -> R<String> {
     );
     let page = out.trim_end_matches('\n');
     if rc != 0 || page.is_empty() {
-        eprintln!("lab_front_page: notes projects --front-page printed no path for {lab}");
+        eprintln!("notes projects --front-page printed no path for {lab}");
         return Err(2);
     }
     Ok(page.to_string())
 }
 
-/// lab-feed.sh `lab_head_tag`: the first tag of the ladder in the page's head (above its first `## `).
+/// The first tag of the ladder in the page's head (above its first `## `).
 fn head_tag<'a>(page: &str, ladder: &[&'a str]) -> Option<&'a str> {
     let text = std::fs::read(page).ok()?;
     crate::text::head_tag(&String::from_utf8_lossy(&text), ladder)

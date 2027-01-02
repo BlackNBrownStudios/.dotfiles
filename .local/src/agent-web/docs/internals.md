@@ -10,7 +10,7 @@ A tab's server half is the route and its `src/` module, usually a thin wrapper o
 |---|---|
 | Site openings (Overview, Work, Agents, Ops) | `/api/opening?site=<id>`, `hub_core::opening::page`, drawn by `static/opening.js`; the nine-number strip is `cards::strip`, the widget Bar's values |
 | Home | `/api/home` (`home.rs` `home_board`) is `hub_core::home::build` over `state.json`, agent-queue and Infra's Prometheus read; `static/home.js` draws it as Work's lead and tail in the opening frame (`opening.js` `openingHtml`) |
-| Asks and answer cards | Home's Needs you rows open an answer card (`static/waiting.js`) read from the end of the transcript (`transcript::pending_question`); answers go through the `ask-answer` action. Parked asks: `/api/asks/parked` (`boards::ask_list`) |
+| Asks and answer cards | Home's Needs you rows open an answer card (`static/waiting.js`) read from the end of the transcript (`agent_core::transcript::open_question_at`); answers go through the `ask-answer` action. Parked asks: `/api/asks/parked` (`boards::ask_list`) |
 | Daily | `/api/focus?t=<target>` (`src/focus.rs`), `hub_core::focus::read` over `notes show --json`; `static/focus.js` |
 | Daily's outbox | `/api/outbox` (`src/outbox.rs`), hub-core `outbox` over `notes outbox show --json`; `static/outbox.js`, its Intake panel `static/triage.js` |
 | Reports | `/api/reports` (`src/reports.rs`), `hub_core::reports::read_lists`; `static/reports.js` |
@@ -22,7 +22,7 @@ A tab's server half is the route and its `src/` module, usually a thin wrapper o
 | Sessions header | `/api/sessions/capacity` (`src/sessions.rs`, `hub_core::capacity`) |
 | Sessions overview | fleet-state's `state.json` through `/api/watch`; `static/watch.js` |
 | Transcript | `/api/transcript`, `hub_core::transcript` paged by byte offset from the end; an ended session reads its harness's record (`hub_core::conversation`); `static/convo.js` |
-| Live screen, typing, keys | `/api/screen` is `tmux capture-pane` on the agent's pane id. `/api/send` is `load-buffer` plus `paste-buffer -p` (bracketed), then Enter once the paste is drawn. Keys are a fixed list: Enter, Escape, arrows, Tab, Space, 1-9 |
+| Live screen, typing, keys | `/api/screen` is `tmux capture-pane` on the agent's pane id. `/api/send` is `load-buffer` plus `paste-buffer -p` (bracketed), then Enter once the paste is drawn. Keys are a fixed list: Enter, Escape, arrows, Tab, Shift-Tab, Space, 1-9 |
 | Session actions | the action table's session rows, mapped to their commands by hub-core `session_actions` |
 | Action table | `POST /api/action/<name>` (`src/action.rs`) runs one row of `hub_core::action_table`, the typed table of controls the hub TUI and `kblab <noun> <verb>` run too; `GET` lists them for `static/actbar.js`, the one place a page asks before an action (`tests/agent-web/text.test.mjs` refuses any other). Every write is audited (`src/audit.rs`) |
 | Runners, Shepherd, Lanes | `/api/fleet` and `/api/fleet/runner` (`src/fleet.rs`): the list and a runner's page are `hub_core::fleet::page` sections, drawn by `static/page.js` as the hub's `pagedraw.rs` draws them; `static/fleet.js` keeps routing, the run log pane and clicks; `/api/shepherd` (`src/shepherd.rs`, `static/shepherd.js`); `/api/lanes` (`src/agent_lanes.rs`, `hub_core::agent_lanes`, `static/lanes.js`) |
@@ -87,7 +87,7 @@ One agent-web serves every site in `hub_core::layout::SITES`: the `Host` header 
 
 - `same_origin` (`src/hosts.rs`) refuses a write whose `Origin` is not the request's host, or that carries the session cookie with no `Origin`. A write with neither (Tilecast, `agent-mqtt-publish`) goes on to its route's key check.
 - A JSON body is a `deny_unknown_fields` struct, so a mistyped field is a 422.
-- Free text that reaches a pane, an ask or a note goes through `cli::plain_text` with a size cap (`MAX_SEND`, `MAX_ANSWER`, `outbox::MAX_TEXT`, `focus::MAX_NOTE`). Ids and names are checked against an allowlist or live state, and commands get argv, never a shell; free text goes after `--`.
+- Free text that reaches a pane, an ask or a note goes through `cli::plain_text` with a size cap (a pane send's is `MAX_SEND` in `panes.rs`, an answer's `MAX_ANSWER` in hub-core's `action_table/ask_rows.rs`). Ids and names are checked against an allowlist or live state, and commands get argv, never a shell; free text goes after `--`.
 - A new field goes through the hub-core argv builder's validator for its CLI (`tasks::argv`, `queue::add_argv`).
 - The Forgejo calls run through `curl` with the secret on stdin, so no HTTP client library is linked.
 

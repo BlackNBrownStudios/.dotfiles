@@ -19,7 +19,7 @@ use super::load::judged_load;
 use super::mem::{cpu_slots, mem_room, session_noun, this_machine, Knobs, Room};
 use super::op::{line, text_out, verdict, Ops};
 use super::pace::{num, over_pace};
-use crate::ask::sys::{run, Opt, Ran};
+use crate::child::{run, Opt, Ran};
 use crate::hosts::{self, SSH_LOST};
 use crate::queue::hold::has_word;
 use fleet_base::call::{emit, Call};
@@ -350,7 +350,7 @@ impl Table {
         let f: Vec<&str> = probe.split_whitespace().collect();
         let field = |i: usize| f.get(i).copied();
         if field(2) != Some("1") {
-            return Some(format!("{name} has no wt, or a store that is not a peer clone (store-sync join), or no agent-store.sh to find it"));
+            return Some(format!("{name} has no wt, or a store that is not a peer clone (store-sync join), or an agent-core that cannot name it"));
         }
         if field(4).unwrap_or("0") != "0" {
             return Some(format!("{name}: its store is in a merge conflict with origin (.sync/conflict in its store), so a session's queue writes cannot reach origin: resolve it there (agent-queue docs/troubleshooting.md)"));

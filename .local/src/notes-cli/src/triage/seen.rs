@@ -533,4 +533,106 @@ mod tests {
         assert_eq!(ev.len(), 2);
         assert_eq!(ev[0].text, "a");
     }
+
+    /// A pass reading the event log `events` (action, from, to, text, why, near), all at `ts`, and
+    /// its seen map for a router changed at `since`. Board `off` is paused and its dispatch held.
+    fn seen_of(name: &str, ts: &str, since: i64, events: &[[&str; 6]]) -> Seen {
+        let dir = std::env::temp_dir().join(format!("triage-seen-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let record = dir.join("ingest.jsonl");
+        let text: String = events
+            .iter()
+            .map(|[action, from, to, text, why, near]| {
+                let e = serde_json::json!({"ts": ts, "action": action, "from": from, "to": to, "text": text, "why": why, "near": near});
+                format!("{e}\n")
+            })
+            .collect();
+        std::fs::write(&record, text).unwrap();
+        let mut p = Pass {
+            record,
+            paused: vec!["off".into()],
+            ..Default::default()
+        };
+        p.held.insert("off".into(), "off".into());
+        let s = p.record_seen(since);
+        std::fs::remove_dir_all(&dir).unwrap();
+        s
+    }
+
+    const OLD: &str = "2026-12-01T00:00:00Z";
+    const OLD_S: i64 = 1_796_083_200; // OLD in epoch seconds
+
+    #[test]
+    fn a_line_waits_by_the_reason_it_was_left_for() {
+        let left = |text, why| ["left", "b", "", text, why, ""];
+        let events = [
+            left("paused", "paused: off: x"),
+            left("reopened", "paused: on: x"),
+            left("unfiled", "unfiled: off: x"),
+            left("switched on", "unfiled: on: x"),
+            left("the planner's", "plan: x"),
+            left("refused long ago", "the board refused it: x"),
+            left("left", "no such work"),
+        ];
+        let waits = |s: &Seen| {
+            let t = events.iter().map(|e| e[3]);
+            t.filter(|t| s.has("b", t)).collect::<Vec<_>>()
+        };
+        let reasons = ["paused", "unfiled", "the planner's"];
+        let newer = seen_of("newer", OLD, OLD_S + 1, &events);
+        assert_eq!(waits(&newer), reasons);
+        // no newer router: what it passed over is passed over still
+        let same = seen_of("same", OLD, OLD_S, &events);
+        assert_eq!(waits(&same), [&reasons[..], &["left"]].concat());
+        assert!(!same.has("outbox", "left"));
+    }
+
+    #[test]
+    fn a_line_the_board_refused_waits_out_the_day() {
+        let today = format!("{}T00:00:00Z", day::text(day::today()));
+        let why = "the board refused it: x";
+        let s = seen_of(
+            "today",
+            &today,
+            i64::MAX,
+            &[["refused", "b", "", "t", why, ""]],
+        );
+        assert!(s.has("b", "t"));
+    }
+
+    #[test]
+    fn a_line_waits_on_its_vague_ask_until_it_is_dropped_or_planned() {
+        let events = [
+            ["asked", "b", "vague", "asked", "a-1", ""],
+            ["asked", "b", "", "which project", "a-2", ""],
+            ["asked", "b", "vague", "dropped", "a-1", ""],
+            ["dropped", "b", "", "dropped", "", ""],
+            ["left", "b", "", "planned", "plan: x", ""],
+            ["planned", "b", "", "planned", "", ""],
+        ];
+        let s = seen_of("asked", OLD, i64::MAX, &events);
+        assert_eq!(s.seen, HashSet::from(["b\tasked".to_string()]));
+    }
+
+    #[test]
+    fn only_a_left_outbox_line_remembers_where_its_neighbours_went() {
+        let events = [
+            ["left", "outbox", "", "a", "x", "p,,q"],
+            ["left", "outbox", "", "none", "x", ""],
+            ["refused", "outbox", "", "refused", "x", "p"],
+            ["left", "b", "", "inbox", "x", "p"],
+        ];
+        let s = seen_of("near", OLD, i64::MAX, &events);
+        assert_eq!(s.near, HashMap::from([("a".to_string(), d(&["p", "q"]))]));
+    }
+
+    #[test]
+    fn a_slug_is_lower_case_words_that_end_in_a_letter_or_digit() {
+        for ok in ["validate-a.b_1", "a"] {
+            assert!(slug_ok(ok), "{ok}");
+        }
+        for bad in ["", "-a", "a-", "a/b", "aBc"] {
+            assert!(!slug_ok(bad), "{bad}");
+        }
+    }
 }

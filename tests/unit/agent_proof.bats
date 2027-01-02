@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-proof.sh's verdict: one vocabulary, a fixed precedence, and a refusal of any
+# `agent-core proof`'s verdict: one vocabulary, a fixed precedence, and a refusal of any
 # word outside it. Every runner on the fleet scores its pass through this, so the order
 # below is the whole contract readers (fleet-liveness, mqtt, briefing) rely on.
 
@@ -8,8 +8,6 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/lib/agent-proof.sh"
   ART="$SANDBOX/artifact"; LOG="$SANDBOX/run.log"
   : > "$ART"; : > "$LOG"
   export AGENT_ASK_ROOT="$HOME/.agent/asks" AGENTCTL_NAME=demo-runner
@@ -22,71 +20,71 @@ _ask() {  # _ask <agent> <status>
 
 @test "a non-zero exit is FAILED even when the artifact changed" {
   # The max-turns case: the run touched its file, then died. It scored WORKED before.
-  proof_watch "$ART"; echo more >> "$ART"
-  run proof_verdict "$LOG" 1
+  W=$(agent-core proof watch "$ART"); echo more >> "$ART"
+  run agent-core proof verdict "$LOG" 1 "$W"
   assert_failure
   assert_output FAILED
 }
 
 @test "exit 0 with a changed artifact is WORKED (negative control for the test above)" {
-  proof_watch "$ART"; echo more >> "$ART"
-  run proof_verdict "$LOG" 0
+  W=$(agent-core proof watch "$ART"); echo more >> "$ART"
+  run agent-core proof verdict "$LOG" 0 "$W"
   assert_success
   assert_output WORKED
 }
 
 @test "a plan instead of work is STALLED even when the artifact changed" {
-  proof_watch "$ART"; echo more >> "$ART"; echo 'ready for your approval' > "$LOG"
-  run proof_verdict "$LOG" 0
+  W=$(agent-core proof watch "$ART"); echo more >> "$ART"; echo 'ready for your approval' > "$LOG"
+  run agent-core proof verdict "$LOG" 0 "$W"
   assert_output STALLED
 }
 
 @test "a pending ask this runner posted during the pass is BLOCKED, and beats WORKED" {
-  proof_watch "$ART"; echo more >> "$ART"; _ask demo-runner pending
-  run proof_verdict "$LOG" 0
+  W=$(agent-core proof watch "$ART"); echo more >> "$ART"; _ask demo-runner pending
+  run agent-core proof verdict "$LOG" 0 "$W"
   assert_success
   assert_output BLOCKED
 }
 
 @test "another agent's pending ask does not make this runner BLOCKED" {
-  proof_watch "$ART"; _ask someone-else pending; echo 'nothing to promote' > "$LOG"
-  run proof_verdict "$LOG" 0
+  W=$(agent-core proof watch "$ART"); _ask someone-else pending; echo 'nothing to promote' > "$LOG"
+  run agent-core proof verdict "$LOG" 0 "$W"
   assert_output NOOP
 }
 
 @test "an ask this runner posted that is already answered is not BLOCKED" {
-  proof_watch "$ART"; _ask demo-runner answered; echo 'nothing to promote' > "$LOG"
-  run proof_verdict "$LOG" 0
+  W=$(agent-core proof watch "$ART"); _ask demo-runner answered; echo 'nothing to promote' > "$LOG"
+  run agent-core proof verdict "$LOG" 0 "$W"
   assert_output NOOP
 }
 
 @test "no change and no NOOP marker is STALLED" {
-  proof_watch "$ART"
-  run proof_verdict "$LOG" 0
+  W=$(agent-core proof watch "$ART")
+  run agent-core proof verdict "$LOG" 0 "$W"
   assert_failure
   assert_output STALLED
 }
 
-@test "proof_report writes a verdict from the vocabulary as given" {
+@test "a report writes a verdict from the vocabulary as given" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
-  proof_report demo-runner BLOCKED "held at gate"
+  agent-core proof report demo-runner BLOCKED "held at gate"
   assert_equal "$(cat "$AGENTCTL_STATE_DIR/demo-runner/last-outcome")" BLOCKED
 }
 
 @test "held_since stands from the first BLOCKED pass, FAILED keeps it, PROOF_HELD_KEEP keeps it on a NOOP, and an open pass clears it" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   local d="$AGENTCTL_STATE_DIR/demo-runner"
-  proof_outcome demo-runner BLOCKED "no account has room"
+  agent-core proof outcome demo-runner BLOCKED "no account has room"
   echo 1000 > "$d/held_since"
-  proof_outcome demo-runner BLOCKED "load 40 on 16 cores"
+  agent-core proof outcome demo-runner BLOCKED "load 40 on 16 cores"
   assert_equal "$(cat "$d/held_since")" 1000
   assert_equal "$(cat "$d/held_why")" "load 40 on 16 cores"
-  proof_outcome demo-runner FAILED "judge died"
+  agent-core proof outcome demo-runner FAILED "judge died"
   assert_equal "$(cat "$d/held_since")" 1000
-  PROOF_HELD_KEEP=1 proof_report demo-runner NOOP "another pass is running"
+  PROOF_HELD_KEEP=1 agent-core proof report demo-runner NOOP "another pass is running"
   assert_equal "$(cat "$d/held_since")" 1000
   # Negative control: a pass past an open gate ends the hold.
-  proof_report demo-runner NOOP "queue empty"
+  agent-core proof report demo-runner NOOP "queue empty"
   assert [ ! -e "$d/held_since" ]
   assert [ ! -e "$d/held_why" ]
 }
@@ -99,11 +97,11 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   local d="$AGENTCTL_STATE_DIR/demo-runner" v
   for v in WORKED NOOP; do
-    _pass demo-runner; proof_outcome demo-runner FAILED "judge died"
+    _pass demo-runner; agent-core proof outcome demo-runner FAILED "judge died"
     assert_equal "$(cat "$d/bad_streak")" 1
-    _pass demo-runner; proof_outcome demo-runner STALLED "plan instead of work"
+    _pass demo-runner; agent-core proof outcome demo-runner STALLED "plan instead of work"
     assert_equal "$(cat "$d/bad_streak")" 2
-    _pass demo-runner; proof_outcome demo-runner "$v" "pass $v"
+    _pass demo-runner; agent-core proof outcome demo-runner "$v" "pass $v"
     assert [ ! -e "$d/bad_streak" ]
   done
 }
@@ -112,14 +110,14 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
 @test "PROOF_BAD_STREAK sets a bad pass's count, and a value that is no count falls back to adding one" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   local d="$AGENTCTL_STATE_DIR/demo-runner"
-  _pass demo-runner; PROOF_BAD_STREAK=3 proof_outcome demo-runner FAILED "step down"
+  _pass demo-runner; PROOF_BAD_STREAK=3 agent-core proof outcome demo-runner FAILED "step down"
   assert_equal "$(cat "$d/bad_streak")" 3
-  _pass demo-runner; PROOF_BAD_STREAK=0 proof_outcome demo-runner FAILED "step down"
+  _pass demo-runner; PROOF_BAD_STREAK=0 agent-core proof outcome demo-runner FAILED "step down"
   assert_equal "$(cat "$d/bad_streak")" 4
-  _pass demo-runner; PROOF_BAD_STREAK=x proof_outcome demo-runner FAILED "step down"
+  _pass demo-runner; PROOF_BAD_STREAK=x agent-core proof outcome demo-runner FAILED "step down"
   assert_equal "$(cat "$d/bad_streak")" 5
   # Negative control: a good pass ends the count whatever the override says.
-  _pass demo-runner; PROOF_BAD_STREAK=3 proof_outcome demo-runner WORKED ok
+  _pass demo-runner; PROOF_BAD_STREAK=3 agent-core proof outcome demo-runner WORKED ok
   assert [ ! -e "$d/bad_streak" ]
 }
 
@@ -127,10 +125,10 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
 @test "a BLOCKED pass leaves the bad streak as it is" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   local d="$AGENTCTL_STATE_DIR/demo-runner"
-  _pass demo-runner; proof_outcome demo-runner FAILED "judge died"
-  _pass demo-runner; proof_outcome demo-runner BLOCKED "budget"
+  _pass demo-runner; agent-core proof outcome demo-runner FAILED "judge died"
+  _pass demo-runner; agent-core proof outcome demo-runner BLOCKED "budget"
   assert_equal "$(cat "$d/bad_streak")" 1
-  _pass demo-runner; proof_outcome demo-runner FAILED "judge died"
+  _pass demo-runner; agent-core proof outcome demo-runner FAILED "judge died"
   assert_equal "$(cat "$d/bad_streak")" 2
 }
 
@@ -140,12 +138,12 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   local d="$AGENTCTL_STATE_DIR/demo-runner"
   _pass demo-runner
-  proof_outcome demo-runner FAILED "sweep 1"
+  agent-core proof outcome demo-runner FAILED "sweep 1"
   assert_equal "$(cat "$d/bad_streak")" 1
-  proof_outcome demo-runner FAILED "sweep 2"
+  agent-core proof outcome demo-runner FAILED "sweep 2"
   assert_equal "$(cat "$d/bad_streak")" 2
   # Negative control: a good sweep ends it.
-  proof_outcome demo-runner WORKED "sweep 3"
+  agent-core proof outcome demo-runner WORKED "sweep 3"
   assert [ ! -e "$d/bad_streak" ]
 }
 
@@ -153,30 +151,30 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
 @test "a WORKED pass ends the hold even past a closed gate, and the next BLOCKED pass starts a new one" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   local d="$AGENTCTL_STATE_DIR/demo-runner"
-  proof_outcome demo-runner BLOCKED "no account has room"
+  agent-core proof outcome demo-runner BLOCKED "no account has room"
   echo 1000 > "$d/held_since"
-  PROOF_HELD_KEEP=1 proof_report demo-runner WORKED "started on the red floor"
+  PROOF_HELD_KEEP=1 agent-core proof report demo-runner WORKED "started on the red floor"
   assert [ ! -e "$d/held_since" ]
   assert [ ! -e "$d/held_why" ]
-  proof_outcome demo-runner BLOCKED "no account has room"
+  agent-core proof outcome demo-runner BLOCKED "no account has room"
   [ "$(cat "$d/held_since")" -gt 1000 ] || fail "the BLOCKED pass after a start kept the first one: $(cat "$d/held_since")"
 }
 
-@test "proof_report records a word outside the vocabulary as FAILED, naming it" {
+@test "a report records a word outside the vocabulary as FAILED, naming it" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
-  proof_report demo-runner DONE "all good"
+  agent-core proof report demo-runner DONE "all good"
   assert_equal "$(cat "$AGENTCTL_STATE_DIR/demo-runner/last-outcome")" FAILED
   run grep -c "all good why: invalid verdict 'DONE'" "$AGENTCTL_STATE_DIR/demo-runner/activity.log"
   assert_output 1
 }
 
-@test "a FAILED line carries every distinct reason given, and proof_report gives none" {
+@test "a FAILED line carries every distinct reason given, and a report gives none" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   agent-core proof report demo-runner FAILED "filed 0" "the model returned no answer block" \
     "notes board --json failed" "the model returned no answer block"
   run tail -n 1 "$AGENTCTL_STATE_DIR/demo-runner/activity.log"
   assert_output --partial "outcome=FAILED filed 0 why: the model returned no answer block; notes board --json failed"
-  proof_report demo-runner FAILED "filed 0"
+  agent-core proof report demo-runner FAILED "filed 0"
   run tail -n 1 "$AGENTCTL_STATE_DIR/demo-runner/activity.log"
   assert_output --partial "outcome=FAILED filed 0 why: unrecorded"
 }
@@ -191,16 +189,16 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
 @test "WORKED and NOOP carry no why (negative control)" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   agent-core proof report demo-runner WORKED "filed 3" "a reason nobody needs"
-  proof_report demo-runner NOOP "nothing to do"
+  agent-core proof report demo-runner NOOP "nothing to do"
   run grep -c 'why:' "$AGENTCTL_STATE_DIR/demo-runner/activity.log"
   assert_output 0
 }
 
-@test "proof_outcome makes a failure's words its reason and keeps a success's words as detail" {
+@test "an outcome makes a failure's words its reason and keeps a success's words as detail" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
-  proof_outcome demo-runner FAILED "no notes binary"
-  proof_outcome demo-runner WORKED "filed 3"
-  proof_outcome demo-runner STALLED
+  agent-core proof outcome demo-runner FAILED "no notes binary"
+  agent-core proof outcome demo-runner WORKED "filed 3"
+  agent-core proof outcome demo-runner STALLED ""
   run cat "$AGENTCTL_STATE_DIR/demo-runner/activity.log"
   assert_line --partial "outcome=FAILED why: no notes binary"
   assert_line --partial "outcome=WORKED filed 3"

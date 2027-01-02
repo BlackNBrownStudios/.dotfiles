@@ -120,6 +120,8 @@ pub(super) fn agreed(
         why: PAIR_WHY,
         shown: &shown,
         diff: &diff,
+        // Not the public head: dispatch would land it on the yes with no session, and none would land PPR right after.
+        head: "",
     });
     // The ask card the op relays from agent-ask in an attended pane: a landing run by hand shows it.
     eprint!("{}", r.err);

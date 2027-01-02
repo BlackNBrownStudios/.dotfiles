@@ -6,7 +6,7 @@
 
 use std::sync::LazyLock;
 
-use chrono::{Local, TimeZone};
+use fleet_base::clock::local_md_hm;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -70,7 +70,7 @@ impl State {
             State::Off => format!("{what} is off"),
             State::Never => format!("no {what} yet"),
             State::NotRead(why) => format!("{NOT_READ}: {why}"),
-            State::Stale(at) => format!("{what} stopped reporting at {}", hm(*at)),
+            State::Stale(at) => format!("{what} stopped reporting at {}", local_md_hm(*at)),
             State::Live => String::new(),
         }
     }
@@ -259,14 +259,6 @@ pub fn in_repo(s: &str) -> String {
     WORKSPACE.replace_all(s, "").into_owned()
 }
 
-/// A reading's time as the dashboards print one: `11-12 13:05`, local.
-pub fn hm(t: i64) -> String {
-    Local
-        .timestamp_opt(t, 0)
-        .single()
-        .map_or_else(|| t.to_string(), |d| d.format("%m-%d %H:%M").to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,7 +294,7 @@ mod tests {
     #[test]
     fn a_failure_reads_without_paths_remotes_or_secret_names() {
         // real failure words, each as the tool prints it
-        let flags = "app-flags: no token: FORGEJO_TOKEN unset, /home/u/.config/forgejo/token missing or empty, rbw forgejo_repo_admin unread";
+        let flags = "app-flags: no token: FORGEJO_TOKEN unset, /home/u/.config/forgejo/token missing or empty";
         assert_eq!(failure(flags), format!("app-flags: {NO_CREDENTIAL}"));
         assert_eq!(
             failure("agent-usage langfuse --since: exit 1, langfuse: rbw: FileNotFoundError"),

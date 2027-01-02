@@ -334,9 +334,14 @@ pub fn self_wait(root: &str) -> Option<&'static str> {
     }
     let out =
         stdout_of(Command::new("ps").args(["-e", "-o", "pid=,ppid=,args="])).unwrap_or_default();
+    wait_under(&out, root)
+}
+
+/// `self_wait` over `ps`, its `<pid> <ppid> <args>` lines.
+fn wait_under(ps: &str, root: &str) -> Option<&'static str> {
     let mut up = HashMap::new();
     let mut args = HashMap::new();
-    for l in records(&out) {
+    for l in records(ps) {
         let mut w = l.split_whitespace();
         let (Some(p), Some(pp)) = (w.next(), w.next()) else {
             continue;
@@ -810,5 +815,43 @@ mod tests {
         );
         assert_eq!(self_wait("1"), None);
         assert_eq!(self_wait("x"), None);
+    }
+
+    #[test]
+    fn a_session_is_hung_on_its_own_deadlock_and_waiting_on_any_other_event() {
+        let ps = |tail: &str| {
+            format!("1 0 init\n50 1 claude\n60 50 bash -c x\n70 60 {tail}\n80 1 tail --pid=80 -f x\nbad\n")
+        };
+        assert_eq!(wait_under(&ps("tail --pid=60 -f x"), "50"), Some("hung"));
+        assert_eq!(wait_under(&ps("tail --pid=99 -f x"), "50"), Some("wait"));
+        assert_eq!(
+            wait_under(&ps("sleep 5"), "50"),
+            None,
+            "80 is not under the root"
+        );
+        let both = format!("{}71 60 tail --pid=99 -f y\n", ps("tail --pid=60 -f x"));
+        assert_eq!(
+            wait_under(&both, "50"),
+            Some("hung"),
+            "hung outranks a wait"
+        );
+    }
+
+    /// The one read of the live process table: a child of this test waits on a pid that is neither
+    /// this process nor the child.
+    #[test]
+    fn self_wait_reads_the_process_table_under_the_root() {
+        let other = std::os::unix::process::parent_id();
+        let mut child = fleet_base::spawn(
+            Command::new("tail")
+                .arg(format!("--pid={other}"))
+                .args(["-f", "/dev/null"])
+                .stdout(std::process::Stdio::null()),
+        )
+        .unwrap();
+        let got = self_wait(&std::process::id().to_string());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(got, Some("wait"));
     }
 }

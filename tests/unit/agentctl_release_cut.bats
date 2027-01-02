@@ -1032,9 +1032,8 @@ case "$url" in
   *) echo '{"message":"not found"}'; exit 22 ;;
 esac
 SH
-  printf '#!/usr/bin/env bash\necho sekret\n' > "$SANDBOX/bin/rbw-fj"
-  chmod +x "$SANDBOX/bin/curl-fj" "$SANDBOX/bin/rbw-fj"
-  export SO_CURL=curl-fj SO_RBW=rbw-fj SO_FORGEJO_HOSTS=git.example.test
+  chmod +x "$SANDBOX/bin/curl-fj"
+  export SO_CURL=curl-fj FORGEJO_TOKEN=sekret SO_FORGEJO_HOSTS=git.example.test
   board - g-1:done
   # A failed run is sent again at the same commit once main changes .forgejo/workflows/cut.yml.
   echo 1 > "$F/runend"
@@ -1057,6 +1056,8 @@ SH
   assert_output --partial 'the cut.yml run 12 for game v1.2.0 succeeded; the roll follows its tag'
   assert_output --partial 'game: Forgejo has no deployments API, so promote.deployment_suffix is skipped'
   grep -qx 'https://git.example.test/api/v1/repos/o/game/tags/v1.2.0' "$F/fj.urls"
+  grep -qx 'https://git.example.test/api/v1/repos/o/game/actions/runs?workflow_id=ci.yml&status=success&ref=refs/heads/main&limit=50&page=1' "$F/fj.urls"
+  grep -qx 'https://git.example.test/api/v1/repos/o/game/actions/runs?workflow_id=cut.yml&limit=20&page=1' "$F/fj.urls"
   [ ! -e "$F/dispatched" ]
   # A Forgejo project's tests must be head-tested: no tested-sha store is read there (negative control).
   rm -rf "$AGENTCTL_INBOX" "$F/fjdispatched" && echo 0 > "$F/tag"

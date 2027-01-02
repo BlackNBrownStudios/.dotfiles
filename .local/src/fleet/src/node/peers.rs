@@ -190,11 +190,6 @@ pub(crate) fn publish(c: &Ctx) -> i32 {
     0
 }
 
-/// SENTINEL_SINCE when it is an epoch, else 0 (no watermark: every need counts).
-fn fix_since() -> i64 {
-    super::digits(&fleet_base::var("SENTINEL_SINCE")).map_or(0, |v| v as i64)
-}
-
 /// A record's needs without its OOM need when every kill it counts (oom_at, its newest) is at or before
 /// `since`, the watch's fix watermark (SENTINEL_SINCE): a kill the fix answered stays in the record's
 /// FLEET_READY_OOM_WINDOW_S, so without this a fixed slice reads red until the window rolls past and
@@ -315,7 +310,7 @@ pub(super) fn ready_names() -> Option<Vec<String>> {
 
 fn read_peers(tools: bool) -> Option<Peers> {
     let files = files()?;
-    let (now, since) = (fleet_base::clock::now(), fix_since());
+    let (now, since) = (fleet_base::clock::now(), crate::fix_since());
     let mut p = Peers {
         lines: Vec::new(),
         names: Vec::new(),
@@ -392,7 +387,7 @@ fn peers_homes(c: &Ctx) -> i32 {
         eprintln!("fleet-node: the lease-ready store is not registered");
         return 2;
     };
-    let since = fix_since();
+    let since = crate::fix_since();
     let homes = lease_homes(c);
     if homes.is_empty() {
         println!("fleet-lease names no lease homes");

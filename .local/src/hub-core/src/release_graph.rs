@@ -24,13 +24,15 @@ use serde_json::Value;
 
 use crate::builds::{self, Run};
 use crate::display::Shown;
-use crate::pipeline::dated;
 use crate::queue::{self, Item};
 use crate::releases::{self, Deploy, Release};
 use crate::session_actions::Runner;
+use fleet_base::clock::local_md_hm;
 
+mod forges;
 mod items;
 mod link_checks;
+pub use forges::find_pr;
 use link_checks::{deploy_workflows, registry_targets, unnamed_environments, Trackers};
 
 /// Branches that belong to no session or PR: a session sitting on one is not what ran it.
@@ -447,7 +449,8 @@ pub fn prs_dir() -> PathBuf {
 }
 
 /// Every PR in the store, one per repo and number (the later line wins), and a line per file
-/// or row that did not read.
+/// or row that did not read. A repo on two forges is two repos here: each forge numbers its own
+/// PRs, so #53 on one is another PR than #53 on the other.
 pub fn read_prs(dir: &Path) -> (Vec<Pr>, Vec<String>) {
     let mut errors = vec![];
     let entries = match std::fs::read_dir(dir) {
@@ -483,7 +486,7 @@ pub fn read_prs(dir: &Path) -> (Vec<Pr>, Vec<String>) {
                     // A PR's row is its newest by updated_at, an equal time keeping the later line
                     // unless it is OPEN over a closed one (schedules-sync `older`): store-sync's
                     // union merge can put a peer's older OPEN row after the MERGED one.
-                    let k = (repo_key(&p.repo), p.number);
+                    let k = (p.repo.to_lowercase(), p.number);
                     let older = by.get(&k).is_some_and(|had| {
                         matches!((&p.updated_at, &had.updated_at), (Some(new), Some(old))
                             if new < old || new == old && p.state == "OPEN" && had.state != "OPEN")
@@ -517,18 +520,24 @@ pub fn repo_key(repo: &str) -> String {
 }
 
 /// One PR ref as an item or a marker writes it: `owner/repo#N`, a forge URL to the PR, or a bare
-/// `N` / `#N`, which names no repo.
+/// `N` / `#N`, which names no repo. The repo is its [`repo_key`].
 pub fn pr_ref(s: &str) -> Option<(Option<String>, u64)> {
+    let (repo, n) = pr_ref_written(s)?;
+    Some((repo.map(|r| repo_key(&r)), n))
+}
+
+/// [`pr_ref`] with the repo as the ref spells it, which [`named_pr`] tells two forges apart by.
+pub fn pr_ref_written(s: &str) -> Option<(Option<String>, u64)> {
     let s = s.trim().trim_start_matches("pr:");
     if s.starts_with("https://") || s.starts_with("http://") {
         let segs: Vec<&str> = s.trim_end_matches('/').split('/').collect();
         let at = segs.iter().rposition(|x| *x == "pull" || *x == "pulls")?;
         let n = segs.get(at + 1)?.parse().ok()?;
         let repo = segs.get(at.checked_sub(2)?..at)?.join("/");
-        return Some((Some(repo_key(&repo)), n));
+        return Some((Some(repo), n));
     }
     match s.rsplit_once('#') {
-        Some((repo, n)) if !repo.is_empty() => Some((Some(repo_key(repo)), n.parse().ok()?)),
+        Some((repo, n)) if !repo.is_empty() => Some((Some(repo.to_string()), n.parse().ok()?)),
         _ => Some((None, s.trim_start_matches('#').parse().ok()?)),
     }
 }
@@ -596,11 +605,14 @@ struct Bare {
 /// The joins over one read of the stores.
 pub struct Graph<'a> {
     i: Inputs<'a>,
-    pr_at: HashSet<(String, u64)>,
+    /// The PRs of each number, by [`repo_key`]: one per forge the repo has been on.
+    pr_at: HashMap<(String, u64), Vec<usize>>,
     on_branch: HashMap<(String, String), Vec<usize>>,
     merged_as: HashMap<(String, String), usize>,
+    /// The item that landed each PR, by [`Graph::pr_id`].
     item_of: HashMap<(String, u64), usize>,
-    /// Every item that names the PR: on its record or by the PR body's `Item:` line.
+    /// Every item that names the PR, on its record or by the PR body's `Item:` line, by
+    /// [`Graph::pr_id`].
     items_of: HashMap<(String, u64), Vec<usize>>,
     item_refs: Vec<(usize, String, u64)>,
     bare: Vec<Bare>,
@@ -612,7 +624,7 @@ pub struct Graph<'a> {
 impl<'a> Graph<'a> {
     pub fn new(i: Inputs<'a>) -> Graph<'a> {
         let mut g = Graph {
-            pr_at: HashSet::new(),
+            pr_at: HashMap::new(),
             on_branch: HashMap::new(),
             merged_as: HashMap::new(),
             item_of: HashMap::new(),
@@ -634,7 +646,7 @@ impl<'a> Graph<'a> {
         }
         for (n, p) in g.i.prs.iter().enumerate() {
             let repo = repo_key(&p.repo);
-            g.pr_at.insert((repo.clone(), p.number));
+            g.pr_at.entry((repo.clone(), p.number)).or_default().push(n);
             if let Some(b) = p.branch.as_deref().filter(|b| !b.is_empty()) {
                 g.on_branch
                     .entry((repo.clone(), b.to_string()))
@@ -716,7 +728,7 @@ impl<'a> Graph<'a> {
     /// The item that names PR `n` of `repo`.
     fn item(&self, repo: &str, n: u64) -> Option<&Item> {
         self.item_of
-            .get(&(repo_key(repo), n))
+            .get(&self.pr_id(repo, n))
             .map(|&i| &self.i.items[i])
     }
 
@@ -815,11 +827,13 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// release -> rows: the board rows of the items that name the tag's PRs.
-    fn rows(&self, repo: Option<&str>, prs: &[u64]) -> Vec<String> {
+    /// release -> rows: the board rows of the items that name release `s`'s PRs.
+    fn rows(&self, repo: Option<&str>, s: &Shipment) -> Vec<String> {
         let mut out: Vec<String> = vec![];
         let Some(repo) = repo else { return out };
-        for n in prs {
+        for n in &s.prs {
+            let pr = self.shipped_pr(repo, *n, s.sha.as_deref(), s.at);
+            let repo = pr.map_or(repo, |p| &p.repo);
             for (p, id) in self.pr_rows(repo, *n) {
                 let row = format!("{p}:{id}");
                 if !out.contains(&row) {
@@ -837,7 +851,7 @@ impl<'a> Graph<'a> {
         };
         let mut h = history(line, channels);
         for s in &mut h {
-            s.row_ids = self.rows(line.repo.as_deref(), &s.prs);
+            s.row_ids = self.rows(line.repo.as_deref(), s);
             s.rows_text = Shown::note_kept(&if !s.row_ids.is_empty() {
                 cell(s.row_ids.iter().map(|r| {
                     r.split_once(':')
@@ -929,7 +943,7 @@ impl<'a> Graph<'a> {
                 .as_deref()
                 .and_then(crate::fleet::ts)
                 .is_some_and(|f| f >= since);
-            if recent && held.contains(repo) && !self.pr_at.contains(&(repo.clone(), *num)) {
+            if recent && held.contains(repo) && !self.pr_at.contains_key(&(repo.clone(), *num)) {
                 out.push(format!(
                     "item {}: {repo}#{num} is not in the PR store",
                     it.slug
@@ -988,7 +1002,7 @@ impl<'a> Graph<'a> {
                 for n in t
                     .prs
                     .iter()
-                    .filter(|n| !self.pr_at.contains(&(repo.clone(), **n)))
+                    .filter(|n| !self.pr_at.contains_key(&(repo.clone(), **n)))
                 {
                     out.push(format!(
                         "{project} {}: {repo}#{n} is not in the PR store",
@@ -1154,9 +1168,7 @@ fn shipped_before(shipped: &str, rolled: &str) -> bool {
 
 /// `2026-11-11`: the day the links are held from.
 pub fn since_day(since: i64) -> String {
-    chrono::DateTime::from_timestamp(since, 0)
-        .map(|d| d.format("%Y-%m-%d").to_string())
-        .unwrap_or_default()
+    fleet_base::clock::day_of(since.div_euclid(86_400))
 }
 
 /// The checks of `hub releases check`, as two lists: where the stores disagree (`Graph::check`)
@@ -1169,12 +1181,11 @@ pub fn audit(runner: &dyn Runner, now: i64) -> (Vec<String>, Vec<String>) {
         Default::default()
     });
     // The done items since the date, not only today's: a PR landed yesterday names its row there.
-    let since_day = chrono::TimeZone::timestamp_opt(&chrono::Local, snap.links.since, 0)
-        .single()
-        .map(|d| d.format("%Y-%m-%d").to_string());
-    let items = match since_day.filter(|_| snap.links.since > 0) {
-        Some(day) => queue::list_since(runner, "all", &day),
-        None => queue::list(runner, "all"),
+    let since = snap.links.since;
+    let items = if since > 0 {
+        queue::list_since(runner, "all", &fleet_base::clock::local_day(since))
+    } else {
+        queue::list(runner, "all")
     }
     .unwrap_or_else(|e| {
         errors.push(format!("agent-queue list: {e}"));
@@ -1336,7 +1347,9 @@ pub fn history(line: &Line, channels: &[Release]) -> Vec<Shipment> {
                 reached
                     .iter()
                     .map(|x| {
-                        let when = x.at.map(|a| format!(" {}", dated(a))).unwrap_or_default();
+                        let when =
+                            x.at.map(|a| format!(" {}", local_md_hm(a)))
+                                .unwrap_or_default();
                         let how = match x.kind.as_str() {
                             "pin" => " (pin)",
                             "live" => " (live)",
@@ -1353,7 +1366,7 @@ pub fn history(line: &Line, channels: &[Release]) -> Vec<Shipment> {
                 sha: t.sha.clone(),
                 at: t.at,
                 prev: t.prev.clone(),
-                at_text: Shown::note(&t.at.map_or(crate::reading::NOT_READ.into(), dated)),
+                at_text: Shown::note(&t.at.map_or(crate::reading::NOT_READ.into(), local_md_hm)),
                 prev_text: Shown::sub(t.prev.as_deref().unwrap_or("first tag")),
                 reached,
                 reached_text,

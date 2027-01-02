@@ -72,7 +72,7 @@ fn once_sessions(a: &mut App, t: Tab, section: Option<&str>) {
 fn once_daily(a: &mut App, section: Option<&str>) {
     let sys = hub_core::session_actions::System;
     if section == Some("outbox") {
-        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let today = fleet_base::clock::today();
         a.outbox = Some(hub_core::outbox::read(&sys, &today));
         a.daily_outbox = true;
     } else {
@@ -84,7 +84,7 @@ fn once_daily(a: &mut App, section: Option<&str>) {
 /// Reads the reports and makes Reports the page, on the inner tab `section` names; Rundowns
 /// reads the board files too, where the kept rundowns come from.
 fn once_reports(a: &mut App, section: Option<&str>) {
-    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let today = fleet_base::clock::today();
     a.reports = Some(hub_core::reports::read(
         &hub_core::session_actions::System,
         &today,
@@ -192,11 +192,7 @@ fn once_flow(a: &mut App, section: Option<String>) {
 fn once_costs(a: &mut App, section: Option<String>) {
     let sys = hub_core::session_actions::System;
     let paths = hub_core::costs::Paths::from_env();
-    a.costs = Some(hub_core::costs::read(
-        &sys,
-        &paths,
-        chrono::Utc::now().timestamp(),
-    ));
+    a.costs = Some(hub_core::costs::read(&sys, &paths, agent_core::now()));
     a.tab = Tab::Costs;
     a.open_query(section);
 }

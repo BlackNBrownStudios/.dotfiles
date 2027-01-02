@@ -367,6 +367,14 @@ fn past_nudge(ctx: &Ctx, row: &Row, start: i64) -> Option<&'static str> {
     (start - when >= ctx.takeover_min * 60).then_some("past its nudge")
 }
 
+/// Whether the takeover ledger holds a page on this session's fact.
+fn paged(ledger: &str, sid: &str, fact: &str) -> bool {
+    ledger.lines().any(|l| {
+        let f: Vec<&str> = l.split('\t').collect();
+        f.len() > 2 && f[0] == "page" && f[1] == sid && f[2] == fact
+    })
+}
+
 /// One STALLED row: closed for a taker, or paged once when none can take it. True when closed.
 fn takeover_one(ctx: &Ctx, file: &Path, row: &Row, start: i64) -> bool {
     if row.sid.contains('/') || row.sid == "." || row.sid == ".." {
@@ -383,11 +391,7 @@ fn takeover_one(ctx: &Ctx, file: &Path, row: &Row, start: i64) -> bool {
         return false;
     }
     let ledger = sys::slurp(file);
-    let paged = ledger.lines().any(|l| {
-        let f: Vec<&str> = l.split('\t').collect();
-        f.len() > 2 && f[0] == "page" && f[1] == row.sid && f[2] == row.fact
-    });
-    if paged || (row.host != "-" && !sys::hosts_ok(ctx)) {
+    if paged(&ledger, &row.sid, &row.fact) || (row.host != "-" && !sys::hosts_ok(ctx)) {
         return false;
     }
     let why = match blocker(ctx, row, srv, &ledger) {
@@ -629,5 +633,126 @@ mod tests {
             (r.fact.as_str(), r.item.as_str(), r.headless),
             ("-", "ar-1", false)
         );
+    }
+
+    fn local(item: &str, branch: &str, dirty: &str) -> Row {
+        Row {
+            sid: "s1".into(),
+            target: "lab/1:1".into(),
+            pane: "%1".into(),
+            fact: "f".into(),
+            idle: 400,
+            branch: branch.into(),
+            cwd: "/nonexistent".into(),
+            dirty: dirty.into(),
+            item: item.into(),
+            headless: true,
+            host: "-".into(),
+        }
+    }
+
+    fn held(c: &Ctx, row: &Row, ledger: &str) -> Option<String> {
+        match blocker(c, row, "lab", ledger) {
+            Ok(why) => why,
+            Err(Later) => panic!("no verdict for a local row"),
+        }
+    }
+
+    #[test]
+    fn a_row_with_work_a_taker_could_not_see_is_held() {
+        let (_s, c) = scratch_ctx("shep-takeover-blocker");
+        let why = |item: &str, branch: &str, dirty: &str| {
+            held(&c, &local(item, branch, dirty), "").unwrap_or_default()
+        };
+        assert!(why("-", "b", "0").starts_with("no queue item owns it"));
+        for b in ["-", "main", "master", "HEAD"] {
+            assert_eq!(why("i", b, "0"), "it holds no branch of its own", "{b}");
+        }
+        assert_eq!(why("i", "b", "x"), "its tree state could not be read");
+        assert_eq!(why("i", "b", "2"), DIRTY, "a headless run is never saved");
+        assert_eq!(why("i", "b", "0"), "its checkout cannot be read");
+    }
+
+    #[test]
+    fn pushed_work_is_handed_over_until_its_branch_runs_out_of_tries() {
+        let (s, c) = scratch_ctx("shep-takeover-tries");
+        let (mut row, _) = dirty_checkout(&s);
+        row.dirty = "0".into();
+        let once = "close\tagent-9-x\t1\ta\n";
+        assert_eq!(held(&c, &row, once), None);
+        assert_eq!(
+            held(&c, &row, &once.repeat(2)).as_deref(),
+            Some("branch agent-9-x was taken over 2 times and stalled again")
+        );
+        git(&row.cwd, &["commit", "-q", "-am", "two"]);
+        assert_eq!(
+            held(&c, &row, "").as_deref(),
+            Some("its commits are not pushed")
+        );
+    }
+
+    #[test]
+    fn a_nudge_gets_its_whole_wait_and_a_headless_run_needs_none() {
+        let (_s, c) = scratch_ctx("shep-takeover-nudge");
+        let start = 1_800_000_000;
+        let mut row = local("i", "b", "0");
+        assert_eq!(
+            past_nudge(&c, &row, start),
+            Some("as a headless run no nudge reaches")
+        );
+        row.headless = false;
+        assert_eq!(past_nudge(&c, &row, start), None, "never nudged");
+        let nudged = |ago: i64| {
+            let at = fleet_base::clock::utc_z(start - ago);
+            std::fs::write(c.ledger.join("s1"), format!("fact: f\nat: {at}\n")).unwrap();
+            past_nudge(&c, &row, start)
+        };
+        assert_eq!(nudged(60 * 60 - 1), None);
+        assert_eq!(nudged(60 * 60), Some("past its nudge"));
+    }
+
+    #[test]
+    fn a_row_still_moving_or_already_paged_is_left() {
+        let (_s, c) = scratch_ctx("shep-takeover-left");
+        let file = c.ledger.join(".takeover");
+        std::fs::write(&file, "page\ts1\tf\t1\n").unwrap();
+        let left = |r: &Row| {
+            assert!(!takeover_one(&c, &file, r, now()));
+            assert_eq!(sys::slurp(&file), "page\ts1\tf\t1\n", "nothing recorded");
+        };
+        left(&local("-", "b", "0"));
+        left(&Row {
+            idle: 59,
+            fact: "new".into(),
+            ..local("-", "b", "0")
+        });
+        left(&Row {
+            sid: "a/b".into(),
+            ..local("-", "b", "0")
+        });
+        left(&Row {
+            pane: "1".into(),
+            fact: "new".into(),
+            ..local("-", "b", "0")
+        });
+    }
+
+    #[test]
+    fn a_field_is_its_text_on_one_line_and_a_dash_when_empty() {
+        let f = |json: &str, alt: &str| field(&fleet_base::json::parse(json).unwrap(), alt);
+        assert_eq!(f("null", "x"), "x");
+        assert_eq!(f("false", "x"), "x");
+        assert_eq!(f("\"\"", "x"), "-");
+        assert_eq!(f("3", "x"), "3");
+        assert_eq!(f(r#""a\tb\nc""#, "x"), "a b c");
+    }
+
+    #[test]
+    fn a_page_is_sent_once_for_a_session_and_its_fact() {
+        let ledger = "close\ta\tf1\npage\ta\tf2\t2026-12-01T10:00:00Z\npage\tb\n";
+        assert!(paged(ledger, "a", "f2"));
+        assert!(!paged(ledger, "a", "f1"), "a close is no page");
+        assert!(!paged(ledger, "b", "f2"));
+        assert!(!paged(ledger, "a", "f3"), "a new fact is paged again");
     }
 }

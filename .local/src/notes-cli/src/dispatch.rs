@@ -169,7 +169,8 @@ fn cmd_path(prof: &Prof, target: &str) -> i32 {
         }
         None => {
             eprintln!(
-                "unknown path target '{target}' (want: daily, daily-dir, refs, refs-today, root, backlog, scheduled, recurring, zettel, meetings, archive, index, projects, captures, captures-today, inbox)"
+                "unknown path target '{target}' (want: {})",
+                daily::PATH_TARGETS
             );
             2
         }

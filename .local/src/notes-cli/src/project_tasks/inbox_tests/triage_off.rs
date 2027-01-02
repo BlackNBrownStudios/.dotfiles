@@ -169,12 +169,8 @@ fn put_briefed(v: &Vault, line: &str) {
 #[test]
 fn outbox_file_sends_a_line_that_is_not_ready_to_its_projects_inbox() {
     let v = vault("triage-off-unready", "", "## Tasks\n");
-    crate::outbox::add(
-        &v.p,
-        &v.log,
-        "#agent #p:scratch #from/ar-4 fix(cli): a bare row #size/s",
-    )
-    .unwrap();
+    let bare = "- [ ] #agent #p:scratch #from/ar-4 fix(cli): a bare row #size/s";
+    crate::outbox::append(&v.p, &v.log, &[bare.to_string()]).unwrap();
     // NEGATIVE CONTROL: the same row with its brief is filed on the board.
     put_briefed(
         &v,

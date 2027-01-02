@@ -10,7 +10,7 @@
 //! call succeeds, so a failed board is asked again and an idle one costs no call. It never closes a
 //! row, and files at most ASK_SWEEP_MAX rows a run.
 
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::{proof, schedules};
 use agent_core::forge::remote::{self, Hosts};
 use agent_core::paths::files_named;

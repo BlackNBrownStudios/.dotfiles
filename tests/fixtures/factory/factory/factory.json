@@ -25,7 +25,7 @@
         "doc": "~/.config/agentctl/ARCHITECTURE.md#words",
         "table": "flow/flow",
         "actions": [],
-        "ledger": {"stage": "intake", "actions": ["added", "filed", "dup", "dropped", "left", "asked", "refused", "capped", "planned", "sweep", "sweep-stopped"], "forward": [{"action": "planned"}, {"action": "filed", "where": {"lane": ["agent"]}}]},
+        "ledger": {"stage": "intake", "actions": ["added", "filed", "dup", "dropped", "left", "asked", "refused", "planned", "sweep", "sweep-stopped"], "forward": [{"action": "planned"}, {"action": "filed", "where": {"lane": ["agent"]}}]},
         "folds": ["capture doors", "triage", "plan filing"]
       },
       {
@@ -57,7 +57,7 @@
         "doc": "~/.local/src/fleet-dispatch/docs/contract.md#fleet-dispatch",
         "table": "flow/flow",
         "actions": ["dispatch-reap", "dispatch-restore"],
-        "ledger": {"stage": "dispatch", "actions": ["started", "reaped", "parked", "unparked", "requeued", "rerun", "skipped", "floor-short"], "forward": [{"action": "started"}], "distinct": "item"},
+        "ledger": {"stage": "dispatch", "actions": ["started", "reaped", "parked", "unparked", "requeued", "rerun", "skipped", "floor-short", "pr-merged"], "forward": [{"action": "started"}], "distinct": "item"},
         "folds": ["park and unpark", "reap", "requeue", "rerun"]
       },
       {
@@ -145,7 +145,6 @@
       {"id": "dropped", "from": ["inbox"], "owner": "notes inbox-triage, the human", "ledger": {"stage": "intake", "action": "dropped"}, "governed_by": "intake"},
       {"id": "dup", "from": ["inbox"], "owner": "notes inbox-triage, notes gate", "ledger": {"stage": "intake", "action": "dup"}, "governed_by": "intake"},
       {"id": "refused", "from": ["want"], "owner": "notes gate", "ledger": {"stage": "intake", "action": "refused"}, "governed_by": "intake"},
-      {"id": "capped", "from": ["want"], "owner": "notes gate (admission cap)", "ledger": {"stage": "intake", "action": "capped"}, "governed_by": "intake"},
       {"id": "to-sheet", "from": ["inbox"], "owner": "notes inbox-triage", "ledger": {"stage": "intake", "action": "filed", "where": {"lane": ["human"]}}, "governed_by": "intake"},
       {"id": "cancelled", "from": ["queued", "running", "review"], "owner": "agent-queue drop", "ledger": {"stage": "queue", "action": "item-cancelled", "unless": {"why": ["returned"]}}, "governed_by": null}
     ],
@@ -213,7 +212,7 @@
   },
   "gates": {
     "order": [
-      "split", "review-line", "hold", "loose", "base", "pin", "quarantine", "shape", "subtract", "deploy-cmd", "dups",
+      "split", "review-line", "hold", "loose", "base", "pin", "quarantine", "shape", "subtract", "deploy-cmd", "dups", "comeback",
       "checks",
       "overlay", "hold", "pin", "quarantine", "protected", "second-review", "redmain"
     ],

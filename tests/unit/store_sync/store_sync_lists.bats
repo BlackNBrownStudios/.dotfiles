@@ -121,6 +121,19 @@ load 'common'
   assert_line 'The body as m wrote it.'
 }
 
+@test "the first comment on one item from each of two hosts both stay under one heading, with no lost file (ar-12866)" {
+  # bk-417: one note sent twice 11 s apart, the item's first comment on each host (2027-01-01)
+  peer a; run_item a k11; on a --now >/dev/null; peer b
+  printf '\n## Comments\n2027-01-02T06:59:42Z s1: from a\n' >> "$SANDBOX/a/queue/running/k11.md"
+  printf '\n## Comments\n2027-01-02T06:59:53Z s2: from b\n' >> "$SANDBOX/b/queue/running/k11.md"
+  on a --now >/dev/null; run on b --now
+  assert_success
+  run show "$ORIGIN" queue/running/k11.md
+  refute_output --partial '<<<<<<<'
+  assert_equal "$(tail -n 4 <<<"$output")" "$(printf '%s\n' '' '## Comments' '2027-01-02T06:59:42Z s1: from a' '2027-01-02T06:59:53Z s2: from b')"
+  [ -z "$(ls -A "$SANDBOX/a/.sync/lost" "$SANDBOX/b/.sync/lost" 2>/dev/null)" ] || fail "a lost file was written"
+}
+
 @test "pr: and merged: set two ways both come from one side, so no PR reads as landed at another's commit; a merged: dropped so is a lost file (ar-11239)" {
   local m
   peer a; run_item a k6; run_item a k7; run_item a k8; peer b

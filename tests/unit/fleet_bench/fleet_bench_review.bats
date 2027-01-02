@@ -155,8 +155,7 @@ merged_pr() {
 # #12: one red, one green, and one before the PR opened, which is out of the count
 stub_forgejo() {
   export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
-  export RBW_FIXTURE="$SANDBOX/rbw"; mkdir -p "$RBW_FIXTURE"
-  printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
+  export FORGEJO_TOKEN=sekret-token
   cat > "$SANDBOX/bin/curl-fj" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$BATS_TEST_TMPDIR/fj.argv"
@@ -220,14 +219,10 @@ forgejo_outcome() {
   BENCH_NOW=$T0 run "$SUBJECT" review
   assert_success
   assert_output --partial '2 PRs counted, 2 CI reds'
-  run grep -c '^rbw get' "$RBW_FIXTURE/calls.log"
-  assert_output 1
-  rm "$FLEET_BENCH_DIR/pr-ci.jsonl" "$RBW_FIXTURE/forgejo_repo_admin" "$RBW_FIXTURE/calls.log"
+  rm "$FLEET_BENCH_DIR/pr-ci.jsonl"; unset FORGEJO_TOKEN
   BENCH_NOW=$T0 run "$SUBJECT" review
   assert_failure
   assert_output --partial 'no token: FORGEJO_TOKEN unset'
-  run grep -c '^rbw get' "$RBW_FIXTURE/calls.log"
-  assert_output 1
 }
 
 @test "review: a Forgejo PR whose API read fails is FAILED, and the next run counts it" {
