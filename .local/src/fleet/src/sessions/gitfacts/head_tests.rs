@@ -195,3 +195,17 @@ fn a_stacked_pr_conflicts_only_with_its_own_base() {
     remote_ref("feat/base", "moved");
     assert_eq!(on("feat/base"), (stalled.into(), "yes".into()));
 }
+
+/// The lease holder's clone has only a Forgejo remote; a row's origin is the GitHub mirror.
+#[test]
+fn worker_clone_matches_a_forgejo_clone_to_its_mirror_in_any_case() {
+    let (_s, dir) = repo("gf-clone-fj");
+    git(
+        &dir,
+        &["remote", "add", "forgejo", "https://fj.example/o/r.git"],
+    );
+    assert_eq!(
+        worker_clone(&dir, "git@github.com:O/r.git"),
+        Some(dir.clone())
+    );
+}

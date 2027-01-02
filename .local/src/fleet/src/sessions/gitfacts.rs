@@ -569,9 +569,9 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
 
 /// The path of this machine's clone of the repo a worker's checkout is in, or None: the worker's
 /// main checkout `dir` (a worker clones each repo where this machine has it, the roster's
-/// fleet_repos) when it is here with the same origin repo (`url_repo` in any case, so an https and an
-/// ssh spelling match, and a clone of the Forgejo repo `kblack0610/x` with one whose origin is its
-/// GitHub mirror `Kblack0610/x`). Repo-wide reads (the PR store, main health, the run ledger) go through it;
+/// fleet_repos) when it is here with the same origin repo (`url_repo` in any case, so an https and
+/// an ssh spelling, and a Forgejo repo and its GitHub mirror, match). Repo-wide reads (the PR store,
+/// main health, the run ledger) go through it;
 /// nothing reads its tree as the worker's.
 pub fn worker_clone(dir: &str, url: &str) -> Option<String> {
     if dir.is_empty() || url.is_empty() {
@@ -866,14 +866,6 @@ mod tests {
         );
         assert_eq!(
             worker_clone(&dir, "https://github.com/o/r.git"),
-            Some(dir.clone())
-        );
-        // the lease holder's clone has only a forgejo remote, the row's origin is the GitHub mirror
-        git(&dir, &["remote", "rename", "origin", "forgejo"]);
-        let fj = "https://fj.example/o/r.git";
-        git(&dir, &["remote", "set-url", "forgejo", fj]);
-        assert_eq!(
-            worker_clone(&dir, "git@github.com:O/r.git"),
             Some(dir.clone())
         );
         assert_eq!(worker_clone(&dir, "https://github.com/o/other.git"), None);
