@@ -14,8 +14,17 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# a heredoc opener: `<<WORD`, `<<-'WORD'`, never a `<<<` here-string
-HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1")
+# a heredoc opener: `<<WORD`, `<<-'WORD'`, `<<\WORD`, never a `<<<` here-string; heredoc_end finds its last line
+HEREDOC = re.compile(r"""(?<!<)<<(?!<)(-?)[ \t]*((?:\\.|'[^'\n]*'|"[^"\n]*"|[^\s\\'"<>()|;&`])+)""")
+QUOTED = re.compile(r"""\\(.)|'([^']*)'|"([^"]*)\"""")
+
+
+def heredoc_end(opener, lines):
+    """The index in lines of the line that ends the heredoc a HEREDOC match opens, as bash finds it: the
+    whole line is the unquoted word, after leading tabs for `<<-`. None when no line does: `$((1<<N))`
+    opens none, and the lines after one cut short stay code."""
+    word = QUOTED.sub(lambda q: q[1] or q[2] or q[3] or "", opener[2])
+    return next((i for i, line in enumerate(lines) if (line.lstrip("\t") if opener[1] else line) == word), None)
 
 
 def load(name):

@@ -123,20 +123,21 @@ def quote_flags(line, q):
 
 def heredoc_lines(cmd):
     """(index, line, opener, body) for each line of cmd outside a heredoc body: opener is the
-    line's first `<<WORD` outside quoted text (None when it has none), body the lines it feeds."""
+    line's first `<<WORD` outside quoted text (None when it has none), body the lines it feeds.
+    A line's later heredocs are skipped over."""
     lines, q, i = cmd.split("\n"), None, 0
     while i < len(lines):
-        line = lines[i]
+        line, at, first, body = lines[i], i + 1, None, []
         flags, q = quote_flags(line, q)
-        m = next((m for m in hooklib.HEREDOC.finditer(line) if not flags[m.start()]), None)
-        body = []
-        if m:
-            for b in lines[i + 1:]:
-                if b.strip() == m.group(2):
-                    break
-                body.append(b)
-        yield i, line, m, body
-        i += 1 + len(body) + (1 if m else 0)
+        for m in hooklib.HEREDOC.finditer(line):
+            end = None if flags[m.start()] else hooklib.heredoc_end(m, lines[at:])
+            if end is None:
+                continue
+            if first is None:
+                first, body = m, lines[at:at + end]
+            at += end + 1
+        yield i, line, first, body
+        i = at
 
 
 def strip_heredocs(cmd):
