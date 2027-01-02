@@ -751,4 +751,48 @@ mod tests {
         assert!(m.made("[]", &t, &plan, &copy));
         assert!(!m.made("[]", &t, "-", &copy));
     }
+
+    /// An item with no validate item, or an empty one, leaves the next of the row's items to name it.
+    #[test]
+    fn the_first_item_that_names_a_validate_item_speaks_for_the_row() {
+        let all: Vec<Value> = [
+            r#"{"slug":"none","state":"running"}"#,
+            r#"{"slug":"empty","validate":""}"#,
+            r#"{"slug":"a","validate":"v-a"}"#,
+            r#"{"slug":"v-a","state":"done","n":1}"#,
+            r#"{"slug":"v-a","state":"done","n":2}"#,
+        ]
+        .iter()
+        .filter_map(|l| json::parse(l))
+        .collect();
+        let (v, rec) = validate_of(&all, ",none,empty,a,").unwrap();
+        assert_eq!(v.as_str(), Some("v-a"));
+        assert_eq!(
+            rec.at("n").text(),
+            "1",
+            "the first ruled record, none being live"
+        );
+        assert!(validate_of(&all, ",none,empty,").is_none());
+        assert!(validate_of(&all[..3], ",a,").is_none(), "no such item");
+    }
+
+    #[test]
+    fn a_head_has_a_clone_unless_it_is_empty_or_a_dash() {
+        let base = Base {
+            cache: "",
+            main_cache: "",
+            ttl: 0,
+        };
+        let of = |clone| {
+            clone_of(&Head {
+                oid: "abc",
+                clone,
+                base: &base,
+            })
+            .map(str::to_string)
+        };
+        assert_eq!(of("/c").as_deref(), Some("/c"));
+        assert_eq!(of(""), None);
+        assert_eq!(of("-"), None);
+    }
 }

@@ -962,4 +962,12 @@ mod tests {
         let bad = format!("fleet-sessions: {} is not a state document", f.display());
         assert_eq!(worker_view(&f, "w1", "me"), Shown::fail(1, bad));
     }
+
+    #[test]
+    fn a_view_that_fails_exits_with_the_code_it_was_given_and_says_why_on_stderr() {
+        let f = Shown::fail(2, "no such view".into());
+        assert_eq!(f.code, 2);
+        assert_eq!(f.err, ["no such view"]);
+        assert!(f.out.is_empty());
+    }
 }

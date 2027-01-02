@@ -365,4 +365,25 @@ mod tests {
         assert_eq!(m.at("headBranch").text(), "main");
         assert_eq!(m.at("event").text(), "null");
     }
+
+    #[test]
+    fn a_red_never_started_only_when_every_check_is_a_job_that_ran_no_step() {
+        let s = fleet_base::test_util::Scratch::new("runs-unstarted");
+        let c = s.0.to_string_lossy().into_owned();
+        let p = super::super::fills::tests::pass(&c, "");
+        let fact = |id: &str, steps: &str| {
+            fleet_base::test_util::write(
+                &s.0.join(format!("job_facts_{id}")),
+                &format!(r#"{{"run_attempt":1,"conclusion":"failure","steps":{steps}}}"#),
+            );
+        };
+        fact("5", "[]");
+        fact("6", r#"[{"name":"test"}]"#);
+        assert!(jobs_unstarted(&p, &c, "5"));
+        assert!(!jobs_unstarted(&p, &c, "6"), "a job that ran a step is red");
+        assert!(!jobs_unstarted(&p, &c, "5,6"), "one real red is enough");
+        assert!(!jobs_unstarted(&p, &c, "5,-"), "a check that is not a job");
+        assert!(!jobs_unstarted(&p, &c, "-"));
+        assert!(!jobs_unstarted(&p, &c, ""));
+    }
 }

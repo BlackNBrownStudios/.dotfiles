@@ -245,6 +245,31 @@ mod tests {
         assert_eq!(why(127, "45"), "ran agent-panel, which exited 127");
     }
 
+    /// Exit 3 is a read with a gap: its rows still count, so the code and the rows both reach `settle`.
+    #[test]
+    fn a_peers_exit_code_and_its_rows_named_by_host_both_come_back() {
+        let roster =
+            fleet_base::json::values("{\"name\":\"razer\",\"dest\":\"kb@razer\",\"port\":22}\n");
+        let e = Env {
+            deadline: 50,
+            ..Env::default()
+        };
+        let (_, guard) = worker_rows::call("razer", "45", &roster, &e).unwrap();
+        let ch = fleet_base::spawn(Command::new("sh").args(["-c", "exit 3"])).unwrap();
+        let (rc, rows) = std::thread::scope(|s| {
+            let read = s.spawn(|| {
+                let out = b"{\"target\":\"lab/s1:1\"}\nnot a row\n".to_vec();
+                (out, Duration::from_secs(1))
+            });
+            reap((ch, read, guard), "razer", &mut 0, None)
+        });
+        assert_eq!(rc, GAP);
+        let rows = fleet_base::json::values(&rows);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].at("host").as_str(), Some("razer"));
+        assert_eq!(rows[0].at("target").as_str(), Some("razer@lab/s1:1"));
+    }
+
     /// A peer our deadline ended did not answer, and marks its worker, so the run's next read skips it;
     /// the worker's own 124, sooner than that, keeps its reason and marks nothing (ar-646).
     #[test]
