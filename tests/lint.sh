@@ -477,7 +477,7 @@ rule_fork_loop() {
 }
 
 # RULE 15: dead code no compiler reports, this repo's knip (ar-10441). rustc fails a crate on what it sees (dead_code,
-# and the unused_crate_dependencies and dead_code_pub_in_binary each crate root turns on, through
+# the unused_crate_dependencies each crate root turns on and the dead_code_pub_in_binary of the workspace lints, through
 # tests/rust.sh's clippy -D warnings); tests/lint-dead-code.py finds the rest: a .local/lib shell function, a library
 # pub fn, a top-level Python def with no caller outside tests, a .local/bin tool or .local/src dir nothing names, and an
 # agent-core verb or fleet-bench store op no tracked file calls (ar-12369).

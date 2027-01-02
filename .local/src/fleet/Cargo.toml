@@ -22,8 +22,8 @@ fleet-base = { path = "../fleet-base" }
 # The queue, plans, hosts and board keys every actor here reads and writes through.
 fleet-store = { path = "../fleet-store" }
 project-map = { path = "../project-map" }
-# The fleet roster (home-config ansible/inventory.yml) that hosts.rs reads; no default features, no encoding detection.
-yaml-rust2 = { version = "0.13", default-features = false }
+# The fleet roster (home-config ansible/inventory.yml) that hosts.rs reads.
+yaml-rust2.workspace = true
 
 [dev-dependencies]
 # The throwaway git repo a test builds (agent_core::git_fixture).

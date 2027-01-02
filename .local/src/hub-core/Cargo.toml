@@ -23,15 +23,15 @@ agent-core = { path = "../agent-core", features = ["day"] }
 fleet-tools = { package = "fleet", path = "../fleet", default-features = false }
 # The queue, plans and hosts the Queue, Sessions and Plans pages read.
 fleet-store = { path = "../fleet-store" }
-chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
-jiff = { version = "1.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
-serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
+chrono.workspace = true
+jiff.workspace = true
+serde = { workspace = true, features = ["rc"] }
+serde_json.workspace = true
 project-map = { path = "../project-map" }
 # The JSON model the scorecard reads fleet-bench's document with, and the bench page test parses with.
 fleet-base = { path = "../fleet-base" }
-regex = "1"
-toml = "0.8"
+regex.workspace = true
+toml.workspace = true
 
 [dev-dependencies]
 # The stage registry fixture (agent_core::stages::fixture) for the flow strip and Switches tests.
