@@ -108,8 +108,8 @@ Everything that touches the vault on its own. Change a trigger and this table in
 | You open today's note, or run `today` / `notes today` | `notes today` | Creates the note, refreshes Morning and the footer, writes the status pages and board files, then sweeps Focus into its lanes |
 | You save a note in nvim | `markdown.lua` save hooks | Stamps new tasks, regroups Focus lanes, dates a box ticked by hand |
 | You save `outbox.md` or a project `README.md` | `agentctl@inbox-triage` (`--watch`), after 30 s with no other save | Moves and files lines, republishes `status/inbox.md`, starts the planner when a line waits for it |
-| A line waits for the planner | `agentctl@inbox-plan` | Files it as a planned row |
-| Any file under `~/.notes` changes | `notes-watch` (3 s), then `notes-sync`; `git-sync-notes.timer` every 5 minutes | Commits, merges and pushes the vault; `notes-mqtt` and `notes-ntfy` pull when another machine pushes |
+| A line waits for the planner | `agentctl@inbox-plan` | Files it as a planned row, or refuses it: a session's refused line leaves the Inbox, yours stays. A malformed plan is asked for once more in the same pass, then refused |
+| Any file under `~/.notes` changes | `notes-watch` (3 s), then `notes-sync`; `git-sync-notes.timer` every minute | Commits, merges and pushes the vault; `notes-mqtt` and `notes-ntfy` pull when another machine pushes |
 | :00 and :30 | `agentctl@comms` | Mail triage, for `status/comms.md` |
 | 06:45 and 18:45 | `agentctl@briefing` | `refs/<date>/briefing.md` and `agents.md` |
 | 23:00 | `agentctl@nightly-sync` | Reads recent notes into mem0; writes nothing here |

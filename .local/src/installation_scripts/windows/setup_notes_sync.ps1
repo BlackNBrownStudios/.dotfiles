@@ -59,7 +59,7 @@ function Register-NotesTask {
     param(
         [string]$Name,
         [string]$Script,
-        [string[]]$Triggers,    # 'logon' or 'every5min'
+        [string[]]$Triggers,    # 'logon' or 'every1min'
         [bool]  $RestartOnFail = $false,
         [string]$ScriptArgs = ''
     )
@@ -73,10 +73,10 @@ function Register-NotesTask {
             'logon' {
                 $triggerList += New-ScheduledTaskTrigger -AtLogOn
             }
-            'every5min' {
+            'every1min' {
                 $start = (Get-Date).AddMinutes(2)
                 $triggerList += New-ScheduledTaskTrigger -Once -At $start `
-                    -RepetitionInterval (New-TimeSpan -Minutes 5)
+                    -RepetitionInterval (New-TimeSpan -Minutes 1)
             }
         }
     }
@@ -105,12 +105,12 @@ function Register-NotesTask {
     }
 }
 
-Register-NotesTask -Name 'notes-sync-fallback' -Script $SyncScript  -Triggers @('every5min')
+Register-NotesTask -Name 'notes-sync-fallback' -Script $SyncScript  -Triggers @('every1min')
 Register-NotesTask -Name 'notes-watch'         -Script $WatchScript -Triggers @('logon') -RestartOnFail $true
 Register-NotesTask -Name 'notes-mqtt'          -Script $MqttScript  -Triggers @('logon') -RestartOnFail $true
 # notes-ntfy: public/off-LAN pull transport (ntfy over HTTPS). The real topic URL
 # is injected here so the placeholder default in the script never ships; skip the
-# task if no URL is configured (mosquitto + the 5-min fallback still cover sync).
+# task if no URL is configured (mosquitto + the 1-min fallback still cover sync).
 if ($NtfyUrl) {
     Register-NotesTask -Name 'notes-ntfy'      -Script $NtfyScript  -Triggers @('logon') -RestartOnFail $true `
         -ScriptArgs ("-NtfyUrl `"{0}`"" -f $NtfyUrl)
@@ -119,7 +119,7 @@ if ($NtfyUrl) {
 }
 
 Write-Step 'notes sync setup complete'
-Write-Skip "  fallback timer: notes-sync-fallback (every 5 min)"
+Write-Skip "  fallback timer: notes-sync-fallback (every 1 min)"
 Write-Skip "  push watcher:   notes-watch (at logon, restart on fail)"
 Write-Skip "  pull listener:  notes-mqtt (LAN mosquitto, at logon, restart on fail)"
 if ($NtfyUrl) { Write-Skip "  pull listener:  notes-ntfy (public ntfy, at logon, restart on fail)" }

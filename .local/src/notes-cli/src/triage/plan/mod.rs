@@ -10,9 +10,11 @@
 //! the CLI's: `ptask file --as` takes the line off the Inbox as that row (file.rs), `ptask add` adds
 //! each split row under it. A refusal is on the chain event log, so later passes skip the line
 //! until its words change (pick.rs). The model's "needs info" and the board door's refusal leave
-//! the pass BLOCKED, not FAILED; a malformed plan fails it. A line the person wrote (no
-//! #from/) is a want: its row gets #requested; one they typed #plan on with no #go is filed planned,
-//! unsplit, keeping their #plan, then held in a plan-mode session for their review (hold_row).
+//! the pass BLOCKED, not FAILED. A malformed plan is asked for once more in the same pass; a second
+//! one fails the pass and is refused like any other, so a session's line never stays behind it. A
+//! line the person wrote (no #from/) is a want: its row gets #requested; one they typed #plan on
+//! with no #go is filed planned, unsplit, keeping their #plan, then held in a plan-mode session for
+//! their review (hold_row).
 //!
 //! `--kick` starts this runner's unit without waiting when a line waits and its budget has room;
 //! the inbox sweep calls it after each sweep. `--backfill` (a hand run: no runner outcome, and a
@@ -91,6 +93,8 @@ struct Plan {
     board: Value,
     epics: Vec<Epic>,
     whys: Vec<String>,
+    /// What was wrong with the last answer, when it was no usable plan (malformed); plan_row takes it.
+    fault: Option<String>,
     n: Counts,
 }
 
@@ -320,24 +324,47 @@ impl Plan {
         1
     }
 
-    /// One model call and its writes: a backfill's brief of an open row, or a waiting Inbox line
-    /// filed planned. 0 done, 3 refused or kept for a reason that is no failure, 1 failed, 75 the budget.
+    /// `row` planned. A malformed plan for an Inbox line is asked for once more, and a second one
+    /// settles the line as refused: triage reads a line it left for the planner as the planner's, so
+    /// one only recorded as refused stayed in the Inbox for good (ar-13592). 0 done, 3 refused or
+    /// kept for a reason that is no failure, 1 failed, 75 the budget.
     fn plan_row(&mut self, row: &Value) -> i32 {
-        let text = field(row, "text");
         // Where a refusal is recorded: the project whose Inbox holds the line, or the backfilled row's.
         let who = row["from"].as_str().unwrap_or(field(row, "project"));
+        let mut rc = self.plan_once(row);
+        if !self.backfill {
+            if let Some(why) = self.fault.take() {
+                let text = field(row, "text");
+                self.say(&format!("{who}: {text} ({why}); asking once more"));
+                rc = self.plan_once(row);
+            }
+        }
+        match self.fault.take() {
+            None => rc,
+            Some(why) if self.backfill => {
+                self.refused(who, &why, field(row, "text"), &pick::sig(row));
+                rc
+            }
+            // 0: the line left the Inbox while it was planned.
+            Some(why) => i32::from(self.line_refused(row, &why, "") != 0),
+        }
+    }
+
+    /// The answer was no usable plan, and nothing is written yet: plan_row asks again or refuses. 1.
+    fn malformed(&mut self, why: &str) -> i32 {
+        self.fault = Some(why.into());
+        1
+    }
+
+    /// One model call and its writes: a backfill's brief of an open row, or a waiting Inbox line
+    /// filed planned. plan_row's exits, with `fault` set when the answer was malformed.
+    fn plan_once(&mut self, row: &Value) -> i32 {
         let out = match self.ask(row) {
             Ok(out) => out,
             Err(rc) => return rc,
         };
-        let sig = if self.backfill {
-            pick::sig(row)
-        } else {
-            String::new()
-        };
         let Some(ans) = brief::answer(&out) else {
-            self.refused(who, "the model returned no plan", text, &sig);
-            return 1;
+            return self.malformed("the model returned no plan");
         };
         if let Some(rc) = self.twin_answer(row, &ans) {
             return rc;
@@ -348,11 +375,11 @@ impl Plan {
                 self.line_refused(row, &fault, "")
             }
             Err((fault, _)) => {
-                self.refused(who, &fault, text, &sig);
+                let rc = self.malformed(&fault);
                 if self.backfill {
                     3
                 } else {
-                    1
+                    rc
                 }
             }
             Ok(dets) if self.backfill => self.brief_row(row, &dets),
@@ -382,8 +409,7 @@ impl Plan {
             return Some(self.line_refused(row, &why, ""));
         }
         let why = format!("the plan named twin {twin}, which is no open row here");
-        self.refused(field(row, "from"), &why, field(row, "text"), "");
-        Some(1)
+        Some(self.malformed(&why))
     }
 
     /// Board row `twin`, when it is one of the open rows `row`'s prompt listed.
