@@ -21,9 +21,10 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use agent_core::day::{self, Day};
 use agent_core::seglog::Log;
-use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeZone};
 use fleet_tools::rotated;
+use jiff::tz::TimeZone;
 use serde::Serialize;
 
 use crate::display::{Notes, Shown};
@@ -466,8 +467,9 @@ fn shepherd_verb(s: &str) -> &'static str {
 
 /// The year of an entry in `month`: the one nearest its heading's. The heading may be another machine's
 /// (each has its own segments), so a December entry may be under a January one as well as the reverse.
-fn entry_year(month: u32, head: NaiveDate) -> i32 {
-    head.year() + i32::from(month + 6 < head.month()) - i32::from(month > head.month() + 6)
+fn entry_year(month: u32, head: Day) -> i32 {
+    let (y, m, _) = day::parts(head);
+    y + i32::from(month + 6 < m) - i32::from(month > m + 6)
 }
 
 /// `fleet-shepherd`'s `log.md`: `## YYYY-MM-DD HH:MM UTC <what>` headings give the year, and each
@@ -475,15 +477,13 @@ fn entry_year(month: u32, head: NaiveDate) -> i32 {
 /// reject; prose and indented lines between entries belong to the entry above.
 pub fn parse_shepherd(text: &str) -> (Vec<Action>, Vec<Reject>) {
     const SHAPE: &str = "a log entry not in the shape - HH:MM UTC MM-DD: <text>";
-    let mut head: Option<NaiveDate> = None;
+    let mut head: Option<Day> = None;
     let (mut out, mut rejects, mut last) = (vec![], vec![], 0);
     for line in text.lines() {
         if let Some(h) = line.strip_prefix("## ") {
-            if let Some(d) = h.get(..10).and_then(|d| d.parse::<NaiveDate>().ok()) {
+            if let Some(d) = h.get(..10).and_then(day::parse) {
                 head = Some(d);
-                last = d
-                    .and_hms_opt(0, 0, 0)
-                    .map_or(last, |t| t.and_utc().timestamp());
+                last = day::between(day::EPOCH, d) * 86_400;
             }
             continue;
         }
@@ -508,12 +508,11 @@ pub fn parse_shepherd(text: &str) -> (Vec<Action>, Vec<Reject>) {
         };
         let month: u32 = md.get(..2).and_then(|m| m.parse().ok()).unwrap_or(0);
         let year = entry_year(month, head);
-        let Ok(t) = NaiveDateTime::parse_from_str(&format!("{year}-{md} {hm}"), "%Y-%m-%d %H:%M")
-        else {
+        let Some(t) = crate::fleet::ts(&format!("{year}-{md}T{hm}:00Z")) else {
             reject(&mut rejects);
             continue;
         };
-        last = t.and_utc().timestamp();
+        last = t;
         if is_counts(body) {
             continue;
         }
@@ -601,7 +600,7 @@ pub fn parse_notify(text: &str) -> (Vec<Action>, Vec<Reject>) {
             let mut f = l.splitn(5, '\t');
             let (ts, prio, title, msg) = (f.next()?, f.next()?, f.next()?, f.next()?);
             let reference = f.next().filter(|r| !r.is_empty()).map(str::to_string);
-            let at = DateTime::parse_from_rfc3339(ts).ok()?.timestamp();
+            let at = crate::fleet::ts(ts)?;
             let (head, target) = match title.split_once(": ") {
                 Some((h, t)) => (h, Some(t)),
                 None => (title, None),
@@ -707,11 +706,7 @@ fn source_of(i: &Item) -> String {
 
 /// Queue items queued and finished, from agent-queue's own item headers.
 pub fn from_queue(items: &[Item]) -> Vec<Action> {
-    let at = |t: &Option<String>| {
-        t.as_deref()
-            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-            .map(|t| t.timestamp())
-    };
+    let at = |t: &Option<String>| t.as_deref().and_then(crate::fleet::ts);
     let mut out = vec![];
     for i in items {
         if let Some(t) = at(&i.filed) {
@@ -830,13 +825,10 @@ const DIGEST_TEXT: usize = 160;
 /// The briefing's digest: one line per actor with its verb counts, most first, then each
 /// escalation, tripped watch and failed run, oldest first, as `- HH:MM <actor> <verb>: <text>`.
 pub fn digest(g: &Gathered) -> String {
-    digest_in(g, &chrono::Local)
+    digest_in(g, &TimeZone::system())
 }
 
-pub fn digest_in<Tz: TimeZone>(g: &Gathered, tz: &Tz) -> String
-where
-    Tz::Offset: std::fmt::Display,
-{
+pub fn digest_in(g: &Gathered, tz: &TimeZone) -> String {
     let mut out = String::new();
     if g.counts.is_empty() {
         out.push_str("nothing recorded\n");
@@ -853,11 +845,7 @@ where
         .rev()
         .filter(|a| HEADLINE.contains(&a.verb.as_str()))
     {
-        let hm = tz
-            .timestamp_opt(a.at, 0)
-            .single()
-            .map(|t| t.format("%H:%M").to_string())
-            .unwrap_or_default();
+        let hm = crate::text::zone_text(a.at, tz, "%H:%M");
         let full = a.text.full();
         let mut text: String = full.chars().take(DIGEST_TEXT).collect();
         if text.len() < full.len() {

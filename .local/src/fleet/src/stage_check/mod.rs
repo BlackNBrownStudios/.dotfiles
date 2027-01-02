@@ -493,7 +493,7 @@ fn md_files(dir: &str) -> Vec<PathBuf> {
     files
 }
 
-/// The stage ladder: LAB_STAGES, else `notes projects --stages` (lab-feed.sh `lab_stages`).
+/// The stage ladder: LAB_STAGES, else `notes projects --stages`.
 pub(crate) fn ladder_text() -> String {
     crate::env_set("LAB_STAGES").unwrap_or_else(notes_stages)
 }
@@ -515,7 +515,7 @@ fn at_least(ladder: &[&str], stage: &str, floor: &str) -> bool {
     !stage.is_empty() && matches!((at(stage), at(floor)), (Some(s), Some(f)) if s >= f)
 }
 
-/// lab-feed.sh `lab_front_page`: the lab's front page as notes names it; said and exit 2 when none.
+/// The lab's front page as notes names it; said and exit 2 when none.
 pub(crate) fn front_page(lab: &str) -> R<String> {
     let dir = lab.strip_suffix('/').unwrap_or(lab);
     let (rc, out) = fleet_base::code_and_out(
@@ -532,7 +532,7 @@ pub(crate) fn front_page(lab: &str) -> R<String> {
     Ok(page.to_string())
 }
 
-/// lab-feed.sh `lab_head_tag`: the first tag of the ladder in the page's head (above its first `## `).
+/// The first tag of the ladder in the page's head (above its first `## `).
 fn head_tag<'a>(page: &str, ladder: &[&'a str]) -> Option<&'a str> {
     let text = std::fs::read(page).ok()?;
     crate::text::head_tag(&String::from_utf8_lossy(&text), ladder)
