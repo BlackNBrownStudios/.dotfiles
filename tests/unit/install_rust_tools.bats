@@ -130,7 +130,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   assert_output 1
   # Negative control: a build that fails for any other reason leaves the next tools their turn.
   : >"$LOG"
-  stub agent-core 'echo "agent-core $*" >>"'"$LOG"'"; exit 101'
+  stub agent-core 'echo "agent-core $*" >>"'"$LOG"'"; [ "$2" != run ] || exit 101'
   PATH="$BIN:$PATH" DOTFILES_AGENT_CORE="$BIN/agent-core" run build_local_rust_tools timebox agent-panel
   assert_success
   run grep -c '^agent-core build run ' "$LOG"
