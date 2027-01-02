@@ -5,10 +5,12 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use super::gh::gh_in;
 use super::{Conf, CORE_BIN};
+use crate::land::gate::ctx::out_or_why;
 
 /// The directory under the gate's cache. Not `overlay*`, which the gate's sweep takes.
 pub(super) const DIR: &str = "fleet-bin";
@@ -57,7 +59,7 @@ pub(super) fn fetch(conf: &Conf, scratch: &Path, id: &str) -> Result<PathBuf, St
     Ok(dir)
 }
 
-/// Run ID's artifact in SCRATCH/ci.<id>, both FILES there and its agent-core runnable.
+/// Run ID's artifact in SCRATCH/ci.<id>, both FILES there and its agent-core proven to run when built for this machine.
 fn download(conf: &Conf, scratch: &Path, id: &str) -> Result<PathBuf, String> {
     let got = scratch.join(format!("ci.{id}"));
     let _ = std::fs::remove_dir_all(&got);
@@ -79,7 +81,40 @@ fn download(conf: &Conf, scratch: &Path, id: &str) -> Result<PathBuf, String> {
     }
     std::fs::set_permissions(got.join(FILES[0]), std::fs::Permissions::from_mode(0o755))
         .map_err(|e| format!("its agent-core: {e}"))?;
+    // Kept, a build that does not run would refuse every landing of its run until KEEP (ar-13078). One built for another
+    // machine is kept: it is refused the same way however often it is downloaded.
+    if built_here(&ids(&got)?).is_ok() {
+        runs(&got)?;
+    }
     Ok(got)
+}
+
+/// The fleet-bin.ids of the build in DIR.
+pub(super) fn ids(dir: &Path) -> Result<String, String> {
+    std::fs::read_to_string(dir.join(FILES[1]))
+        .map_err(|e| format!("reading the fleet-bin.ids of its {CORE_BIN} artifact: {e}"))
+}
+
+/// Whether IDS (`fleet-bin.sh ids`, its first line the machine) were built for this machine; Err says where they were.
+pub(super) fn built_here(ids: &str) -> Result<(), String> {
+    let arch = ids
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or_default()
+        .trim();
+    if arch == std::env::consts::ARCH {
+        Ok(())
+    } else {
+        Err(format!("built on {arch}, not {}", std::env::consts::ARCH))
+    }
+}
+
+/// The agent-core of the build in DIR, once its `--version` runs.
+pub(super) fn runs(dir: &Path) -> Result<PathBuf, String> {
+    let core = dir.join(FILES[0]);
+    out_or_why(Command::new(&core).arg("--version"))
+        .map_err(|e| format!("its agent-core --version failed: {e}"))?;
+    Ok(core)
 }
 
 /// Removes each build, and each lock, that no gate has asked for in KEEP.

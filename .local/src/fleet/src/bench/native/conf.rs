@@ -453,7 +453,7 @@ pub const BOARD_SHIP_DAYS: &str = "7";
 /// The fields the models report reads of the done items (`agent-queue list --keys`). A month of done items is
 /// 14k records of 50 keys, 126M with the body cut and 52M with these. A key a reader comes to read goes in its
 /// list, or it reads the item without it.
-pub const DONE_KEYS_MODELS: &str = "agent,ask,branch,by,canary,cost_usd,effort,end_reason,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type";
+pub const DONE_KEYS_MODELS: &str = "agent,ask,branch,by,canary,cost_usd,effort,end_reason,factory,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type";
 
 /// The fields the sizes and lead reads keep of the done items: one list, so the two share one read.
 pub const DONE_KEYS_SIZES: &str =

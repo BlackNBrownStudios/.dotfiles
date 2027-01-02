@@ -3,18 +3,20 @@
 //! and never drop, since only the human drops a row (notes ptask drop). SHEET_Q opens its question, which
 //! is how a reader tells a sheet from any other ask (ask/due.rs owns it). A row on it is gated
 //! #ask/<sheet>/line, a gate no answer clears (line is no option), so every answer is settled line by
-//! line (reconcile.rs sheet_line). The rows' gates are the record of which sheets are open; there
-//! is no store of its own. A row of a project dispatch does not list, or has off, is held by that, as one of a kind that is
+//! line (reconcile.rs sheet_line). The ask store is the record of which sheets are open (ar-13132: the
+//! rows' gates were, so a sheet whose rows had all finished was found by nothing, stayed open, and the next
+//! row opened a second); each reap tidies it (sheettidy.rs). A row of a project dispatch does not list, or has off, is held by that, as one of a kind that is
 //! off or that no worker takes is, and is on no sheet (rowstate_contract.rs held_by).
 
 use super::closers::{self, BoardRow};
-use super::key_text;
+use super::sheettidy::pending;
 use crate::ask::due::SHEET_Q;
 use crate::child::{run, Opt};
 use crate::queue::asks::is_id;
-use fleet_base::ere::Ere;
+use agent_core::asks::{root, Scope};
 use fleet_base::json::Value;
 use std::collections::HashMap;
+use std::path::Path;
 
 /// The sheet's options: recs takes each line's own recommendation.
 const SHEET_OPTS: &str = "recs=take each line's recommendation, in brackets after its row id|start-all=an agent starts every row as it reads, your answer the approval|sheet-all=every row moves to your human sheet";
@@ -29,8 +31,7 @@ pub(super) struct Page<'a> {
     pub(super) project: &'a str,
 }
 
-/// The sheet each `<profile>/<project>` joined this run: the board was read before it, so a second
-/// line would otherwise open a sheet of its own.
+/// The sheet each `<profile>/<project>` joined this run, tried first, and what [`Sheets::of`] names.
 #[derive(Default)]
 pub(super) struct Sheets {
     of: HashMap<String, String>,
@@ -51,15 +52,7 @@ impl Sheets {
     /// False when no sheet takes the line or the row cannot be gated; a new sheet is then cancelled.
     /// `rec` is start or sheet, and may carry ", capability: <key>"; or key, a row notes would not
     /// move to the human sheet without a capability key, which only its own word settles.
-    pub(super) fn join(
-        &mut self,
-        at: Page,
-        id: &str,
-        rec: &str,
-        text: &str,
-        board: &Value,
-        old: &str,
-    ) -> bool {
+    pub(super) fn join(&mut self, at: Page, id: &str, rec: &str, text: &str, old: &str) -> bool {
         let line = format!("{id} ({rec}): {}", sheet_text(text));
         let Page {
             profile: prof,
@@ -72,7 +65,7 @@ impl Sheets {
             .get(&key)
             .cloned()
             .into_iter()
-            .chain(open(prof, p, board))
+            .chain(open(prof, p, &root()))
             .collect();
         for a in tries {
             let g = format!("ask/{a}/line");
@@ -165,27 +158,16 @@ pub(super) fn sheet_text(s: &str) -> String {
     out.chars().take(240).collect()
 }
 
-/// The sheets the board may have open: each ask an open agent row of that project and profile, in
-/// `## Waiting` too, is
-/// gated #ask/<id>/line on, unique and sorted.
-fn open(prof: &str, p: &str, board: &Value) -> Vec<String> {
-    let gate = Ere::new("^ask/[A-Za-z0-9_-]+/line$");
-    let mut ids: Vec<String> = ["rows", "waiting"]
-        .iter()
-        .flat_map(|k| board.at(k).items())
-        .filter(|r| {
-            key_text(r, "project") == p
-                && key_text(r, "profile") == prof
-                && key_text(r, "owner") == "agent"
-                && key_text(r, "state") == "open"
+/// The board's pending sheets in the ask store, oldest first; `prof` empty, or a sheet that names no
+/// profile, matches any profile.
+fn open(prof: &str, p: &str, root: &Path) -> Vec<String> {
+    pending(root, Scope::Project(p))
+        .into_iter()
+        .filter(|o| {
+            o.project == p && (prof.is_empty() || o.profile.is_empty() || o.profile == prof)
         })
-        .flat_map(tags)
-        .filter(|t| gate.is_match(t))
-        .filter_map(|t| t.split('/').nth(1).map(String::from))
-        .collect();
-    ids.sort();
-    ids.dedup();
-    ids
+        .map(|o| o.id)
+        .collect()
 }
 
 /// A board row's tags, as cased as the board kept them.
@@ -217,7 +199,7 @@ fn tag_words<'a>(g: &'a str, old: &'a str) -> Vec<&'a str> {
 }
 
 /// Gate the row on `g`, `old` off in the same write; false when the board will not.
-fn gate_row(prof: &str, p: &str, g: &str, old: &str, id: &str) -> bool {
+pub(super) fn gate_row(prof: &str, p: &str, g: &str, old: &str, id: &str) -> bool {
     let mut w = tag_words(g, old);
     w.push(id);
     closers::notes(&agent_row(prof, p), &w, &Opt::silent()).ok()
@@ -256,7 +238,6 @@ pub(super) fn to_human(prof: &str, p: &str, id: &str, details: &[String]) -> Han
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fleet_base::json;
 
     #[test]
     fn every_dead_gate_comes_off_with_the_sheet_gate_and_the_sheet_gate_is_kept() {
@@ -284,15 +265,54 @@ mod tests {
     }
 
     #[test]
-    fn the_open_sheets_are_the_gates_of_open_agent_rows() {
-        let board = json::parse(
-            r#"{"rows":[{"project":"p","profile":"","owner":"agent","state":"open","tags":["ask/b1/line","after/x"]},
-            {"project":"p","owner":"agent","state":"open","tags_cased":["ask/A2/line"],"tags":["ask/a2/line"]},
-            {"project":"p","owner":"agent","state":"doing","tags":["ask/c3/line"]},
-            {"project":"q","owner":"agent","state":"open","tags":["ask/d4/line"]}],
-            "waiting":[{"project":"p","owner":"agent","state":"open","tags":["ask/w5/line"]}]}"#,
-        )
-        .unwrap();
-        assert_eq!(open("", "p", &board), vec!["A2", "b1", "w5"]);
+    fn the_open_sheets_are_the_pending_sheet_asks_of_the_board_oldest_first_whatever_gates_rows_hold(
+    ) {
+        let root = std::env::temp_dir().join(format!("sheet-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("p")).unwrap();
+        let ask = |id: &str, prof: &str, created: &str, status: &str, q: &str| {
+            let body = format!("id: {id}\nproject: p\nprofile: {prof}\ncreated: {created}\nstatus: {status}\nquestion: {q}\ncontext: {SHEET_CTX} - ar-1 (sheet): a\n");
+            std::fs::write(root.join("p").join(format!("{id}.md")), body).unwrap();
+        };
+        let q = format!("{SHEET_Q} start each p agent row below?");
+        ask(
+            "zNew",
+            "personal",
+            "2026-12-31T13:00:00-0800",
+            "pending",
+            &q,
+        );
+        ask(
+            "aOld",
+            "personal",
+            "2026-12-31T10:00:00-0800",
+            "pending",
+            &q,
+        );
+        ask(
+            "done1",
+            "personal",
+            "2026-12-31T09:00:00-0800",
+            "cancelled",
+            &q,
+        );
+        ask(
+            "other",
+            "personal",
+            "2026-12-31T09:00:00-0800",
+            "pending",
+            "Merge this?",
+        );
+        ask("bnb1", "bnb", "2026-12-31T09:00:00-0800", "pending", &q);
+        // A sheet that names no profile (the bats stub's) is any profile's.
+        ask("mid", "", "2026-12-31T11:00:00-0800", "pending", &q);
+        assert_eq!(open("personal", "p", &root), ["aOld", "mid", "zNew"]);
+        assert_eq!(open("", "p", &root), ["bnb1", "aOld", "mid", "zNew"]);
+        assert!(open("personal", "q", &root).is_empty());
+        assert_eq!(
+            pending(&root, Scope::All)[1].lines,
+            [("ar-1".to_string(), "ar-1 (sheet): a".to_string())]
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -4,6 +4,8 @@
 //! again, its old ask dropped. agent-land's protected files (land/protected.rs) ask through it.
 
 use agent_core::asks::{self, Ask, Scope};
+use std::collections::HashMap;
+use std::path::Path;
 
 use super::post::{HOLDS_ONE, QUESTION_MAX};
 use crate::row_tags::human_approves;
@@ -14,27 +16,58 @@ use fleet_base::json::Value;
 const SHOWN_LINES: usize = 12; // mechanism: an ask is read on a phone
 const SHOWN_CHARS: usize = 120; // mechanism: as SHOWN_LINES
 
-/// A change that merges only on the human's yes: WHAT it does (`#7 changes x`), the question, the
-/// queue item and project the ask is for.
+/// A change that merges only on the human's yes: WHAT it does (`#7 changes x`), the first protected
+/// file's name, the queue item and project the ask is for.
 pub struct Change<'a> {
     pub what: &'a str,
     /// The PR it is of, `owner/repo#7`.
     pub of: &'a str,
-    pub question: &'a str,
+    /// Reads the PR's title, called only when an ask is posted.
+    pub title: &'a dyn Fn() -> Result<String, String>,
+    pub name: &'a str,
     pub item: &'a str,
     pub project: &'a str,
     /// What git prints for it with `DIFF`.
     pub diff: &'a str,
 }
 
-/// What the human reads first. A file name too long for an ask's question stays in its context alone.
-pub fn question(pr: &str, name: &str) -> String {
-    let full = format!("Merge {pr}, which changes the protected file {name}?");
-    if full.chars().count() <= QUESTION_MAX {
-        full
-    } else {
-        format!("Merge {pr}, which changes a protected file?")
-    }
+/// How the question may end: naming the file, or without it when that is too long (the context names it).
+fn tails(name: &str) -> [String; 2] {
+    [
+        format!(", which changes the protected file {name}?"),
+        ", which changes a protected file?".to_string(),
+    ]
+}
+
+/// What the human reads first: the PR by its title, which is cut only when it is too long even with no file name.
+fn question(pr: &str, title: &str, name: &str) -> String {
+    // In the title these would read as a second PR the ask is about, or as a link to one (prs.rs).
+    let plain = ["#", "://", "/pull"]
+        .iter()
+        .fold(title.to_string(), |t, mark| t.replace(mark, " "));
+    let title = visible(&oneline(&plain));
+    let tails = tails(name);
+    let ask = |title: &str, tail: &str| format!("Merge {pr} ({title}){tail}");
+    let long = |q: &str| q.chars().count().saturating_sub(QUESTION_MAX);
+    let mut whole = tails.iter().map(|t| ask(&title, t));
+    whole.find(|q| long(q) == 0).unwrap_or_else(|| {
+        let over = long(&ask(&title, &tails[1])) + "...".len();
+        let kept = title.chars().count().saturating_sub(over);
+        let cut: String = title.chars().take(kept).collect();
+        ask(&format!("{cut}..."), &tails[1])
+    })
+}
+
+/// Whether ASKED is a question `question` writes for the PR and file, whatever title it shows: a yes is to the
+/// lines the context's token names, so a retitled PR keeps it. An ask with no title is one posted before titles.
+fn worded(asked: &str, pr: &str, name: &str) -> bool {
+    let Some(rest) = asked.strip_prefix(&format!("Merge {pr}")) else {
+        return false;
+    };
+    tails(name)
+        .iter()
+        .filter_map(|t| rest.strip_suffix(oneline(t).as_str()))
+        .any(|t| t.is_empty() || (t.starts_with(" (") && t.ends_with(')')))
 }
 
 /// Where the human stands on a change.
@@ -211,9 +244,28 @@ fn token(diff: &str, of: &str) -> String {
 /// Whether an ask is one `post` made. No standing order answers it or is proposed from it: a yes
 /// covers one change, and the order would answer as the judge.
 pub fn asks_for_one(a: &Ask) -> bool {
-    let tail = a.get("context").rsplit_once("(change ").map(|(_, t)| t);
-    a.get("kind") == "approval"
-        && tail.is_some_and(|t| t.get(12..16) == Some(" of ") && t.ends_with(')'))
+    pr_of(a).is_some()
+}
+
+/// The PR (`owner/repo#7`) an ask `post` made is for, read from its token's tail; None for any
+/// other ask.
+pub fn pr_of(a: &Ask) -> Option<&str> {
+    let (_, t) = a.get("context").rsplit_once("(change ")?;
+    let of = t.strip_suffix(')')?.get(12..)?.strip_prefix(" of ")?;
+    (a.get("kind") == "approval").then_some(of)
+}
+
+/// The pending asks `post` made under `root`, by the PR each is for (lowercased) to its id: each
+/// such PR merges only once the human answers (fleet-sessions reads it NEEDS, not stalled).
+pub fn waiting(root: &Path) -> HashMap<String, String> {
+    asks::files(root, Scope::All)
+        .iter()
+        .filter_map(|f| {
+            let a = Ask::read(f).filter(|a| a.get("status") == "pending")?;
+            let of = pr_of(&a)?.to_ascii_lowercase();
+            Some((of, a.id_or(f).to_string()))
+        })
+        .collect()
 }
 
 /// A changed line's text with what a reader would not see spelled out: blanks at an end, tabs and runs
@@ -330,12 +382,12 @@ pub fn fixed(ask: &Ask) -> Option<String> {
     })
 }
 
-/// The human's stand on a change among the asks whose question is QUESTION and whose context is
+/// The human's stand on a change among the asks whose question ASKS_IT accepts and whose context is
 /// CONTEXT. A no outranks a yes; a judge's or an agent's answer, and an ask closed with none, is no
 /// stand. The whole ask must be what `post` writes: one that words the change another way is no yes to it.
-fn stand_in(asks: &[Ask], question: &str, context: &str) -> Stand {
+fn stand_in(asks: &[Ask], asks_it: impl Fn(&str) -> bool, context: &str) -> Stand {
     let ours = |a: &Ask| {
-        a.get("question") == question
+        asks_it(a.get("question"))
             && a.get("context") == context
             && a.get("option_notes") == format!("{APPROVE}|{HOLD}")
             && ["recommend", "recommend_why", "previews"]
@@ -394,7 +446,7 @@ pub fn approved(c: &Change) -> Result<String, Refused> {
     let held = all();
     const THEN: &str = "Nothing merged; re-run once they answer";
     let needs = format!("{}, which only the human may approve", c.what);
-    match stand_in(&held, &oneline(c.question), &context(c)) {
+    match stand_in(&held, |q| worded(q, c.of, c.name), &context(c)) {
         Stand::Yes(id) => {
             lift(c.item, c.of);
             Ok(id)
@@ -412,10 +464,13 @@ pub fn approved(c: &Change) -> Result<String, Refused> {
             "{needs}: ask {id} is waiting on them. {THEN}"
         ))),
         Stand::Unasked => {
+            let title = (c.title)().map_err(|why| {
+                format!("{needs}, and the PR's title could not be read for the ask: {why}")
+            })?;
             // A no covered the older content, so it holds this one no more.
             drop_older(&held, c.of);
             lift(c.item, c.of);
-            Err(match post(c) {
+            Err(match post(c, &question(c.of, &title, c.name)) {
                 Ok(id) => Refused::Human(format!("{needs}: posted ask {id}. {THEN}")),
                 Err(why) => {
                     Refused::Broken(format!("{needs}, and the ask could not be posted: {why}"))
@@ -527,11 +582,11 @@ fn context(c: &Change) -> String {
 }
 
 /// Post the ask for C: its id, or the line saying why there is none.
-fn post(c: &Change) -> Result<String, String> {
+fn post(c: &Change, question: &str) -> Result<String, String> {
     let (context, options) = (context(c), format!("approve={APPROVE}|hold={HOLD}"));
     let mut args = vec!["post", "--kind", "approval", "--options", &options];
     args.extend(["--task", c.item, "--project", c.project]);
-    args.extend(["--context", &context, "--", c.question]);
+    args.extend(["--context", &context, "--", question]);
     let r = super::TOOL.call(&args).run();
     if r.rc == 0 {
         // The card agent-ask writes on stderr in an attended pane: a landing run by hand shows it.
@@ -722,15 +777,56 @@ mod tests {
     }
 
     #[test]
-    fn a_file_name_too_long_for_the_question_is_left_out_of_it() {
+    fn the_question_carries_the_prs_title_and_drops_the_file_name_before_it_cuts_the_title() {
+        let long = "x".repeat(QUESTION_MAX);
         assert_eq!(
-            question("o/r#7", "a.yaml"),
-            "Merge o/r#7, which changes the protected file a.yaml?"
+            question("o/r#7", "fix(ci): cut the slots", "a.yaml"),
+            "Merge o/r#7 (fix(ci): cut the slots), which changes the protected file a.yaml?"
         );
         assert_eq!(
-            question("o/r#7", &"x".repeat(QUESTION_MAX)),
-            "Merge o/r#7, which changes a protected file?"
+            question("o/r#7", "cut the slots", &long),
+            "Merge o/r#7 (cut the slots), which changes a protected file?"
         );
+        let cut = question("o/r#7", &long, "a.yaml");
+        assert_eq!(cut.chars().count(), QUESTION_MAX);
+        assert!(cut.starts_with("Merge o/r#7 (xxx"), "{cut}");
+        assert!(
+            cut.ends_with("x...), which changes a protected file?"),
+            "{cut}"
+        );
+        // The ask is about one PR, and a character the reader would not see is spelled out.
+        assert_eq!(
+            question("o/r#7", "undo #6\t\u{202e}now", "a"),
+            "Merge o/r#7 (undo 6 \\u{202e}now), which changes the protected file a?"
+        );
+        assert_eq!(
+            question("o/r#7", "undo https://x.y/o/r/pull/5", "a"),
+            "Merge o/r#7 (undo https x.y/o/r /5), which changes the protected file a?"
+        );
+    }
+
+    #[test]
+    fn a_retitled_pr_keeps_its_ask_and_another_question_is_not_it() {
+        let long = "x".repeat(QUESTION_MAX);
+        for title in ["cut the slots", "now called (this)", &long] {
+            for name in ["a.yaml", &long] {
+                let q = question("o/r#7", title, name);
+                assert!(worded(&q, "o/r#7", name), "{q}");
+                assert!(!worded(&q, "o/r#70", name), "{q}");
+            }
+        }
+        // Posted before the question carried a title.
+        let old = "Merge o/r#7, which changes the protected file a.yaml?";
+        assert!(worded(old, "o/r#7", "a.yaml"));
+        for other in [
+            "Merge o/r#70, which changes the protected file a.yaml?",
+            "Merge o/r#7 (x), which changes the protected file b.yaml?",
+            "Merge o/r#7 once green, which changes the protected file a.yaml?",
+            "Merge o/r#7 (x)?",
+            "Fix a typo?",
+        ] {
+            assert!(!worded(other, "o/r#7", "a.yaml"), "{other}");
+        }
     }
 
     #[test]
@@ -748,15 +844,16 @@ mod tests {
         let ask = |id: &str, status: &str, by: &str, said: &str| {
             Ask::parse(&format!("id: {id}\nstatus: {status}\nquestion: q?\noption_notes: {APPROVE}|{HOLD}\ncontext: x (change abc)\nanswer: {said}\nanswered_by: {by}\n"))
         };
-        let at = |asks: &[Ask]| stand_in(asks, "q?", "x (change abc)");
+        let asked = |q: &str| q == "q?";
+        let at = |asks: &[Ask]| stand_in(asks, asked, "x (change abc)");
         let yes = ask("Y", "answered", "human", "approve");
         assert_eq!(at(std::slice::from_ref(&yes)), Stand::Yes("Y".into()));
         assert_eq!(
-            stand_in(std::slice::from_ref(&yes), "q?", "x (change abd)"),
+            stand_in(std::slice::from_ref(&yes), asked, "x (change abd)"),
             Stand::Unasked
         );
         assert_eq!(
-            stand_in(std::slice::from_ref(&yes), "other?", "x (change abc)"),
+            stand_in(std::slice::from_ref(&yes), |_| false, "x (change abc)"),
             Stand::Unasked
         );
         // An ask with the right token but other words is not the one `post` writes.

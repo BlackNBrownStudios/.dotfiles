@@ -294,7 +294,7 @@ impl Run {
                     project: p,
                 };
                 self.sheets
-                    .join(at, id, &m.rec, &text, &self.board, &m.dead)
+                    .join(at, id, &m.rec, &text, &m.dead)
                     .then_some(())
                     .ok_or(format!("{p} {id} did not join its board's decision sheet"))
             }

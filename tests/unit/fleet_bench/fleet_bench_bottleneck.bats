@@ -333,6 +333,8 @@ esac"
   run "$SUBJECT" bottleneck --check pools
   assert_failure 1
   assert_output --partial 'unity 30.5h'
+  # the line Sentinel pages a standing trip again on, once it is several times what it last paged (ar-13524)
+  assert_line 'value: unity 30 2'
 }
 
 @test "bottleneck --json: an empty finished-job list has no pool row, not an unreadable one (ar-9658)" {

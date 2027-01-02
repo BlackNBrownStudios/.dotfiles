@@ -728,20 +728,9 @@ impl<'a> Trees<'a> {
     /// Run ID's agent-core, downloaded once a host (`fleet_bin`), and its fleet-bin.ids, when it was built for this machine and runs.
     fn fetched(&self, id: &str) -> Result<(PathBuf, String), String> {
         let got = fleet_bin::fetch(self.conf, &self.dir, id)?;
-        let ids = std::fs::read_to_string(got.join("fleet-bin.ids"))
-            .map_err(|_| format!("its {CORE_BIN} artifact has no fleet-bin.ids"))?;
-        let arch = ids
-            .lines()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or_default()
-            .trim();
-        if arch != std::env::consts::ARCH {
-            return Err(format!("built on {arch}, not {}", std::env::consts::ARCH));
-        }
-        let core = got.join("agent-core");
-        super::ctx::out_or_why(Command::new(&core).arg("--version"))
-            .map_err(|e| format!("its agent-core --version failed: {e}"))?;
-        Ok((core, ids))
+        let ids = fleet_bin::ids(&got)?;
+        fleet_bin::built_here(&ids)?;
+        Ok((fleet_bin::runs(&got)?, ids))
     }
 }
 
