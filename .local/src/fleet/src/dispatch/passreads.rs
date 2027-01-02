@@ -150,14 +150,17 @@ fn room_fits(pass: &mut Pass, room: i64, before: i64) -> Result<i32, String> {
         &["room-fits", "--room", &room_s, "--before", &before_s],
     )
     .unwrap_or_default();
-    let (fits, runnable) = fits_words(&fits);
+    let (fits, rest) = fits_words(&fits);
+    let (runnable, units) = fits_words(rest);
     let r = &mut pass.run;
     if !runnable.is_empty() {
         r.room_picks = "0".into();
         r.room_held.clear();
-        let wake = r.kick_wake.split(' ').next().unwrap_or("");
+        // "-" for no wake, so the units after it keep their place
+        let wake = r.kick_wake.split(' ').next().filter(|w| !w.is_empty());
+        let wake = wake.unwrap_or("-");
         r.room_line = format!(
-            "{} {runnable} {fits} {} {free} {wake}",
+            "{} {runnable} {fits} {} {free} {wake} {units}",
             fleet_base::clock::now(),
             pass.pace.total_live
         );
@@ -169,7 +172,7 @@ fn room_fits(pass: &mut Pass, room: i64, before: i64) -> Result<i32, String> {
     Ok(0)
 }
 
-/// `read -r fits runnable`: the first word of room-fits' first line and the rest of it.
+/// The first word of a line of room-fits (what fits, the runnable items, their run units) and the rest of it.
 fn fits_words(text: &str) -> (&str, &str) {
     let line = text.lines().next().unwrap_or("").trim_start();
     match line.split_once(char::is_whitespace) {

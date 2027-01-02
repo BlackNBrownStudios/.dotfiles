@@ -544,7 +544,8 @@ pub(crate) const OPS: &Ops = &[
         } else {
             fits.to_string()
         };
-        emit(format!("{fits} {}", items.len()));
+        let units: u32 = items.iter().map(item_units).sum();
+        emit(format!("{fits} {} {units}", items.len()));
         Ok(0)
     }),
 ];
