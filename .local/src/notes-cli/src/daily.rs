@@ -522,6 +522,7 @@ fn promote_schedule(content: &str, today: Day) -> (Vec<String>, String) {
     (promoted, new_content)
 }
 
+/// The newest daily note dated before `today_s`. A note dated ahead is not one to carry from.
 fn latest_prev(dir: &Path, today_s: &str) -> Result<Option<PathBuf>> {
     if !dir.exists() {
         return Ok(None);
@@ -532,7 +533,7 @@ fn latest_prev(dir: &Path, today_s: &str) -> Result<Option<PathBuf>> {
         if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
             if path.extension().and_then(|e| e.to_str()) == Some("md")
                 && day::parse(stem).is_some()
-                && stem != today_s
+                && stem < today_s
             {
                 dates.push(path);
             }
