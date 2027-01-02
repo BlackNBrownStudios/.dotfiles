@@ -28,6 +28,8 @@ A session asks the human only for what it can neither do nor decide itself. This
 
 - An action (run, click, sign in, label, merge, re-run): `~/.local/src/docs/capabilities.md` decides. Do every action outside its human-only table yourself. An ask for one inside it carries a `capability: <key>` line in `--context`.
 - A decision (taste, a private fact, an approval, anything external): post it. The judge's policy (`policy.md`, "The answer judge" below) decides which ones it answers and which wait for the human.
+- A session's ask with options (a gate's default `approve|hold` included) names its pick, `--recommend <option>` with `--why`, so the judge, the daily batch's `--take` and a reply of "go with your rec" can settle it. Only a choice of the human's taste or a fact only they hold goes without one, said with `--no-recommend taste|knowledge`; `post` refuses any other (`session_recommend` in `.local/src/fleet/src/ask/post/session_form.rs`). Why: 33 asks relayed in sessions to 2026-12-31 had no pick, so `batch --take` could not clear them (ar-13076).
+- A session posts `--kind approval` only for an act that is the human's alone, named in `--context` as `capability: <key>`: a key of the human-only table of `capabilities.md`, or a go hard gate (`HARD_GATES` in `.local/src/fleet/src/ask/defaults.conf`: destructive, release, money, secrets, external-send, plan-approval for a plan item's plan). Anything else is `--kind gate`, which the judge settles or sends on; `post` refuses an unkeyed approval (`session_approval`). The consent gate's own ask, an audit and an approval the human floor raised keep theirs, and a post from no session (dispatch, the sheets) is not checked. Why: 182 of 559 asks in the 7 days to 2026-12-31 were approvals, and the judge sends every approval to the human (ar-13076).
 - A wait on a machine (a hold, PR or CI run) is no question: `post` refuses it, naming where it goes.
 - A plan phase another PR already landed is not a cancel and needs no ask: tick its box with that PR and stop, and the queue closes the item (`landed_by_other`). Cancelling work the human asked for does need one: an ask with a `cancel` or `drop` option, answered so (`agent-queue` `cancel_guard`, contract.md).
 - To ask, ask in the conversation and run `agent-ask post` in the same turn, then end the turn on the card it prints ("One record" above). The flags and the rules `post` checks: "A question is one line" below and the `fleet-asks` skill.
@@ -98,10 +100,11 @@ agent-ask post [opts] "question"          create a pending ask; print its id
   --session S     link to a sessions.jsonl session id
   --agent A       who asked (kb-coordinator, shepherd, ...)
   --task T        link to a Focus task key, tracker ticket or queue item (default: $AGENT_QUEUE_ITEM; ask-resume gives the resume item that item's board row)
-  --kind K        question | gate | approval  (gate/approval default options: approve|hold; a gate is judged, an approval is the human's)
+  --kind K        question | gate | approval  (gate/approval default options: approve|hold; a gate is judged, an approval is the human's and, from a session, names its capability: key, Ask or act)
   --options a=..|b=..  pipe-separated choices, each with its meaning (required; post refuses a bare a|b)
   --context TEXT  why it is asked and what it blocks (the card's why: line)
   --recommend O   the option you would pick; must be one of --options
+  --no-recommend R  taste | knowledge: why a session's question or gate with options names no pick (Ask or act)
   --why TEXT      why you recommend it, one sentence (the card's because: line); needs --recommend
   --check CMD     a command that exits 0 once what the ask waits on is done; refused while it passes, answered with --recommend once it does (An ask with a check)
   --blocker R:C   <owner/repo>:<cause> outside the session; a pending ask on it takes this session instead; with --file-answer, exit 2 while the same question's answered row is open (One ask per blocker)
@@ -140,60 +143,7 @@ agent-ask settle-session <sid> answered [text]  settle the pending asks a Claude
 
 ## Ask file schema
 
-```
-id: 4r8tR1
-project: bnb-platform
-profile: work
-session: <session_id>
-agent: kb-coordinator
-task: <task-key|ticket>
-kind: question            # question | gate | approval
-created: 2026-07-24T13:47:04-0700
-status: pending           # pending | answered | cancelled (stale in files from before 2026-11-05)
-question: which auth provider should ledger use?
-options: oauth|magic
-option_notes: hosted, SSO later|email links, nothing to run   # optional, aligned with options
-context: the login screen is blocked on this                   # optional, the card's why: line
-recommend: oauth          # optional, one of options
-recommend_why: SSO is on the roadmap and oauth gets it free     # optional, the card's because: line
-answer:                   # filled by `answer`
-answered_at:
-answered_by:              # human | judge | shepherd | agent | hold (a routed action's sheet row or the board row it waits on closed, `agent-ask released`; on a record written before 2026-11-24, the hold that settled it)
-answer_note:              # how it was answered: the session's words, or the row whose close answered it
-routed_row:               # set when routed to the human's sheet: the ask id its open row carries (its own, or the one it joined); the row's close answers it
-waits_row:                # set at post when one option's note names one open board row: that row's close answers waits_option
-waits_option:             # the option the close of waits_row answers
-routed_cancelled:         # a routed ask was cancelled: the close of its row answers nothing
-judge:                    # the answer judge: human | take-recommend | answer:<text> | error
-judge_rule:               # what decided it: the criterion that sent it to the human, else its type
-judge_type:               # the kind of question, from the policy's list, on every model verdict
-judge_met:                # the criteria that held, space separated
-judge_reason:
-judge_evidence:           # the quote behind judge_rule; for an answerable verdict, what grounded it
-judge_call:               # the call's line in calls.jsonl
-judge_level:              # how far a wrong answer reaches: self | repo | fleet
-judge_level_evidence:     # the quote behind it, or the floor name the ask carries
-judge_level_raised:       # true when judge_level is above what the judge rated
-judge_human_only:         # true when external or takes-away is met or reversible is not (a human-stop rule, never a level), else absent
-judge_human_only_evidence: # the quote behind it
-judge_settled_by:         # ask:<id> when the judge says an older ask asks the same
-judge_human_said:         # <n> lines of what the human already said, from the last pass with any (human_fact)
-judged_at:
-judge_live_retried:       # set by `assume-due` when it re-judged a live wait-0 verdict left pending: its one retry
-judge_override:           # on a live answer: kept (the human named the judge's option), the other option named, or none (silence)
-judge_override_note:      # that message
-judge_override_at:
-human_answer:             # the human's latest answer over the judge's or a hold's, empty when they kept it; it outlives the delivery, and `decision --brief` reads it
-resume: /bug-bash resume
-parked_until:             # set by agent-web's Park button (or `expire`'s idle park): UTC, the ask is off the boards until then
-parked_at:
-parked_by:                # idle when `expire` parked it (its next idle return cancels it), batch on an ask the retired batch park took; a hand park drops it
-about_pr:                 # the one PR the question names: the session on it reads NEEDS until answered
-repo:                     # the repo it was posted from, when the question has a `#`
-blocker:                  # set by post --blocker: <owner/repo>:<cause>, shared by every session it stops
-claude_session:           # one line per waiting session, the asker first (a shared blocker adds the rest)
-reopen:                   # one line per session reopen-on-answer restarts
-```
+The fields of an ask file: `schema.md` in this folder.
 
 ## The answer judge
 

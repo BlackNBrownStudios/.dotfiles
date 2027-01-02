@@ -152,7 +152,7 @@ rpost() { "$AGENT_ASK" post --project "$1" --context "About: ${*: -1}" "${@:2}";
   printf '{"pid":%d,"sessionId":"sid-live"}\n' "$$" > "$HOME/.claude/sessions/$$.json"
   local first dup audit live held other two inword later id
   first="$(rpost home-config --kind approval 'CI row hc-820 is moot since lending was deleted; drop it?')"
-  dup="$(CLAUDE_CODE_SESSION_ID=sid-gone rpost home-config --kind approval 'Cancel hc-820 as moot, since PR 1355 deleted seat lending?')"
+  dup="$(CLAUDE_CODE_SESSION_ID=sid-gone rpost home-config --kind approval --context 'About: hc-820. capability: destructive' 'Cancel hc-820 as moot, since PR 1355 deleted seat lending?')"
   audit="$(rpost home-config --kind approval --audit-of q1 --options 'a=keep|b=override' 'The judge answered "CI row hc-820 is moot; drop it?" with "a"; your pick?')"
   live="$(CLAUDE_CODE_SESSION_ID=sid-live rpost home-config 'Is hc-820 still needed?')"
   held="$(rpost home-config 'Close hc-820 now?')"
@@ -225,7 +225,7 @@ FAKE
   audit="$(aud 1 'Start board row ar-186 again after its last 2 runs failed?')"
   gone="$(CLAUDE_CODE_SESSION_ID=sid-gone aud 2 'Retry ar-186?')"
   # A question or approval on the row is about what comes after it, so the landing settles neither.
-  deploy="$(CLAUDE_CODE_SESSION_ID=sid-gone2 rpost agent-runtime --kind approval 'ar-186 is about to merge; deploy it?')"
+  deploy="$(CLAUDE_CODE_SESSION_ID=sid-gone2 rpost agent-runtime --kind approval --context 'About: ar-186. capability: release' 'ar-186 is about to merge; deploy it?')"
   live="$(CLAUDE_CODE_SESSION_ID=sid-live aud 3 'Is ar-186 still needed?')"
   held="$(aud 4 'Close ar-186 now?')"
   printf 'x\t%s\t\n' "$held" > "$SANDBOX/holds"

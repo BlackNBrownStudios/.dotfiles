@@ -593,7 +593,7 @@ EOF
   protected_change 46 19
   echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
   export CLAUDE_CODE_SESSION_ID=sid-p
-  mine=$(agent-ask post --project "$(agent-queue show cap --json | jq -r .project)" --options 'red=a red panel|blue=a blue panel' -- 'Which colour should the panel be?')
+  mine=$(agent-ask post --no-recommend knowledge --project "$(agent-queue show cap --json | jq -r .project)" --options 'red=a red panel|blue=a blue panel' -- 'Which colour should the panel be?')
   run "$LAND" 42 --item cap
   assert_failure 1
   assert_output --partial "it holds $mine: \"Which colour should the panel be?\". Leave that ask as it is and run this landing again once it is answered"

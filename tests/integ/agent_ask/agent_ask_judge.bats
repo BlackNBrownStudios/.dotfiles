@@ -100,7 +100,7 @@ human_hold() {
   "$AGENT_ASK" sweep demo >/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
   assert_called "agent-panel send --pane %7 Answer to ask $id: fix (the judge, ship_deploy: rules say fix failing CI yourself; the human can override in this session)"
   # negative control: a human answer keeps the plain text
-  id="$(CLAUDE_CODE_SESSION_ID=sid-7 "$AGENT_ASK" post --project demo --options 'a=a|b=b' 'pick?')"
+  id="$(CLAUDE_CODE_SESSION_ID=sid-7 "$AGENT_ASK" post --no-recommend knowledge --project demo --options 'a=a|b=b' 'pick?')"
   "$AGENT_ASK" answer "$id" b 2>/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
   assert_called "agent-panel send --pane %7 Answer to ask $id: b"
 }
@@ -288,7 +288,7 @@ drop_items() {
   assert_line 'kind: question'; assert_line 'answered_by: judge'; assert_line 'answer: drop'
   # PVqj0D's a|b options: no answer of the human's could pass cancel_guard, so post refuses it and files nothing.
   local n; n="$(find "$HOME/.agent/asks" -name '*.md' | wc -l)"
-  run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-ab "$AGENT_ASK" post --project demo --options 'a=drop it|b=keep it' \
+  run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-ab "$AGENT_ASK" post --no-recommend knowledge --project demo --options 'a=drop it|b=keep it' \
     --context 'mine is a queue item' --resume 'run: agent-queue drop mine --why moot --ask <id>' 'drop mine?'
   assert_failure 2
   [[ "$stderr" == *"post it again with --options 'drop="* ]]
@@ -345,10 +345,10 @@ drop_items() {
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
   sandbox_runner_on ask-judge
   local first second third opts='done=I logged it in|later=not now'
-  first="$(SETTINGS_OVERRIDES="$(judge_off)" CLAUDE_CODE_SESSION_ID=sid-a "$AGENT_ASK" post --project demo --options "$opts" 'log Codex in on razer?')"
+  first="$(SETTINGS_OVERRIDES="$(judge_off)" CLAUDE_CODE_SESSION_ID=sid-a "$AGENT_ASK" post --no-recommend knowledge --project demo --options "$opts" 'log Codex in on razer?')"
   aged "$first" '-1 hour'
   fake_judge "$(score knowledge "" | jq -c --arg t "ask:$first" '.settled_by = $t')"
-  run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-b "$AGENT_ASK" post --project other --options "$opts" 'sign Codex in on razer?'
+  run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-b "$AGENT_ASK" post --no-recommend knowledge --project other --options "$opts" 'sign Codex in on razer?'
   assert_success
   assert_output "$first"
   [[ "$stderr" == *"the same question is already ask $first"* ]]
@@ -359,7 +359,7 @@ drop_items() {
   grep -qx 'status: cancelled' "$second"
   grep -qx "closed_reason: joined $first: the same question" "$second"
   # sweep: a session that closed over its ask (reopen-on-answer) is reopened by the one it joined.
-  third="$(SETTINGS_OVERRIDES="$(judge_off)" CLAUDE_CODE_SESSION_ID=sid-c "$AGENT_ASK" post --project third --options "$opts" 'codex login on razer?')"
+  third="$(SETTINGS_OVERRIDES="$(judge_off)" CLAUDE_CODE_SESSION_ID=sid-c "$AGENT_ASK" post --no-recommend knowledge --project third --options "$opts" 'codex login on razer?')"
   CLAUDE_CODE_SESSION_ID=sid-c "$AGENT_ASK" reopen-on-answer "$third" 2>/dev/null
   run "$AGENT_ASK" sweep third
   assert_line --regexp "^third	$third	joined $first	"
@@ -371,7 +371,7 @@ drop_items() {
   grep -qx 'status: pending' "$(ask_file "$output")"
   # Negative control: an ask that is no longer pending takes no one.
   "$AGENT_ASK" answer "$first" done 2>/dev/null
-  run env CLAUDE_CODE_SESSION_ID=sid-d "$AGENT_ASK" post --project fourth --options "$opts" 'codex on razer again?'
+  run env CLAUDE_CODE_SESSION_ID=sid-d "$AGENT_ASK" post --no-recommend knowledge --project fourth --options "$opts" 'codex on razer again?'
   refute_output "$first"
   grep -qx 'status: pending' "$(ask_file "$output")"
 }
