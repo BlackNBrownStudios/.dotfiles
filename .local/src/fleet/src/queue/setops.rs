@@ -293,25 +293,38 @@ pub fn credit_of(
     Some((win.to_string(), keys.join(" ")))
 }
 
-/// chain_of: the item and every queued item after: it, transitively, the item first, as
-/// `<slug>\t<file>` lines: what a return takes with it.
+/// chain_of: the item and every queued item after: it, transitively, as `<slug>\t<file>` lines: what a return
+/// takes with it. The item is first and each other one comes after every item of the chain it waits on, since a
+/// return files their rows in this order and a row's gate needs the row before it (filed_afters). Items that wait
+/// on each other have no such order: the first one found goes next.
 pub fn chain_of(queued_dir: &Path, slug: &str, file: &str) -> Vec<(String, String)> {
-    let mut chain = vec![(slug.to_string(), file.to_string())];
-    let items = store::items_in(queued_dir);
-    let mut i = 0;
-    while i < chain.len() {
-        let s = chain[i].0.clone();
-        i += 1;
-        for g in &items {
+    let items: Vec<(String, String, String)> = store::items_in(queued_dir)
+        .iter()
+        .map(|g| {
             let g = g.display().to_string();
-            if !writers::waits_on(&g, &s) {
-                continue;
-            }
-            let name = hold::head(&g, "slug");
-            if !chain.iter().any(|(c, _)| *c == name) {
-                chain.push((name, g));
+            (hold::head(&g, "slug"), hold::head(&g, "after"), g)
+        })
+        .collect();
+    let mut found = vec![slug];
+    let mut left = Vec::new();
+    let mut i = 0;
+    while i < found.len() {
+        let s = found[i];
+        i += 1;
+        for it in &items {
+            if hold::has_word(&it.1, s) && !found.contains(&it.0.as_str()) {
+                found.push(&it.0);
+                left.push(it);
             }
         }
+    }
+    let mut chain = vec![(slug.to_string(), file.to_string())];
+    while !left.is_empty() {
+        let free =
+            |it: &&(String, String, String)| !left.iter().any(|(s, ..)| hold::has_word(&it.1, s));
+        let next = left.iter().position(free).unwrap_or(0);
+        let (s, _, f) = left.remove(next);
+        chain.push((s.clone(), f.clone()));
     }
     chain
 }
@@ -544,14 +557,24 @@ mod tests {
         let b = item(&w, "queued", "b", "after: a\n");
         let c = item(&w, "queued", "c", "after: b x\n");
         item(&w, "queued", "d", "after: other\n");
-        // e waits on root and on c: it joins once, in the first round.
+        // e waits on root and on c: it joins once, behind c though root names it first.
         let e = item(&w, "queued", "e", "after: c root\n");
         let got = chain_of(&w.dir.join("queued"), "root", "root.md");
         let slugs: Vec<&str> = got.iter().map(|(s, _)| s.as_str()).collect();
-        assert_eq!(slugs, ["root", "a", "e", "b", "c"]);
-        assert_eq!(got[1].1, a);
-        assert_eq!(got[2].1, e);
-        assert_eq!(got[3].1, b);
-        assert_eq!(got[4].1, c);
+        assert_eq!(slugs, ["root", "a", "b", "c", "e"]);
+        let files: Vec<&str> = got[1..].iter().map(|(_, f)| f.as_str()).collect();
+        assert_eq!(files, [&a, &b, &c, &e]);
+    }
+
+    #[test]
+    fn a_chain_whose_items_wait_on_each_other_still_names_each_once() {
+        let s = Scratch::new("setops-chain-cycle");
+        let w = world(&s);
+        item(&w, "queued", "a", "after: root b\n");
+        item(&w, "queued", "b", "after: a\n");
+        item(&w, "queued", "c", "after: root\n");
+        let got = chain_of(&w.dir.join("queued"), "root", "root.md");
+        let slugs: Vec<&str> = got.iter().map(|(s, _)| s.as_str()).collect();
+        assert_eq!(slugs, ["root", "c", "a", "b"]);
     }
 }
