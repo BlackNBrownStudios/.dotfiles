@@ -184,12 +184,16 @@ fn push_scores(
 }
 
 /// Each verdict judged after its own mark, as `; judge: ...`, and nothing when there was none to send. The
-/// mark stays when the call log does not read whole, since a verdict whose call was not read is not sent.
+/// mark stays when the call log does not read whole, since a verdict whose call was not read is not sent,
+/// and when the verdicts do not read.
 fn push_verdicts(client: &Client, all: bool, since: i64, marks: &Path) -> String {
     let mark = read_mark(marks, "judge-mark", all).parse().unwrap_or(0);
     let file = agent_core::paths::env_path("SO_VERDICTS");
     let file = file.unwrap_or_else(dispatch_conf::verdicts_file);
-    let verdicts = judge::verdicts(&agent_core::asks::root(), &file);
+    let verdicts = match judge::verdicts(&agent_core::asks::root(), &file) {
+        Ok(v) => v,
+        Err(why) => return format!("; judge: none sent, its mark kept: {why}"),
+    };
     let (calls, unread) = rotated::calls(&calls::path(), since);
     let events = judge::langfuse_events(&calls, since, mark, &verdicts);
     let short = unread.map_or_else(String::new, |why| {

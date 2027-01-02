@@ -70,8 +70,6 @@
 .local/src/fleet       tests/fixtures/human-merges-pr.tsv
 .local/src/fleet       .local/lib/chain-kpis.conf
 .local/src/fleet       .local/lib/board-keys.sh
-.local/src/fleet       .local/lib/fleet-hosts.sh
-.local/src/fleet       .local/lib/fleet-worker-panel.sh
 .local/src/fleet       .local/src/store-sync/agent.attributes
 .local/src/fleet       .local/lib/dotfiles-repos.sh
 .local/src/fleet       tests/fixtures/ci-failures-kubelet-exec/

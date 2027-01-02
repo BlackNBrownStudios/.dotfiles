@@ -242,8 +242,10 @@ load 'common'
   assert_success
   [ "$(field "$(item queued ep-p1)" project)" = arena ]
   printf '%s\n' 'epic: el-4' '## Phases' '- [ ] P1 one' > "$SANDBOX/far.md"
-  "$AQ" add --plan "$SANDBOX/far.md" --project game --slug far
-  [ "$(field "$(item queued far-p1)" project)" = game ]
+  # A --project naming another checkout than the epic's is refused: the phases file on the epic's board.
+  run "$AQ" add --plan "$SANDBOX/far.md" --project game --slug far
+  assert_failure; assert_output --partial "is not where epic el-4 lives (elsewhere)"
+  [ -z "$(item queued far-p1)" ]
   printf '%s\n' '## Phases' '- [ ] P1 one' > "$SANDBOX/none.md"
   "$AQ" add --plan "$SANDBOX/none.md" --project game --slug none
   [ "$(field "$(item queued none-p1)" project)" = game ]

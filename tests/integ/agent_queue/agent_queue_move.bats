@@ -969,7 +969,7 @@ notes --profile bnb ptask game --owner agent run gm-9"
   "$AQ" add --project game --running --slug m "m" >/dev/null; "$AQ" set m lane_run=r1 >/dev/null
   run "$AQ" move m done --status ok
   assert_success
-  assert_output --partial 'model-lane outcome r1 ok --cause close failed'
+  assert_output --partial 'model-lane outcome r1 ok --cause close failed: exit status: 1'
   [ -f "$(ls "$AGENT_QUEUE_DIR"/done/*/*-m.md)" ]
 }
 
@@ -1091,7 +1091,7 @@ notes --profile bnb ptask game --owner agent run gm-9"
   [ ! -s "$runs" ] || fail "an add went to the holder before its store has it: $(cat "$runs")"
   "$AQ" move w1 done --status ok
   run cat "$runs"
-  assert_output --regexp '^--user --quiet --collect --no-block -p RuntimeMaxSec=60 .*/fleet-host-run hub bash -c .*dispatch_wake_worker.* dispatch-wake wk [0-9]+ wk: item-moved w1$'
+  assert_output --regexp '^--user --quiet --collect --no-block -p RuntimeMaxSec=60 .*/fleet-host-run hub agent-core dispatch-wake worker wk [0-9]+ wk: item-moved w1$'
   local at
   at=$(awk '{ print $(NF - 3) }' "$runs")
   [ "$at" -ge "$(tail -n 1 "$NOTES_FIXTURE/recorded")" ] || fail "the mark $at is before the close's record line"

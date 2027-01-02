@@ -8,6 +8,9 @@ ExecCondition=%h/.local/bin/fleet-lease hub-needs-page
 # fleet-state.service starts it after each tick without waiting, so the read of the queue, board
 # and fresh state document never holds the tick past that unit's timeout (ar-646). One page, under
 # the bar and cap in channels.toml [pager.needs]; a missed page leaves the list on Home and in the journal.
+# Then the cheap test (hub needs --due, ar-13495): the whole read costs about 10 CPU-seconds and 1-2 GB, so a tick
+# that left the asks and waiting sessions as they were skips it. Exit 1 skips the unit, it does not fail it.
+ExecCondition=%h/.local/bin/hub needs --due
 ExecStart=%h/.local/bin/hub needs --page
 # Its lines went to null under fleet-state.service; faults still reach the journal.
 StandardOutput=null

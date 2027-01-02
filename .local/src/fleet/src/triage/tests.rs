@@ -15,6 +15,7 @@ fn kpis() -> Value {
       "interrupts_per_day": {"7d": 9, "threshold": 5, "bound": "max", "status": "past"},
       "first_pass_share": {"7d": 0.5, "threshold": 0.6, "bound": "min", "status": "past"},
       "board_days": {"7d": 90, "threshold": 1, "bound": "max", "status": "past"},
+      "dry_room_h": {"7d": 90, "threshold": 1, "bound": "max", "status": "past"},
       "churn_runtime": {"7d": 90, "threshold": 1, "bound": "max", "status": "past"},
       "cost": {"7d": 1, "threshold": 5, "bound": "max", "status": "ok"}
     }"#)
@@ -141,7 +142,7 @@ fn pick_is_the_furthest_past_unowned_kpi_never_a_report_only_one() {
     ];
     assert!(
         improve::pick(&k, &e, &all).is_none(),
-        "board_days and churn_* are never picked"
+        "board_days, dry_room_h and churn_* are never picked"
     );
 }
 

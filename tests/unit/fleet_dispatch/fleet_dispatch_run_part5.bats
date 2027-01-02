@@ -96,9 +96,8 @@ load 'run'
   agent-queue add --project game --slug fix-game-4 --priority high "fix the game a fourth time" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_failure
-  assert_output --partial 'could not start queue item fix-game-2'
-  assert_output --partial 'could not start queue item fix-game-3'
-  refute_output --partial 'could not start queue item fix-game-4'
+  # Counted, not named: queue times are whole seconds and a tie goes by file name, so which three of the four varies.
+  assert_equal "$(grep -c 'could not start queue item fix-game' <<<"$output")" 3
   assert_equal "$(outcome)" FAILED
 }
 

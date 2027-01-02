@@ -18,7 +18,7 @@ use crate::project_tasks;
 use crate::projects;
 use crate::sheet::{self, V};
 use agent_core::day::{self, Day};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use jiff::civil::{DateTime, Time};
 use jiff::SignedDuration;
 use std::collections::HashSet;
@@ -355,9 +355,6 @@ pub(crate) struct Locked {
 /// The `cut=` stamp in a sprint's head.
 pub(crate) const CUT_FORMAT: &str = "%Y-%m-%dT%H:%M";
 
-/// The longest sprint `--hours` takes: a month. A longer window is a cut window, not a sprint.
-pub(crate) const MAX_SPRINT_MINUTES: u32 = 30 * 24 * 60;
-
 /// The end of day `d`: the first moment of the next.
 fn day_end(d: Day) -> DateTime {
     day::at(day::add(d, 1), Time::midnight())
@@ -523,15 +520,13 @@ fn lock(
     ix: &Index,
     landed: &HashSet<String>,
 ) -> Result<Locked> {
-    anyhow::ensure!(
-        (1..=MAX_SPRINT_MINUTES).contains(&minutes),
-        "a sprint runs 1 minute to {} hours",
-        MAX_SPRINT_MINUTES / 60
-    );
+    anyhow::ensure!(minutes >= 1, "a sprint runs at least a minute");
     let replaced = read(dir, cur).map_or(0, |s| s.keys.len());
     let today = day::of(now);
     let begin = start.unwrap_or(now);
-    let cut = begin + SignedDuration::from_mins(minutes.into());
+    let cut = begin
+        .checked_add(SignedDuration::from_mins(minutes.into()))
+        .with_context(|| format!("a sprint of {minutes} minutes cuts past the calendar"))?;
     let cap = sprint_capacity(dir, minutes);
     let open = open_ids(dir);
     let (_, agent) = lanes(dir, cur, ix);

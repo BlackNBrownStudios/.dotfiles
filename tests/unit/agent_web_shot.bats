@@ -247,7 +247,7 @@ PY
 @test "agent-web-shot --login runs its script on the lease holder through fleet-host-run, passing stdin only when it has some" {
   stub="$BATS_TEST_TMPDIR/bin"; mkdir -p "$stub"
   printf '#!/bin/sh\necho ws\n' >"$stub/fleet-lease"
-  # Records the host, the command and FLEET_SSH_STDIN, then runs the command as fleet_host_run would.
+  # Records the host, the command and FLEET_SSH_STDIN, then runs the command as fleet-host-run would.
   printf '#!/bin/sh\nh=$1; shift; echo "host=$h stdin=${FLEET_SSH_STDIN:-unset} argv=$1 $2" >>"%s/calls"\nexec "$@"\n' "$BATS_TEST_TMPDIR" >"$stub/fleet-host-run"
   chmod +x "$stub"/*
   PATH="$stub:$PATH" run python3 -I - "$BIN" <<'PY'

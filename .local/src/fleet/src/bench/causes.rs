@@ -1,5 +1,6 @@
 //! A red cause's queue items: which are its, which of them are tries, and how long a closed fix stands for it. The one
-//! home of those rules, read by fleet-triage's pass (src/triage/promote_run.rs) over the queue items it read:
+//! home of those rules, read by fleet-triage's pass (src/triage/promote_run.rs) and fleet-bench's reds (reds.rs) over
+//! the queue items each read:
 //!
 //! - Cause::tries: -1 while an item stands for the cause, else how many tries it had.
 //! - Cause::proving: a closed fix waits on its proves_at, so its row stays closed: a reopened row reads as work, and
@@ -39,6 +40,20 @@ pub(crate) struct Cause {
 }
 
 impl Cause {
+    /// The rule for how long a closed fix is given, for a reader that counts no tries (see the fields).
+    pub(crate) fn patience(now: i64, after: i64, most: i64, longest: i64) -> Cause {
+        Cause {
+            trip: None,
+            owned: false,
+            verdict: 0,
+            now,
+            after,
+            most,
+            longest,
+            window: 0,
+        }
+    }
+
     fn is_try(&self, i: &Value) -> bool {
         self.trip.is_none_or(|t| at(i, "queued") >= t)
     }
@@ -173,16 +188,7 @@ mod tests {
     const NOW: i64 = 1_800_000_000;
 
     fn cause() -> Cause {
-        Cause {
-            trip: None,
-            owned: false,
-            verdict: 0,
-            now: NOW,
-            after: 1800,
-            most: 86400,
-            longest: 35 * 86400,
-            window: 0,
-        }
+        Cause::patience(NOW, 1800, 86400, 35 * 86400)
     }
 
     /// An item closed ok `closed` seconds ago, merged or not, its proves_at that far from now.

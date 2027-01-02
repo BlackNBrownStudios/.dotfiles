@@ -589,7 +589,7 @@ label = "ubuntu-*"'
   SCHEDULES_NOW=1762432200 run "$SUBJECT"
   run cat "$wake"
   assert_output --regexp '^[0-9]+ pr-event o/game #9 green$'
-  assert [ -e "${wake%/*}/.green" ]   # the marker the kick's reap clears (dispatch_wake_green)
+  assert [ -e "${wake%/*}/.green" ]   # the marker the kick's reap clears (dispatch-wake green)
   rm "$wake" "${wake%/*}/.green"
   SCHEDULES_NOW=1762432800 run "$SUBJECT"
   [ ! -e "$wake" ] || fail "the same green woke dispatch again: $(cat "$wake")"

@@ -162,8 +162,23 @@ runs:
       env:
         TMUX_REF: ${{ inputs.tmux }}
         TAG: ${{ steps.tag.outputs.tag }}
+        WEEK: ${{ steps.tag.outputs.week }}
+        REGISTRY: ${{ inputs.registry }}
+        LOGIN: ${{ steps.reg.outputs.login }}
+      # A stage starts from the registry's copy of the stage before it. An earlier attempt's stages are in
+      # the registry, not in this pod's docker, so without this a rerun built them all again and a build
+      # longer than the job's limit never finished (run 53121865424, three attempts; ar-13097).
       run: |
         docker rmi "$TAG" >/dev/null 2>&1 || true
+        case "${TEST_IMAGE_KIND:-full}" in rust) prev=editors ;; full) prev=rust ;; *) prev= ;; esac
+        if [ "$LOGIN" = true ] && [ -n "$prev" ]; then
+          prev_tag=$(TEST_IMAGE_KIND=$prev tests/docker.sh --image)
+          prev_ref="$REGISTRY/kblab-ci/dotfiles/test-image:${prev_tag#*:}-$WEEK"
+          if timeout 30 docker manifest inspect --insecure "$prev_ref" >/dev/null; then
+            echo "building on $prev_ref"
+            export TEST_IMAGE_BASE="$prev=docker-image://$prev_ref"
+          fi
+        fi
         tests/docker.sh --build
     # Only a seed run pushes: every job that loads the image waits for it (tests.yml `image`), so a
     # load job never pushes, where twenty pushes of one tag at once were the 2026-11-25 burst. A

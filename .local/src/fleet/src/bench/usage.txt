@@ -40,7 +40,9 @@ the prediction once it does. Model-free; the shepherd only reads it.
                                recorded confidence, its measure died, or a rule's text left its source,
                                a rule row has no enforced_by that resolves (test:, hook:, ci: or review), the review rows outgrow
                                RULES_PROSE_BASELINE (or sit under it), a global-file row applies to fewer than 2 repos or names no `applies`, a repo
-                               row restates a global one (`layer`), or a lesson found twice names no enforced_by check;
+                               row restates a global one (`layer`), or a lesson found twice names no enforced_by check,
+                               or a clause that left the register is still in its source and unsettled: open in the RULES_DROPPED ledger, or a
+                               review row of RULES_BASE_REGISTER (a PR's base; empty for none) gone with no ledger line; a source not here is named on stderr and skipped;
                                --scenarios lists the hard scenarios a context trim must keep, 1 when any is stale;
                                --gates lists the gate markers (# gate: <id>) with no register row, a hook that denies with none, and a refusal
                                a diff against BASE (default origin/main) added with none: 1 when any; --check fails a gate row with no valid
