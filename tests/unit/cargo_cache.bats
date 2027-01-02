@@ -236,6 +236,24 @@ SH
   assert_equal "$(cat "$STUB/ws/a/notes")" binary
 }
 
+@test "each layer a save stores gives its second try back (ar-13583)" {
+  flaky_registry
+  export FAIL CACHE_PATHS=$'a/notes\na/more'
+  mkdir -p "$STUB/ws/a"
+  echo 1 >"$STUB/ws/a/notes"
+  echo 2 >"$STUB/ws/a/more"
+  # Calls: 1 and 2 the config, 3 the first layer's POST and 4 again, 5 its PUT, 6 the second's POST and 7 again.
+  FAIL='3 6' run "$SUBJECT" save
+  assert_success
+  assert_equal "$(grep -c 'trying once more' <<<"$output")" 2
+  # Negative control: two resets inside one layer, its POST (5, again 6) and its PUT (7), fail the save.
+  rm -f "$STUB/calls"
+  FAIL='5 7' run "$SUBJECT" save
+  assert_failure 1
+  assert_equal "$(grep -c 'trying once more' <<<"$output")" 1
+  assert_equal "$(cat "$STUB/calls")" 7
+}
+
 # storing_registry: a curl on PATH that is a registry keeping each blob and manifest it is sent. $STUB/got lists the blobs fetched.
 storing_registry() {
   export STUB="$BATS_TEST_TMPDIR" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out" REGISTRY=registry:1 PASSWORD=x KEY=k RESTORE_KEYS=

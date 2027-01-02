@@ -26,7 +26,8 @@
 # registry's retention, per repo (home-config apps/ci-registry/README.md).
 # A restore or lookup that cannot reach the registry, or a layer whose digest does not match, is a
 # miss with a warning: the job compiles cold, as on any cache miss. A failed save fails the step.
-# One request a run is tried again, when its answer was transient (twice): a job that needs a handed-over
+# One request a run is tried again, when its answer was transient (twice), and a save gets that try back with each
+# layer it stores, since it sends two requests a layer (ar-13583): a job that needs a handed-over
 # binary has no cold path, so one reset connection must not fail it (ar-11057). Every try ends within 30 s
 # of a stall, but nothing bounds the unpack: only a restore with RESTORE_SECS is sure to end inside a 1-minute
 # step limit. This is the one home of the fleet fronts' times; the workflows cite it.
@@ -98,9 +99,9 @@ auth() {
 }
 reg() { curl -q -fsS --connect-timeout 10 -K <(auth) "$@"; }
 
-# twice <cmd...>: run it with its stderr in $tmp/err, and once more, once a run, when that names a transient
+# twice <cmd...>: run it with its stderr in $tmp/err, and once more, when that names a transient
 # answer: a timeout or stall (curl 28), a connection cut short (18, 52, 55, 56) or a 5xx (ci.md, Red
-# handling 4). The warning goes to fd 3, the script's own stdout, since callers capture the rest.
+# handling 4). Once a run; add_layer gives the try back. The warning goes to fd 3, the script's own stdout, since callers capture the rest.
 TRANSIENT='curl: \((18|28|52|55|56)\)|returned error: 5[0-9][0-9]|^HTTP 5[0-9][0-9]'
 exec 3>&1
 last_err() { tail -n 1 "$tmp/err"; }
@@ -218,6 +219,7 @@ add_layer() {
   size=$(stat -c %s "$tmp/layer.tgz")
   total=$((total + size))
   twice upload "$tmp/layer.tgz" "$digest" || return 1
+  rm -f "$tmp/retried"
   jq -n --arg d "$digest" --argjson s "$size" --arg t "$title" '
     {mediaType: "application/vnd.oci.image.layer.v1.tar+gzip", digest: $d, size: $s}
     + if $t == "" then {} else {annotations: {"org.opencontainers.image.title": $t}} end' >>"$tmp/layers"
