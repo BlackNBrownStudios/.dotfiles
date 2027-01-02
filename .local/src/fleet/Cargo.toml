@@ -59,6 +59,16 @@ path = "src/bin/termux-lease.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "phone-bins"
+path = "src/bin/phone-bins.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "phone-setup"
+path = "src/bin/phone-setup.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "ask-local"
 path = "src/bin/ask-local.rs"
 required-features = ["front"]
@@ -226,6 +236,11 @@ required-features = ["front"]
 [[bin]]
 name = "hub-figure"
 path = "src/bin/hub-figure.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-web-record"
+path = "src/bin/agent-web-record.rs"
 required-features = ["front"]
 
 [[bin]]
@@ -399,6 +414,11 @@ required-features = ["front"]
 [[bin]]
 name = "machine-mode"
 path = "src/bin/machine-mode.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-host-run"
+path = "src/bin/fleet-host-run.rs"
 required-features = ["front"]
 
 [[bin]]

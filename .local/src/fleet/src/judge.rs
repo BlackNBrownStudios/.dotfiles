@@ -81,6 +81,14 @@ pub fn conf(key: &str, default: &str) -> String {
     conf_from(key, default, &var, &agent_core::session::home())
 }
 
+/// The ask policy `work_level` rates by: ask-judge.conf's PROMPT, else the one beside the tools in `bin`.
+pub fn policy(bin: &str) -> String {
+    conf(
+        "PROMPT",
+        &format!("{bin}/../../.config/agent-ask/policy.md"),
+    )
+}
+
 /// [`conf`] with the environment read through `var` and `home` as HOME, so a test can give it the
 /// lander's environment (ar-11556).
 fn conf_from(
@@ -364,8 +372,9 @@ fn called(v: &Value) -> bool {
 
 /// Every verdict that names its call: {agent, subject, project, value, rule, reason, level, judge_call,
 /// at}. The level is the ask's judge_level, or the dispatch verdict's tier ("tier 2"), empty when none
-/// was recorded.
-pub fn verdicts(asks: &Path, verdicts: &Path) -> Vec<Value> {
+/// was recorded. Err when the dispatch verdicts do not read.
+pub fn verdicts(asks: &Path, verdicts: &Path) -> Result<Vec<Value>, String> {
+    let text = crate::dispatch_conf::verdicts_read(verdicts)?;
     let empty = Value::Str(String::new());
     let s = |x: String| Value::Str(x);
     let mut out: Vec<Value> = ask_docs(asks)
@@ -386,7 +395,6 @@ pub fn verdicts(asks: &Path, verdicts: &Path) -> Vec<Value> {
             ])
         })
         .collect();
-    let text = std::fs::read_to_string(verdicts).unwrap_or_default();
     out.extend(json::values(&text).iter().filter(|v| called(v)).map(|v| {
         let tier = v.or("tier", &empty);
         let level = if tier == &empty {
@@ -414,7 +422,7 @@ pub fn verdicts(asks: &Path, verdicts: &Path) -> Vec<Value> {
             ("at", v.at("at").clone()),
         ])
     }));
-    out
+    Ok(out)
 }
 
 /// Each call id's session id, the last line of an id winning; a call with none, and a torn line, is left out.
@@ -736,7 +744,10 @@ mod tests {
         assert_eq!(docs[1].at("judge_call").text(), "c1");
         let vf = d.join("verdicts.jsonl");
         std::fs::write(&vf, "{\"project\":\"q\",\"owner\":\"agent\",\"key\":\"k\",\"verdict\":\"go\",\"tier\":2,\"judge_call\":\"c3\",\"at\":\"2026-12-07T21:00:06Z\"}\n{\"judge_call\":\"\"}\n").unwrap();
-        let vs = verdicts(&d, &vf);
+        // one that does not read is an Err, never the asks' verdicts alone
+        std::fs::create_dir(d.join("torn.jsonl")).unwrap();
+        assert!(verdicts(&d, &d.join("torn.jsonl")).is_err());
+        let vs = verdicts(&d, &vf).unwrap();
         assert_eq!(vs.len(), 2);
         assert_eq!(
             vs[0].to_json(),

@@ -6,6 +6,7 @@ pub mod acct;
 pub mod agent_agy;
 pub mod agent_codex;
 pub mod agent_web;
+pub mod agent_web_record;
 pub mod agentctl;
 pub mod ancestry;
 pub mod ask;
@@ -56,6 +57,7 @@ pub mod judge;
 pub mod judge_eval;
 pub mod kept;
 pub mod kinds;
+pub mod kubeconfig;
 pub mod land;
 pub mod lane_runs;
 pub mod layout_check;
@@ -74,6 +76,7 @@ pub mod outcome_rows;
 pub mod outcomes;
 pub mod pane_guard;
 pub mod panel;
+pub mod phone;
 pub mod planlinks;
 pub mod planphase;
 pub mod planrules;
@@ -135,19 +138,22 @@ pub mod triage_files;
 pub mod usage;
 pub mod version_notes;
 pub mod voice;
+pub mod wake_signal;
 pub mod wave_roll;
 pub mod web_check;
 pub mod wind_down;
+pub mod worker_rows;
 pub mod wt;
 
 /// How long a job's GitHub reads may wait out a rate limit (`GH_APP_WAIT_UNTIL`, .local/bin/gh): a spent budget
 /// resets within the hour, so one hour covers any back-off. day-log's nightly reads and every deploy-step step use it.
 pub const GH_WAIT_S: i64 = 3600; // mechanism: GitHub's budget window
 
-/// The bash `die` of a front: TOOL's message on stderr, exit 2 (a usage or config error).
-pub(crate) fn die(tool: &str, msg: &str) -> i32 {
+/// The bash `die` of a front: TOOL's message on stderr, then the exit code the caller returns (2 is a usage or
+/// config error).
+pub(crate) fn die(tool: &str, code: i32, msg: &str) -> i32 {
     eprintln!("{tool}: {msg}");
-    2
+    code
 }
 
 /// The project registry, None when it cannot be read.

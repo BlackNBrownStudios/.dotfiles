@@ -129,9 +129,9 @@ fn add(text: &str, detail: &str, reason: &str, cause: &str) -> Result<String, i3
     if !reason.is_empty() {
         args.extend(["--why", reason]);
     }
-    args.extend(["--origin", WRITER]);
+    // the origin only with a cause: notes refuses a vouched machine origin that names none
     if !cause.is_empty() {
-        args.extend(["--cause", cause]);
+        args.extend(["--origin", WRITER, "--cause", cause]);
     }
     let caller = std::env::var("AGENTCTL_NAME").unwrap_or_default();
     let name = if cause.is_empty() {

@@ -766,15 +766,15 @@ pub(super) fn unclose(line: &str, stamp: &str) -> String {
 
 /// [`unclose`] stamped with this second.
 fn unclose_now(line: &str) -> String {
-    unclose(line, &reopened_token(chrono::Utc::now()))
+    unclose(line, &reopened_token(agent_core::now()))
 }
 
 /// The marker token a reopen stamps: when, to the UTC second. The row carries it in the shared
 /// store, so a host that did not reopen it can tell a reopen from a close a landing lost: the
 /// `reopened` event is only in the record of the host that wrote it (fleet-bench
 /// merged_open_rows).
-pub(crate) fn reopened_token(at: chrono::DateTime<chrono::Utc>) -> String {
-    format!("reopened:{}", at.format("%Y-%m-%dT%H:%M:%SZ"))
+pub(crate) fn reopened_token(at: i64) -> String {
+    format!("reopened:{}", fleet_base::clock::utc_z(at))
 }
 
 /// The marker token `done` stamps beside the proof: the day the row closed, what a project's

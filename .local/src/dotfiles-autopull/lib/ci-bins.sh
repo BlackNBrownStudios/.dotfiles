@@ -110,12 +110,14 @@ ci_fetch() {
 }
 
 # ci_download <owner/repo> <run id> <artifact> -> ci_fetch's download, under its lock: the artifact in CI_BINS_DIR, and
-# only the build used last kept beside it. A `.new` found here is what a killed download left.
+# only the build used last kept beside it. A `.new` found here is what a killed download left,
+# gh's zip included: gh writes it to TMPDIR and a kill leaves it there. In /tmp, 29 timed-out downloads filled ctl-hel1's
+# 1.5G tmpfs, and then none could finish (2027-01-01, ar-13492).
 ci_download() {
   local new="$CI_BINS_DIR.new" old
-  rm -rf "$BUILD_DIR/ci"/*.new
+  rm -rf "$BUILD_DIR/ci"/*.new && mkdir -p "$new"
   # A stalled download holds the pass lock. measured: 80 s for 157 MB on the workstation, 2026-12-30.
-  if ! ci_gh timeout 300 gh run download "$2" -R "$1" -n "$3" -D "$new"; then
+  if ! TMPDIR="$new" ci_gh timeout 300 gh run download "$2" -R "$1" -n "$3" -D "$new"; then
     rm -rf "$new"
     CI_BINS_WHY="run $2's build did not download, $CI_GH_WHY"
     return 1
