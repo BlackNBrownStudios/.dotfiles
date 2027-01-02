@@ -105,11 +105,11 @@ fn no_stop_step_calls_a_model() {
     }
 }
 
-/// How a program here starts a model; a bare `"claude"` is also an agent's name in a row.
-const LAUNCHES: [&str; 5] = [
+/// How a program here starts a model; a bare `"claude"` is also an agent's name in a row. A shell line that starts one
+/// is the launch scan's (`fleet-bench ledger --unlisted`).
+const LAUNCHES: [&str; 4] = [
     "new(\"claude\"",
     "\"claude\", ",
-    "\"claude -p",
     "\"agentctl-run",
     "ask-local",
 ];
