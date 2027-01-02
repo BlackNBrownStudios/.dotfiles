@@ -676,6 +676,31 @@ pub(crate) fn sentinel_state() -> PathBuf {
     }
 }
 
+/// Progs where triage routes no watch and the loop quarantines none.
+#[cfg(test)]
+pub(crate) struct NoRoutes;
+
+#[cfg(test)]
+impl Progs for NoRoutes {
+    fn on_path(&self, _: &str) -> bool {
+        true
+    }
+    fn run(&self, _: &str, _: &[&str], _: bool) -> (i32, String) {
+        (1, String::new())
+    }
+    fn failed_units(&self) -> Option<String> {
+        None
+    }
+}
+
+/// ITEM is a red watch item whose close its own watch still holds ([`watch_close_held`]): it waits on that reading, not
+/// on a landing.
+pub(crate) fn red_held(p: &dyn Progs, st: &Path, item: &Value) -> bool {
+    json_watch(item)
+        .filter(|w| !w.is_empty())
+        .is_some_and(|w| watch_close_held(p, st, &w, json_errored(item), ""))
+}
+
 /// watch_close_held: true while watch `w` would refuse its red item's close: its state reads TRIP or ERROR (a probe
 /// that errors refuses it too; only ERROR for an `errored` item, whose probe reading again clears it), from a run at or after `epoch` when one is given, and triage routes it to neither
 /// `alert` nor `owned:` and no owner holds it in quarantine. A trip older than `epoch` is the one a fix already
