@@ -27,7 +27,7 @@
 //! the red began clears, one a line, and exits 1; with none it exits 0, and 2 when the
 //! ledger cannot be read (`hub_core::red_main`). `--tip` (`origin/main`) lets git in the checkout it
 //! runs in say which test files the base deleted or renamed since a red's base sha. agent-land asks
-//! it before a merge-queue enqueue.
+//! it before a merge-queue enqueue, and dispatch until the base a landing found red is green.
 //!
 //! `main-green` answers whether each test file named passes on the base's own runs since its red was
 //! filed, some time from `--from` (`--by` when not given) to `--by`: it prints the runs that say so and
@@ -143,10 +143,9 @@ impl ScoreArgs {
 
 /// A `YYYY-MM-DD` as the unix second its day starts, UTC.
 fn day(s: &str) -> Result<i64, String> {
-    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
-        .ok()
-        .and_then(|d| d.and_hms_opt(0, 0, 0))
-        .map(|t| t.and_utc().timestamp())
+    use agent_core::day;
+    day::parse(s)
+        .map(|d| day::between(day::EPOCH, d) * 86_400)
         .ok_or(format!("{s}: not a day (YYYY-MM-DD)"))
 }
 

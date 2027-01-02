@@ -35,9 +35,9 @@ pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> 
     let Some(mut h) = h else {
         return keep_ours(ctx, theirs, path, "");
     };
-    let Some(d) = ctx.scratch(true) else { return 1 };
+    let Some(d) = ctx.scratch() else { return 1 };
     let rest = |n: &str, s: &str| {
-        let p = d.0.join(n);
+        let p = d.join(n);
         std::fs::write(&p, rest_of(s)).ok().map(|_| p)
     };
     let (Some(r1), Some(r2), Some(r3)) = (rest("b", &bs), rest("o", &os), rest("t", &ts)) else {
@@ -355,7 +355,9 @@ fn key_line(
     won: &mut Vec<String>,
 ) -> Option<String> {
     let (bv, ov, tv) = (s.val(1, k), s.val(2, k), s.val(3, k));
-    let union = (k == "landed_by" || k == "sessions") && ov.is_some() && tv.is_some();
+    let union = ov
+        .zip(tv)
+        .filter(|_| (k == "landed_by" || k == "sessions") && (!p.picked || !p.by.is_empty()));
     if pair && (k == "pr" || k == "merged") {
         let other = 5 - p.side;
         if s.moved(other, k) && lacks(s, k, other, p.side) && (!p.picked || k == "merged") {
@@ -366,9 +368,9 @@ fn key_line(
         ov.map(str::to_string)
     } else if ov == bv {
         tv.map(str::to_string)
-    } else if (!p.picked || !p.by.is_empty()) && union {
+    } else if let Some((ours, theirs)) = union {
         acc.un += &format!(" {k}:");
-        Some(union_line(k, ov, tv))
+        Some(union_line(k, [ours, theirs]))
     } else if p.picked {
         if !p.by.is_empty() {
             acc.took += &format!(" {k}:");
@@ -383,12 +385,12 @@ fn key_line(
 }
 
 /// Both sides' entries of list key `k`, this side's first, each once.
-fn union_line(k: &str, ov: Option<&str>, tv: Option<&str>) -> String {
+fn union_line(k: &str, sides: [&str; 2]) -> String {
     let mut all: Vec<&str> = Vec::new();
-    for x in [ov, tv]
-        .into_iter()
-        .flat_map(|l| l.unwrap().split_once(':').unwrap().1.split_whitespace())
-    {
+    for x in sides.into_iter().flat_map(|l| {
+        let (_, v) = l.split_once(':').expect("an item line is <key>: <value>");
+        v.split_whitespace()
+    }) {
         if !all.contains(&x) {
             all.push(x);
         }
@@ -594,21 +596,16 @@ mod tests {
         assert_eq!(close_rank("ok\nok"), 0);
     }
 
-    fn repo() -> (super::super::Scratch, Ctx) {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let d = std::env::temp_dir().join(format!("merge-item-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        agent_core::git_fixture::git(&d, &["init", "-q"]);
+    fn repo() -> (fleet_base::test_util::Scratch, Ctx) {
+        let d = fleet_base::test_util::Scratch::new("merge-item");
+        agent_core::git_fixture::git(&*d, &["init", "-q"]);
         let ctx = Ctx {
-            store: d.clone(),
+            store: d.to_path_buf(),
             sync_dir: d.join(".sync"),
             host: "h".into(),
             name: "agent".into(),
         };
-        (super::super::Scratch(d), ctx)
+        (d, ctx)
     }
 
     fn run(ctx: &Ctx, b: &str, o: &str, t: &str, path: &str) -> (i32, String, String) {

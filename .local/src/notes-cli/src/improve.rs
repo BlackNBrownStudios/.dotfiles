@@ -8,7 +8,7 @@
 //! ([`IMPROVEMENTS`]) and refuses any other name ([`append`]), so no agent path can write it.
 //! Promoting a line to work stays `notes ptask <project> --owner agent add`, which leaves the line in
 //! place; `--close "<text>" --proof <ref>` ([`close`]) is the one way a line leaves the file, and
-//! past [`CAP`] lines a write closes the oldest one without a human `#want/` tag the same way ([`evict`]),
+//! past [`CAP`] lines a write closes the oldest one the same way ([`evict`]),
 //! sending it to the outbox first when the gate calls it board work.
 
 use crate::admission;
@@ -17,6 +17,7 @@ use crate::ingest::{self, Event};
 use crate::md;
 use crate::projects;
 use agent_core::cli::Logger;
+use agent_core::day;
 use anyhow::{bail, Context, Result};
 use std::fs;
 use std::io::Write;
@@ -470,7 +471,9 @@ fn kind_work(text: &str) -> bool {
 /// its admission row, so a line the gate refuses is always kept here (`gate::refusal`). Health work
 /// while `notes-gate-health` is on, a critical `#why/` reason while `notes-gate-why` is
 /// (`gate::evidenced`), or a verify gap while `notes-gate-verify-gap` is
-/// (`gate::verify_gap_of` on `text` or its session `line`, read before [`one_line`] drops `#from/`).
+/// (`gate::verify_gap_of` on `text` or its session `line`, read before [`one_line`] drops `#from/`),
+/// or a row held on an ask while `notes-gate-ask` is (`gate::waits_on_ask`): shelved, the answer
+/// releases nothing.
 /// A verify gap shelved leaves its epic landed with its verify spent. A line carrying the
 /// person's want (`gate::carried_want`, while `notes-gate-want` is on) is their ask, which the gate
 /// never refuses: shelved here it would sit unread though the human asked for it. CI, test, build,
@@ -488,6 +491,12 @@ fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Result<Option<&'st
         .any(|t| crate::gate::verify_gap_of(p, t, text))
     {
         return Ok(Some("a gap a verify pass found in its epic"));
+    }
+    // So does a row held on an ask.
+    for t in std::iter::once(text).chain(line) {
+        if crate::gate::waits_on_ask(t)? {
+            return Ok(Some("it waits on the answer to its #ask/"));
+        }
     }
     if kind_work(text) {
         return Ok(None);
@@ -555,7 +564,7 @@ fn save(
     }
     let text = one_line(text);
     let dir = projects::project_dir(p, project)?;
-    let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let day = day::text(day::today());
     let _lock = md::lock_file(&p.state_dir.join("improvements.lock"))?;
     let added = append(&dir, project, IMPROVEMENTS, &text, &day)?;
     // A repeat (a retry after a failed removal) is no second improvement in the record.
@@ -713,15 +722,6 @@ fn remove_line(
 /// cap, no age limit.
 // limit(size): bounds one file a person reads; no work waits on it
 const CAP: usize = 100;
-/// Does `line` carry the person's own want (`#want/<channel>`, a human channel)? The cap never
-/// closes one. [`board_work`] refuses a new one, so only lines kept before it did carry it.
-fn human_want(line: &str) -> bool {
-    md::find_hashtags(line)
-        .iter()
-        .filter_map(|t| t.strip_prefix("want/"))
-        .any(|w| projects::want_channel(w).is_ok_and(projects::human_channel))
-}
-
 /// The words of an evicted line as the outbox takes them: no marker comment, no tag only notes
 /// writes (`#origin/`, `#want/`), which would pass triage's gate as a vouched writer's, and no
 /// stale route ([`one_line`]).
@@ -734,12 +734,11 @@ fn follow_up_words(text: &str) -> String {
 /// The proof an eviction is logged with.
 const EVICTED: &str = "note:evicted at cap";
 
-/// While `path` holds more than [`CAP`] lines, close its oldest line that is no [`human_want`]
-/// through [`remove_line`]. Lines are appended in order, so the first is the oldest and the last
-/// is the one just written, which is never evicted: when every older line is kept, the file stays
-/// over the cap. A line [`board_work`] or [`names_plan`] refuses (written before its gate, or by
-/// hand) is work, not a nicety: it goes to the outbox as an agent follow-up first, so a failed
-/// second write leaves it in both places, never in neither. The caller holds the
+/// While `path` holds more than [`CAP`] lines, close its oldest line through [`remove_line`].
+/// Lines are appended in order, so the first is the oldest and the last is the one just written,
+/// which is never evicted. A line [`board_work`] or [`names_plan`] refuses (written before its
+/// gate, or by hand) is work, not a nicety: it goes to the outbox as an agent follow-up first,
+/// so a failed second write leaves it in both places, never in neither. The caller holds the
 /// improvements lock.
 fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
     loop {
@@ -753,13 +752,8 @@ fn evict(p: &Profile, log: &Logger, project: &str, path: &Path) -> Result<()> {
         if lines.len() <= CAP {
             return Ok(());
         }
-        // The last line is the one just written: it is never its own eviction.
-        let Some(&(i, l)) = lines[..lines.len() - 1]
-            .iter()
-            .find(|(_, l)| !human_want(l))
-        else {
-            return Ok(());
-        };
+        // More than CAP lines, so the first is never the one just written.
+        let (i, l) = lines[0];
         let text = strip_stamp(&l[2..]);
         let work = if names_plan(text) {
             Some("it names a plan file")

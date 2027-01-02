@@ -30,7 +30,8 @@ pub struct Intake<'a> {
 /// Twin refusals (exit 3) come first; a self-filing writer's or triage's epic names a system, and
 /// a row like one a live queue item holds is reported as `overlaps <slug>`, never refused.
 /// One row type never reaches a sheet from those writers: a human-lane `decide(` row is an ask
-/// ([`decision`]), posted by `ptask add` before the lock and refused here.
+/// ([`decision`], ar-8192), posted by `ptask add` before the lock and refused here; any other
+/// human-lane row passes the human sheet's door ([`human_door`]) first.
 pub(crate) fn file(
     p: &Profile,
     log: &Logger,
@@ -45,9 +46,7 @@ pub(crate) fn file(
     // First, before a row is routed to the outbox, whose sweep would refuse it after the writer left.
     crate::split_phase::refuse_row_text(typed)?;
     let (text, row_details) = row_line(typed, asked.details)?;
-    if decision::routes_to_ask(lane, writer, text) {
-        bail!("a choice is an ask, never a row (~/.local/src/docs/capabilities.md): `notes ptask add` posts a human-lane `decide(` row with `agent-ask post` before it takes the ptask lock, and this path holds it, so the row is left, not filed");
-    }
+    refuse_off_the_human_sheet(lane, writer, text, &row_details)?;
     let want = asked.want.map(projects::want_channel).transpose()?;
     let proj_dir = projects::project_dir(p, name)?;
     let to = asked.to.map(parse_to).transpose()?;
@@ -85,6 +84,27 @@ pub(crate) fn file(
         return Ok(3);
     }
     propose(p, log, &d, systems, inbox)
+}
+
+/// The human sheet's one door, before the row is routed to the outbox, whose triage would refuse
+/// it after the writer left: a choice is an ask (posted before the lock, so refused here), and any
+/// other typed human-lane row passes [`human_door`]. An untyped line waits in the sheet's Inbox,
+/// where triage files it through the same door.
+fn refuse_off_the_human_sheet(
+    lane: Lane,
+    writer: &Writer,
+    text: &str,
+    details: &[String],
+) -> Result<()> {
+    if decision::routes_to_ask(lane, writer, text) {
+        bail!("a choice is an ask, never a row (~/.local/src/docs/capabilities.md): `notes ptask add` posts a human-lane `decide(` row with `agent-ask post` before it takes the ptask lock, and this path holds it, so the row is left, not filed");
+    }
+    if lane == Lane::Human && projects::is_typed(text) {
+        if let Some(why) = human_door(writer, text, details)? {
+            bail!("{why}");
+        }
+    }
+    Ok(())
 }
 
 /// The row line of `typed` and the details it files with: a stamped row's text is its first line
@@ -273,8 +293,8 @@ fn board_or_nothing(p: &Profile, d: &Draft, row: &str, inbox: bool) -> Result<Op
         .file_name()
         .map_or(d.row.name.into(), |n| n.to_string_lossy());
     // The kind check first, as triage would meet the line (filing.rs followup_refusal): a carried
-    // origin and shepherd's shared-red row skip it, and a pass lifts both checks.
-    if writer.files_shared_red(row) {
+    // origin and a runner's own row skip it, and a pass lifts both checks.
+    if writer.files_runner_row(row) {
         return Ok(None);
     }
     let carried = writer.carried() && crate::admission::exempt(crate::admission::GATE_HAND_TOOL);

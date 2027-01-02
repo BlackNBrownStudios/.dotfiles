@@ -4,7 +4,7 @@
 
 use super::fleet::{busy_line, cap_line, cap_probe, cap_target, lines};
 use super::gate::{parse_runs, Gate};
-use super::gh::{budget, callers, callers_report, wf_bucket};
+use super::gh::{budget, callers, callers_report};
 use super::rows::{blocked_pick, classify, d_threads, pane_of, pick, tmux_env, Pick};
 use super::textfile::{body, gate_lines, run_units, write, Facts};
 use super::*;
@@ -768,18 +768,18 @@ fn textfile_ledger_counts_the_hour_ended() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
-/// A Script whose gh answers rate_limit with core `rem` and `reset`, and the workflows probe with
-/// `wf` when given (else it fails), at clock `t`, with the calls in `dir`.
-fn gh_script(t: i64, dir: &Path, rem: i64, reset: i64, wf: Option<(i64, i64)>) -> Script {
+/// A Script whose gh answers a repo read with headers that say `left` and `reset`, at clock `t`, with the calls in
+/// `dir`. rate_limit says 4362, as it did on 2026-12-31 while the headers said 1392 (ar-13294).
+fn gh_script(t: i64, dir: &Path, left: i64, reset: i64) -> Script {
     let s = Script::new();
     s.clock(t)
         .env("GH_CALLS_DIR", dir.to_str().unwrap())
-        .env("FLEET_GH_PROBE_TTL_S", "0");
-    s.ok("rate_limit", &format!("{rem} 5000 {reset}"));
-    match wf {
-        Some((r, at)) => s.ok("actions/workflows", &format!("HTTP/2.0 200 OK\r\nX-Ratelimit-Remaining: {r}\r\nX-Ratelimit-Reset: {at}\r\n\r\n{{}}\n")),
-        None => s.on("actions/workflows", 1, "", ""),
-    };
+        .env("GH_REAL", "/x/gh")
+        .env("GH_BUDGET_STALE_S", "0")
+        .env("GH_BUDGET_RESERVE", "1000");
+    // no account home known, so the wrapper's sandboxed-HOME check passes
+    s.ok("id -un", "").ok("getent", "").ok("rate_limit", "4362");
+    s.ok("api -i repos/", &format!("HTTP/2.0 200 OK\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: {left}\r\nX-Ratelimit-Reset: {reset}\r\nX-Ratelimit-Resource: core\r\n\r\n{{}}\n"));
     s
 }
 
@@ -788,37 +788,29 @@ fn gh_budget_line() {
     let (t, d) = (2_000_000_000, scratch("ghb"));
     let calls = format!("{t}\tuser\t0\tsuite.sh\t-\trun\n").repeat(3);
     std::fs::write(d.join(format!("{}.tsv", local_day(t))), calls).unwrap();
-    let line = |rem: i64, reset: i64, wf: Option<(i64, i64)>| {
-        let _s = gh_script(t, &d, rem, reset, wf);
+    let line = |left: i64, reset: i64| {
+        let _s = gh_script(t, &d, left, reset);
         budget()
     };
+    let at = local_clock(t + 3000);
     assert_eq!(
-        line(4200, t + 3000, Some((4500, t + 2000))),
-        format!(
-            "github: 4200/5000 REST calls left, resets {}",
-            local_clock(t + 3000)
-        )
+        line(1392, t + 3000),
+        format!("github: 1392/5000 REST calls left, resets {at}")
     );
-    assert!(line(300, t + 3000, Some((4500, t + 2000)))
-        .ends_with(", LOW; last 10 min on the user token: suite.sh x3"));
-    assert!(!line(300, t + 300, Some((4500, t + 2000))).contains("LOW")); // the reset is minutes away
-                                                                          // 2026-10-29: rate_limit read 2,964 left while every actions/workflows call was refused
-    let want = format!("github: 0/5000 REST calls left (actions/workflows), resets {}, LOW; last 10 min on the user token: suite.sh x3", local_clock(t + 2000));
-    assert_eq!(line(2964, t + 3000, Some((0, t + 2000))), want);
-    assert_eq!(
-        line(2964, t + 3000, None),
-        format!(
-            "github: 2964/5000 REST calls left, resets {}",
-            local_clock(t + 3000)
-        )
-    );
-    let s = Script::new();
-    s.on("gh", 1, "", "");
-    assert_eq!(budget(), "github: rate limit unreadable");
-    drop(s);
-    let s = gh_script(t, &d, 100, t + 3000, None);
+    assert!(line(300, t + 3000).ends_with(", LOW; last 10 min on the user token: suite.sh x3"));
+    assert!(!line(300, t + 300).contains("LOW")); // the reset is minutes away
+    let s = gh_script(t, &d, 100, t + 3000);
     s.env("GH_BUDGET_RESERVE", "x");
     assert!(budget().ends_with(", GH_BUDGET_RESERVE not a number so never LOW"));
+    drop(s);
+    let s = Script::new();
+    s.clock(t + 60)
+        .env("GH_CALLS_DIR", d.to_str().unwrap())
+        .env("GH_REAL", "/x/gh");
+    s.ok("id -un", "")
+        .ok("getent", "")
+        .on("api -i repos/", 1, "", "");
+    assert_eq!(budget(), "github: rate limit unreadable");
     drop(s);
     std::fs::remove_dir_all(&d).unwrap();
 }
@@ -877,32 +869,6 @@ fn gh_callers_report_by_caller_and_grant() {
         callers_report(&d, 0),
         format!("no gh call log in {}\n", d.display())
     );
-}
-
-#[test]
-fn gh_workflow_bucket_is_cached_for_its_ttl() {
-    let (t, d) = (2_000_000_000, scratch("ghw"));
-    let s = gh_script(t, &d, 4200, t + 3000, Some((3000, t + 2000)));
-    s.env("FLEET_GH_PROBE_TTL_S", "300")
-        .env("FLEET_GH_PROBE_REPO", "o/r");
-    (0..3).for_each(|_| assert_eq!(wf_bucket(&d), Some((3000, t + 2000))));
-    assert_eq!(s.count("actions/workflows"), 1);
-    let f = d.join("actions-budget");
-    // older than the TTL, a reset passed, another repo's, a corrupt line: each read again
-    let stale = [
-        format!("o/r {} 3000 {}", t - 301, t + 2000),
-        format!("o/r {t} 3000 {}", t - 1),
-        format!("other/repo {t} 3000 {}", t + 2000),
-        format!("o/r abc 3000 {}", t + 2000),
-    ];
-    for (i, line) in stale.iter().enumerate() {
-        std::fs::write(&f, format!("{line}\n")).unwrap();
-        assert_eq!(wf_bucket(&d).map(|b| b.0), Some(3000));
-        assert_eq!(s.count("actions/workflows"), i + 2, "{line}");
-    }
-    wf_bucket(&d);
-    assert_eq!(s.count("actions/workflows"), 5);
-    std::fs::remove_dir_all(&d).unwrap();
 }
 
 fn busy(rows: &[(&str, &str)], ci: &[&str]) -> (String, bool) {

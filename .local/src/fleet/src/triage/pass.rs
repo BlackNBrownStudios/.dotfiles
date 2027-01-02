@@ -15,6 +15,7 @@ use fleet_base::call::{put, say};
 use fleet_base::json::Value;
 use std::collections::HashSet;
 use std::path::Path;
+use std::time::Instant;
 
 const TRIAGE_USAGE: &str = "usage: fleet-triage triage [--dry-run|--causes|--coverage|--route <key>...|--backs <cause> <before epoch> [<watch> | <alert key>]]";
 const BACKS_USAGE: &str =
@@ -130,10 +131,60 @@ fn coverage() -> i32 {
     1
 }
 
+/// What a pass does with its rows, the two flags named so a call cannot swap them.
+struct Mode {
+    dry: bool,
+    causes: bool,
+}
+
+/// Where a pass's time goes (ar-13231): each step's seconds, said as `triage: timing ...` when a real pass
+/// (`arm`ed) ends by any exit, so dispatch's log names the step behind its `triage` line, slow failures too.
+struct Laps {
+    steps: Vec<(&'static str, f64)>,
+    at: Instant,
+    armed: bool,
+}
+
+impl Laps {
+    fn new() -> Self {
+        Self {
+            steps: Vec::new(),
+            at: Instant::now(),
+            armed: false,
+        }
+    }
+
+    /// The step `name` ended now: its seconds since the last lap.
+    fn lap(&mut self, name: &'static str) {
+        self.steps.push((name, self.at.elapsed().as_secs_f64()));
+        self.at = Instant::now();
+    }
+
+    /// A pass that files says its timing when this drops.
+    fn arm(&mut self) {
+        self.armed = true;
+    }
+}
+
+impl Drop for Laps {
+    fn drop(&mut self) {
+        if self.armed {
+            self.lap("end");
+            let steps: Vec<String> = self
+                .steps
+                .iter()
+                .map(|(n, s)| format!("{n} {s:.1}s"))
+                .collect();
+            say(WRITER, &format!("triage: timing {}", steps.join(", ")));
+        }
+    }
+}
+
 /// one pass. The board is read only when retire will run (not for --causes), and before
 /// the queue: a row dispatch starts between the two reads then shows its item, so family::in_hand never
 /// reads a just-started row as one no item holds.
 fn run(dry: bool, causes: bool) -> i32 {
+    let mut laps = Laps::new();
     let mut p = match Pass::read(None) {
         Ok(p) => p,
         Err(e) => {
@@ -142,10 +193,12 @@ fn run(dry: bool, causes: bool) -> i32 {
         }
     };
     let gone = promote_run::reset_gone(dry);
+    laps.lap("reset");
     let mut s = Snap::new(0);
     if !causes && Path::new(&p.set.watch_state).is_dir() {
         read_board(&p.set.board, dry, &mut s);
     }
+    laps.lap("board");
     s.t = native::now();
     let t = s.t;
     match reds::queue(t) {
@@ -155,6 +208,7 @@ fn run(dry: bool, causes: bool) -> i32 {
             say(WRITER, &format!("triage: the queue is unreadable: {e}"));
         }
     }
+    laps.lap("queue");
     s.watch = live::watch_reds();
     if let Err(e) = &s.watch {
         say(WRITER, e);
@@ -164,6 +218,7 @@ fn run(dry: bool, causes: bool) -> i32 {
         s.holds = holds;
         s.holds_read = !unread;
     }
+    laps.lap("holds");
     let log = live::log_lines(t, &None).map(|b| {
         let t = String::from_utf8_lossy(&b).into_owned();
         match t.trim_end_matches('\n') {
@@ -174,7 +229,16 @@ fn run(dry: bool, causes: bool) -> i32 {
     let red = live::red_cmd(t);
     s.red_read = red.is_some();
     p.snap = Some(log.clone());
-    act(&mut p, &s, dry, causes, &gone, log.as_deref(), Some(red))
+    laps.lap("log and reds");
+    act(
+        &mut p,
+        &s,
+        Mode { dry, causes },
+        &gone,
+        log.as_deref(),
+        Some(red),
+        &mut laps,
+    )
 }
 
 /// The agent board's rows and the human sheet's, with their group members, into the snapshot.
@@ -357,14 +421,15 @@ fn list_rows(rows: &str) {
 fn act(
     p: &mut Pass,
     s: &Snap,
-    dry: bool,
-    causes: bool,
+    Mode { dry, causes }: Mode,
     gone: &str,
     log: Option<&str>,
     red: live::Snap,
+    laps: &mut Laps,
 ) -> i32 {
     let gone_n = gone.lines().filter(|l| !l.is_empty()).count();
     let (rows, keys) = build_rows(p, s, dry, gone, log, &red);
+    laps.lap("rows");
     if causes {
         print_causes(p, &rows);
         return 0;
@@ -382,7 +447,9 @@ fn act(
         retire::retire(&ctx, s);
         return 0;
     }
+    laps.arm();
     let retired = retire::retire(&ctx, s);
+    laps.lap("retire");
     let mut did = String::new();
     if retired > 0 {
         did += &format!("{retired} recovered rows closed");
@@ -402,14 +469,19 @@ fn act(
         }
         return 0;
     }
-    file(p, s, &rows, &did)
+    file(p, s, &rows, &did, laps)
 }
 
 /// The filing half of a real pass: the agent board's rows, the human sheet's, the twins, the red fixes,
 /// then the one report line.
-fn file(p: &Pass, s: &Snap, rows: &str, did: &str) -> i32 {
+fn file(p: &Pass, s: &Snap, rows: &str, did: &str, laps: &mut Laps) -> i32 {
     let filed = promote_run::filed(p, rows);
-    let members = s.members.clone();
+    laps.lap("filed");
+    let members = format!(
+        "{}{}",
+        s.members,
+        family::joins(&s.board, &s.members, &filed)
+    );
     // A held lock fails this pass's filing (the report says so) but not the human sheet, twins or red
     // fixes after it.
     let state = if filed.is_empty() {
@@ -428,6 +500,7 @@ fn file(p: &Pass, s: &Snap, rows: &str, did: &str) -> i32 {
             Err(_) => return 1,
         }
     };
+    laps.lap("board rows");
     // A failed human sheet fails the pass but not the steps after it; the report says it last, in the
     // pass's one outcome (ar-12814). filed and promote read the Pass this pass already holds, so cannot fail.
     let mut failed = String::new();
@@ -436,12 +509,15 @@ fn file(p: &Pass, s: &Snap, rows: &str, did: &str) -> i32 {
         failed = format!("triage-human failed ({e})");
         0
     });
+    laps.lap("human");
     let filed_keys: String = filed
         .lines()
         .map(|l| format!("{}\n", l.split('\t').next().unwrap_or("")))
         .collect();
     promote_run::twins(p, rows, filed_keys.trim_end_matches('\n'));
+    laps.lap("twins");
     let q = promote_run::promote(p, rows, state.clone(), members);
+    laps.lap("promote");
     let mut extra = String::new();
     if q > 0 {
         extra += &format!("{q} queued as red fixes");

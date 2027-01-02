@@ -29,7 +29,7 @@ Use for "how accurate are the ETAs", "when will agent-N be done", "is work comin
 
 ## Which verb answers what
 
-`fleet-bench --help` is the flag reference for every verb, in the code (`.local/src/fleet-bench/fleet-bench`). This table is the router; the references say how to read the output.
+`fleet-bench --help` is the flag reference for every verb, in the code (`.local/src/fleet/src/bench/usage.txt`). This table is the router; the references say how to read the output.
 
 | Question | Verb | Read |
 |---|---|---|

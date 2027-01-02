@@ -548,9 +548,9 @@ fn land_failed_subs(s: &Step) -> Vec<Sub> {
 /// The item that has sat on a PR longest, by its own PR (the first it names), linked when the ref
 /// names a repo: `oldest .dotfiles#6012, 2.3d`; one that names none is said by its slug,
 /// `oldest ar-1, 5.0d, no PR`. None with no item on a PR.
-fn oldest_pr(q: &Queue, at: chrono::DateTime<chrono::Utc>) -> Option<Sub> {
+fn oldest_pr(q: &Queue, now: i64) -> Option<Sub> {
     let (mins, i) = (q.in_state(State::Review))
-        .filter_map(|i| Some((i.timing(at).in_state?, i)))
+        .filter_map(|i| Some((i.timing(now).in_state?, i)))
         .max_by_key(|(m, _)| *m)?;
     let age = agent_core::fmt::age_min(mins as f64);
     let Some((label, href)) = i.pr_refs().next().and_then(crate::queue::pr_link_of) else {
@@ -1112,16 +1112,15 @@ impl Ctx<'_> {
             });
         }
         let Some(q) = self.listed() else { return };
-        let at_time = chrono::DateTime::from_timestamp(self.now, 0).unwrap_or_default();
         if n.key == "review" {
-            n.subs.extend(oldest_pr(q, at_time));
+            n.subs.extend(oldest_pr(q, self.now));
         }
         let part = match n.key.as_str() {
             // The held part off the same task list as the node's count, one per board row.
             "queued" => (self.stage_counts.as_ref())
                 .and_then(|c| c.get("held"))
                 .map(|&h| (h, "held", false)),
-            "running" => Some((q.stuck_running(at_time) as u64, "stuck", true)),
+            "running" => Some((q.stuck_running(self.now) as u64, "stuck", true)),
             _ => None,
         };
         if let Some((c, word, hot)) = part.filter(|(c, ..)| *c > 0) {

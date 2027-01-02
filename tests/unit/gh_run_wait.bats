@@ -42,8 +42,12 @@ SH
 }
 
 replies() { rm -f "$BATS_TEST_TMPDIR/n" "$BATS_TEST_TMPDIR/sleep.log"; printf '%s\n' "$@" > "$BATS_TEST_TMPDIR/replies"; }
-# gh's own shape: an open run's conclusion is "", not null.
-run_json() { printf '{"status":"%s","conclusion":"%s","url":"https://x/runs/42"}' "$1" "${2:-}"; }
+# The runs API's shape: an open run's conclusion is null.
+run_json() {
+  local conclusion=null
+  [ -z "${2:-}" ] || conclusion="\"$2\""
+  printf '{"status":"%s","conclusion":%s,"html_url":"https://x/runs/42"}' "$1" "$conclusion"
+}
 # Forgejo's runs list filtered to one run number: its status is the result once the run is done.
 fj_json() { printf '{"workflow_runs":[{"id":900,"index_in_repo":42,"status":"%s","html_url":"https://git.example/o/r/actions/runs/42"}],"total_count":1}' "$1"; }
 
@@ -53,7 +57,7 @@ fj_json() { printf '{"workflow_runs":[{"id":900,"index_in_repo":42,"status":"%s"
   assert_success
   assert_output --partial 'Release builds: run 42 success https://x/runs/42'
   assert_equal "$(cat "$BATS_TEST_TMPDIR/sleep.log")" $'60\n60'
-  assert_equal "$(grep -c 'run view 42 ' "$BATS_TEST_TMPDIR/gh.log")" 3
+  assert_equal "$(grep -c 'api repos/{owner}/{repo}/actions/runs/42 ' "$BATS_TEST_TMPDIR/gh.log")" 3
 }
 
 @test "a failed or cancelled run exits 1; skipped exits 0" {
@@ -118,7 +122,7 @@ fj_json() { printf '{"workflow_runs":[{"id":900,"index_in_repo":42,"status":"%s"
   run "$WAIT" --started 42 cut
   assert_success
   assert_output --partial 'cut: run 42 started (in_progress) https://x/runs/42'
-  assert_equal "$(grep -c 'run view 42 ' "$BATS_TEST_TMPDIR/gh.log")" 2
+  assert_equal "$(grep -c 'api repos/{owner}/{repo}/actions/runs/42 ' "$BATS_TEST_TMPDIR/gh.log")" 2
   # A run already done has started too, failed or not: its result is the full wait's to report.
   replies "$(run_json completed failure)"
   run "$WAIT" --started 42
@@ -141,7 +145,7 @@ fj_json() { printf '{"workflow_runs":[{"id":900,"index_in_repo":42,"status":"%s"
 }
 
 # try_json <attempt> <status> [conclusion]: run_json of that attempt.
-try_json() { run_json "$2" "${3:-}" | sed "s/^{/{\"attempt\":$1,/"; }
+try_json() { run_json "$2" "${3:-}" | sed "s/^{/{\"run_attempt\":$1,/"; }
 
 @test "--attempt waits past the old attempt's failure for the new attempt's result (ar-11432, run 51139315297)" {
   replies "$(try_json 1 completed failure)" "$(try_json 2 queued)" "$(try_json 2 completed success)"
@@ -230,7 +234,7 @@ try_json() { run_json "$2" "${3:-}" | sed "s/^{/{\"attempt\":$1,/"; }
   assert_success
   assert_output --partial 'run 42: run 42 success https://git.example/o/r/actions/runs/42'
   assert_equal "$(cat "$BATS_TEST_TMPDIR/sleep.log")" $'60\n60'
-  assert_equal "$(grep -c 'api/v1/repos/o/r/actions/runs?run_number=42&limit=1' "$BATS_TEST_TMPDIR/curl.log")" 3
+  assert_equal "$(grep -c 'api/v1/repos/o/r/actions/runs?run_number=42&limit=1&page=1$' "$BATS_TEST_TMPDIR/curl.log")" 3
   assert [ ! -e "$BATS_TEST_TMPDIR/gh.log" ]
   replies "$(fj_json failure)"
   GH_REPO=git.example/o/r run "$WAIT" 42
@@ -289,12 +293,12 @@ fj_id_json() { printf '{"id":26766,"index_in_repo":389,"status":"%s","html_url":
 }
 
 @test "a HOST/OWNER/REPO on a host SO_FORGEJO_HOSTS does not list is gh's, and no Forgejo token goes there" {
-  replies '{"status":"completed","conclusion":"success","url":"https://github.com/o/r/actions/runs/7"}'
+  replies '{"status":"completed","conclusion":"success","html_url":"https://github.com/o/r/actions/runs/7"}'
   GH_REPO=github.com/o/r run "$WAIT" 7
   assert_success
   assert_output --partial 'run 7 success https://github.com/o/r/actions/runs/7'
   assert [ ! -e "$BATS_TEST_TMPDIR/curl.log" ]
-  grep -q 'run view 7' "$BATS_TEST_TMPDIR/gh.log"
+  grep -q 'actions/runs/7 ' "$BATS_TEST_TMPDIR/gh.log"
 }
 
 @test "with no GH_REPO, a checkout that lands on Forgejo is read there" {

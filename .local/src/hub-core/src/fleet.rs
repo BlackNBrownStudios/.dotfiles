@@ -20,10 +20,9 @@
 //! Every part is a file read, fresh each time (judge-eval takes seconds, so agent-web keeps the read).
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Local, TimeZone};
+use fleet_tools::rotated;
 use serde::Serialize;
 
 use agent_core::conf::{assignments, kv, langfuse_sessions, secret};
@@ -193,45 +192,29 @@ fn read_sessions(paths: &Paths, errors: &mut Vec<String>) -> serde_json::Value {
 }
 
 pub(crate) fn local_minute(t: i64) -> String {
-    Local
-        .timestamp_opt(t, 0)
-        .single()
-        .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
-        .unwrap_or_default()
+    fleet_base::clock::local_minute(t).replace('T', " ")
 }
 
 /// Unix seconds from RFC 3339 (`date -Is`) or agent-ask's `%Y-%m-%dT%H:%M:%S%z` (no colon).
 pub fn ts(s: &str) -> Option<i64> {
-    DateTime::parse_from_rfc3339(s)
-        .or_else(|_| DateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%z"))
-        .ok()
-        .map(|d| d.timestamp())
+    Some(s.parse::<jiff::Timestamp>().ok()?.as_second())
 }
 
-/// The last `max` bytes of a file, from the first whole line, and whether that cut anything.
+/// The last `max` bytes of a file, from the start of a line (`agent_core::files::tail`), and whether that cut anything.
 /// A missing file is empty: a fresh install has no log yet.
 pub(crate) fn tail(p: &Path, max: u64) -> Result<(String, bool), String> {
-    let err = |e: std::io::Error| format!("{}: {e}", p.display());
-    let mut f = match std::fs::File::open(p) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((String::new(), false)),
-        Err(e) => return Err(err(e)),
-    };
-    let len = f.metadata().map_err(err)?.len();
-    let from = len.saturating_sub(max);
-    f.seek(SeekFrom::Start(from)).map_err(err)?;
-    let mut buf = vec![];
-    f.read_to_end(&mut buf).map_err(err)?;
-    let text = String::from_utf8_lossy(&buf).into_owned();
-    if from == 0 {
-        return Ok((text, false));
+    match agent_core::files::tail(p, max) {
+        Ok((text, cut)) => Ok((String::from_utf8_lossy(&text).into_owned(), cut)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((String::new(), false)),
+        Err(e) => Err(format!("{}: {e}", p.display())),
     }
-    Ok((
-        text.split_once('\n')
-            .map(|(_, r)| r.to_string())
-            .unwrap_or_default(),
-        true,
-    ))
+}
+
+/// The call log's lines since `since` and, when they are not all of them, why: a missing log is one reason.
+pub(crate) fn calls_since(log: &Path, since: i64) -> (String, Option<String>) {
+    let (text, why) = rotated::calls(log, since);
+    let gone = || (!log.exists()).then(|| format!("{}: not found", log.display()));
+    (text, why.or_else(gone))
 }
 
 #[cfg(test)]

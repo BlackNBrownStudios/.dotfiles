@@ -230,7 +230,7 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   export FLEET_LEASE_NOW=$((T0 + 20))
   run on a renew
   refute_output --partial "stops its singletons"
-  # fleet_host_run's roster has neither sandbox machine, so the pin's own renews fail and say so.
+  # fleet-host-run's roster has neither sandbox machine, so the pin's own renews fail and say so.
   ready b b
   run human b pin b
   assert_success

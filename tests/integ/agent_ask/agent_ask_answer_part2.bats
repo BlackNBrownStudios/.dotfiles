@@ -282,15 +282,15 @@ load 'common'
     assert_line 'answered_by: human'
   done
   # An option holding a dot stays whole, and a decimal is no card number.
-  id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options '0.5.3=the first tag|0.5.4=the next tag' 'which tag?')"
+  id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --no-recommend knowledge --project demo --options '0.5.3=the first tag|0.5.4=the next tag' 'which tag?')"
   "$AGENT_ASK" settle-session sid-1 answered "ok 0.5.3"
   run "$AGENT_ASK" show "$id"; assert_line 'answer: 0.5.3'
-  id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" 'take the sheet?')"
+  id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --no-recommend knowledge --project demo --options "$opts" 'take the sheet?')"
   "$AGENT_ASK" settle-session sid-1 answered "ok 1.5" >/dev/null
   run "$AGENT_ASK" show "$id"; assert_line 'status: cancelled'; assert_line 'answer: '
   # A number past the last option, and a message naming no option, still cancel as before.
   for msg in "4" "how is the queue"; do
-    id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" 'take the sheet?')"
+    id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --no-recommend knowledge --project demo --options "$opts" 'take the sheet?')"
     "$AGENT_ASK" settle-session sid-1 answered "$msg" >/dev/null
     run "$AGENT_ASK" show "$id"
     assert_line 'status: cancelled'
@@ -302,13 +302,13 @@ load 'common'
 @test "post: one open question per session, not counting an ask a queue item holds" {
   local opts='go=run it now|later=run it later' a b
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
-  a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" 'first?')"
+  a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --no-recommend knowledge --project demo --options "$opts" 'first?')"
   # Negative control: held by nothing, it still refuses a second.
-  run env CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" 'second?'
+  run env CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --no-recommend knowledge --project demo --options "$opts" 'second?'
   assert_failure
   assert_output --partial "already has pending ask $a"
   AQ="$AGENT_ASK_QUEUE_CMD" legacy held "tags: ask:$a=go" --project demo "the next phase" >/dev/null
-  b="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" 'second?')"
+  b="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --no-recommend knowledge --project demo --options "$opts" 'second?')"
   run "$AGENT_ASK" show "$b"
   assert_line 'claude_session: sid-1'
 }
@@ -480,7 +480,7 @@ reopen_codes() {
     assert_line 'status: cancelled'
     assert_line 'answer: '
   done
-  id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" 'drain them?')"
+  id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --no-recommend knowledge --project demo --options "$opts" 'drain them?')"
   "$AGENT_ASK" settle-session sid-1 answered "yes" >/dev/null
   run "$AGENT_ASK" show "$id"
   assert_line 'status: cancelled'

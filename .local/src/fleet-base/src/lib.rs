@@ -1,8 +1,15 @@
 //! What the fleet's Rust tools share that holds no fleet fact: the jq value model, bash's EREs, the
-//! `date` strings, sha1 and sha256, the `store` call parser, signals, Prometheus text, what `systemctl` prints, the terminal's y/N, and the one way
+//! `date` strings, sha1 and sha256 (agent-core's, re-exported), the `store` call parser, signals, Prometheus text, what `systemctl` prints, the terminal's y/N, and the one way
 //! to run a program. A module that names a queue, an ask, an account or a lane belongs above this
 //! crate; it depends on agent-core alone.
 #![warn(unused_crate_dependencies)]
+#![cfg_attr(
+    test,
+    allow(
+        dead_code_pub_in_binary,
+        reason = "a library's test build is an executable, where a pub item no test calls would be reported"
+    )
+)]
 
 pub mod call;
 pub mod checkout;
@@ -14,10 +21,11 @@ pub mod json;
 pub mod jsonl;
 pub mod promtext;
 pub mod sha1;
-pub mod sha256;
 pub mod signals;
 pub mod systemd;
 pub mod tty;
+
+pub use agent_core::sha256;
 
 /// The usage error (sysexits EX_USAGE), every front's.
 pub const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
@@ -133,13 +141,17 @@ pub fn field(row: &str, i: usize) -> &str {
 }
 
 /// What the tests of this crate and of its dependents share.
+#[allow(
+    clippy::unwrap_used,
+    reason = "test code behind a feature, which clippy's test exemption does not reach"
+)]
 #[cfg(any(test, feature = "fixtures"))]
 pub mod test_util {
     pub mod calls;
     pub mod sub;
 
     use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     /// The one test temp dir, defined in agent-core so its own tests reach it too.
     pub use agent_core::scratch::Scratch;
@@ -173,19 +185,6 @@ pub mod test_util {
     pub fn stub_last_call(dir: &Path) -> String {
         let log = fs::read_to_string(dir.join("stub.log")).unwrap_or_default();
         log.lines().last().unwrap_or_default().to_string()
-    }
-
-    /// `<root>/.local/src/fleet-bench/{fleet-bench,lib/a.sh,lib/b.sh}`, and the path the binary
-    /// would have in the same checkout.
-    pub fn tool_checkout(root: &Path) -> (PathBuf, PathBuf) {
-        let dir = root.join(".local/src/fleet-bench");
-        write(&dir.join("fleet-bench"), "#!/usr/bin/env bash\n");
-        write(&dir.join("lib/b.sh"), "b\n");
-        write(&dir.join("lib/a.sh"), "a\n");
-        write(&dir.join("lib/notes.md"), "not a source\n");
-        let exe = root.join(".local/src/target/release/fleet-bench");
-        write(&exe, "");
-        (dir, exe)
     }
 }
 

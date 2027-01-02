@@ -1,5 +1,4 @@
-//! `wt new` puts an idle worktree on a new branch: [`recycle`]. Ported from worktree-rows.sh's
-//! wt_recycle and wt_fill_unfilled (P7c, ar-12271). Network git calls run over the caller's
+//! `wt new` puts an idle worktree on a new branch: [`recycle`]. Network git calls run over the caller's
 //! credentials: [`super::new::prepare`] runs this verb under `agent-core forge creds` (host_creds), which sets the git config env.
 
 use super::repo::{self, stamp_now};
@@ -25,7 +24,7 @@ fn git_loud(dir: &str, args: &[&str], env: &[(&str, &str)]) -> bool {
     if let Ok(fd) = std::io::stderr().as_fd().try_clone_to_owned() {
         c.stdout(Stdio::from(fd));
     }
-    fleet_base::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::succeeds(&mut c)
 }
 
 const NO_SMUDGE: [(&str, &str); 1] = [("GIT_LFS_SKIP_SMUDGE", "1")];

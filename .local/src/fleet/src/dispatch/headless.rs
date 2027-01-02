@@ -3,7 +3,7 @@
 //! agent-land starts as the transient user service fleet-land-<slug>, the item is stamped `headless_land:
 //! <head> <host>`, and this answers at once: its gates and checks run past any reap's lock (#5698 ran it
 //! inline and closed). agent-land moves the item to done itself, or parks it on
-//! its validate item.
+//! its validate item. A merged PR's landing that ended on a fault starts again hourly (land_merged).
 //!
 //! Its `fleet-dispatch store` op (cli.rs routes each call to this table):
 //! headless-land [--held WHY [--remote 1]] -- SLUG PR HEAD < item   prints what it did; exit 0 taken, 1 a lander session takes it
@@ -14,8 +14,11 @@ use super::marks::set;
 use super::mergeask::short;
 use super::op::{item, text_out, Ops};
 use super::stage::plan_land_args;
-use super::sys::{forge_pr, is_repo_ref, logline, pr_dir, split_ref};
+use super::stuck::stood;
+use super::sys::{self, forge_pr, is_repo_ref, logline, pr_dir, split_ref};
 use crate::ask::sys::{run, Opt};
+use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
+use fleet_base::clock;
 use fleet_base::json::Value;
 
 pub(crate) const OPS: &Ops = &[("headless-land", &["--held", "--remote"], 3, |c| {
@@ -78,9 +81,8 @@ pub(super) fn takes(pr: &str, it: &Value) -> bool {
 /// only GitHub; a split item's final landing is settle_partial's) and a forge it cannot read. The stamp goes
 /// first, so a started unit always has one, and a failed start leaves it as it was. Held, it is Taken and
 /// says why in the log: the PR stays parked with no lander, and the next pass or green wake asks again; a
-/// gate never spends the once. Under this machine's load with a worker open, Not with no stamp. settle_item
-/// also calls it for a handed-off item whose PR merged, and start_merged for a queued one, `head` its merge
-/// commit: agent-land then only records, and it waits out the load.
+/// gate never spends the once. Under this machine's load with a worker open, Not with no stamp. A merged PR
+/// comes here through land_merged, `head` its merge commit: agent-land then only records, and it waits out the load.
 pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: &Held) -> Land {
     if !takes(pr, it) {
         return Land::Not;
@@ -131,11 +133,72 @@ pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: 
     }
 }
 
+// mechanism: fixed gap between two headless starts that record one merged PR.
+const LAND_RETRY_HOURS: i64 = 1;
+
+/// headless_land for an item whose PR merged at commit OID (settle_item's handed-off one, start_merged's queued one),
+/// and its start again: no lander session follows a merged PR, and what ends its run is mostly a fault that passes (an
+/// API rate limit, a login, a checkout behind the merge), so a run at OID that ended is started again once an hour
+/// while the caller's reap_stuck holds the item under `title`, until that asks the human at DISPATCH_ORPHAN_HOURS.
+/// Why: #8265 merged at 08:03 on 2027-01-01, its one landing hit a login fault that had passed by morning, and its item
+/// closed at 19:17.
+pub(super) fn land_merged(
+    slug: &str,
+    it: &Value,
+    (pr, oid): (&str, &str),
+    held: &Held,
+    title: &str,
+) -> Land {
+    if !(held.why.is_empty() && again_due(&sys::dir(), slug, it, (pr, oid), title)) {
+        return headless_land(slug, it, pr, oid, held);
+    }
+    let h = short(oid);
+    logline(&format!("queue item {slug}: headless agent-land of PR {pr} merged at {h} ended without recording it ({}): started again, hourly until it does", key_text(it, "land_stop")));
+    start(
+        slug,
+        it,
+        (pr, oid),
+        &format!("fleet-land-{slug}"),
+        &Stop::of(it, h),
+        true,
+    )
+}
+
+/// Whether the landing at OID that stands stuck under `title` is due another start: an hour stuck and an hour since its
+/// last start (`headless_at:`, none on an item stamped before that field), not yet DISPATCH_ORPHAN_HOURS, and its unit
+/// live neither here nor on the host it is stamped on. `dir` is the dispatch dir. The hour stuck comes first so the marker that ends the retries
+/// always exists.
+fn again_due(
+    dir: &std::path::Path,
+    slug: &str,
+    it: &Value,
+    (pr, oid): (&str, &str),
+    title: &str,
+) -> bool {
+    let stamp = key_text(it, "headless_land");
+    let mut words = stamp.split(' ');
+    let (at, on) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+    let last = key_text(it, "headless_at").parse::<i64>().unwrap_or(0);
+    if at != oid
+        || clock::now() - last < LAND_RETRY_HOURS * 3600
+        || !stood(dir, slug, title, LAND_RETRY_HOURS)
+        || stood(dir, slug, title, DISPATCH_ORPHAN_HOURS)
+        || !takes(pr, it)
+    {
+        return false;
+    }
+    let unit = format!("fleet-land-{slug}");
+    let live = ["systemctl", "--user", "is-active", "--quiet", unit.as_str()];
+    let elsewhere = !on.is_empty() && on != crate::hosts::short_name();
+    !run(&live, &Opt::silent()).ok() && !(elsewhere && on_host(on, &live, &Opt::silent()).ok())
+}
+
 /// What a landing that is not running gets, read from its stamp (`<head> <host>`) and its land_stop at this
 /// head, with no call: a spent start again, a run that ended here, another host's run started again once
 /// already or not yet, or a start (fresh, or a failed start's try again). A start that failed left the
 /// stamp as it was, so its stamp names no run. A stamp with no host word names no other host. One that says
-/// `queue` ended when its PR entered the merge queue, so no host has a run of it to ask about.
+/// `queue` ended when its PR entered the merge queue, so no host has a run of it to ask about. One held on a red
+/// base did nothing yet, whatever stopped a run before it: it starts (redhold.rs held it while the base read red).
 #[derive(Debug, PartialEq)]
 enum Class<'a> {
     Spent,
@@ -145,12 +208,31 @@ enum Class<'a> {
     Start,
 }
 
+/// The item's landing ended leaving its PR to dispatch (agent-land run/handoff.rs): in a merge queue (`<head> <host>
+/// queue`) or held on a red base (`<head> <host> red <base>`).
+pub(super) fn left_to_dispatch(it: &Value) -> bool {
+    matches!(
+        key_text(it, "headless_land").split(' ').nth(2),
+        Some("queue" | "red")
+    )
+}
+
+/// The base whose red ended the landing of HEAD before it merged anything, None for any other end or head.
+pub(super) fn held_on<'a>(stamp: &'a str, head: &str) -> Option<&'a str> {
+    let mut words = stamp.split(' ');
+    let here = words.next() == Some(head) && words.nth(1) == Some("red");
+    words.next().filter(|base| here && !base.is_empty())
+}
+
 /// The landing ended by putting its PR in the merge queue (`<head> <host> queue`, agent-land run/handoff.rs).
 fn queued(stamp: &str) -> bool {
     stamp.split(' ').nth(2) == Some("queue")
 }
 
 fn class<'a>(stamp: &'a str, head: &str, host: &str, was: &Stop) -> Class<'a> {
+    if held_on(stamp, head).is_some() {
+        return Class::Start;
+    }
     if was.spent() {
         return Class::Spent;
     }
@@ -168,8 +250,8 @@ fn class<'a>(stamp: &'a str, head: &str, host: &str, was: &Stop) -> Class<'a> {
     }
 }
 
-/// The headless start: stamp, then the unit. `retry` (a failed start's try again, or another host's run
-/// started here) is the once, so its own failure is spent; a failed start's try is marked `again` in the
+/// The headless start: stamp (and when, `headless_at:`), then the unit. `retry` (a failed start's try again, another host's
+/// run started here, or a merged PR's hourly start) is the once, so its own failure is spent; a failed start's try is marked `again` in the
 /// stamp's write and cleared once its unit runs, so its end reads as a run's.
 fn start(
     slug: &str,
@@ -182,6 +264,7 @@ fn start(
     let (h, host) = (short(head), crate::hosts::short_name());
     let mut fields = vec![
         format!("headless_land={head} {host}"),
+        format!("headless_at={}", clock::now()),
         format!("note=PR {pr} green at {h}; landing headless (unit {unit} on {host})"),
     ];
     if was.failed() {
@@ -192,7 +275,7 @@ fn start(
         let what = "its headless_land stamp did not write";
         return failed_start(slug, it, pr, (h, retry), "stamp", what);
     }
-    if !dispatch_land(unit, pr, slug, it) {
+    if !dispatch_land(unit, (pr, head), slug, it) {
         let what = format!("systemd-run --user --unit {unit} failed");
         return failed_start(slug, it, pr, (h, retry), "start", &what);
     }
@@ -380,8 +463,9 @@ fn held_back(slug: &str, it: &Value, pr: &str, h: &str, held: &Held) -> Land {
 /// (.config/shape-grow/coupling.conf): the transient user service `unit`, which returns once it started,
 /// so it outlives the pass's oneshot unit, which kills its cgroup at exit. It runs from /, so agent-land
 /// works from the mapped clone, with this PATH and none of the caller's session variables, so a pass run
-/// by hand from a session claims nothing for it.
-fn dispatch_land(unit: &str, pr: &str, slug: &str, it: &Value) -> bool {
+/// by hand from a session claims nothing for it. A PR the human approved at `head` (brief::merge_approved)
+/// lands pinned to it with `--head`, so a push after their yes is refused unmerged (ar-12395).
+fn dispatch_land(unit: &str, (pr, head): (&str, &str), slug: &str, it: &Value) -> bool {
     let (repo, n) = split_ref(pr);
     let path = format!(
         "--setenv=PATH={}",
@@ -406,6 +490,9 @@ fn dispatch_land(unit: &str, pr: &str, slug: &str, it: &Value) -> bool {
         "--item",
         slug,
     ];
+    if super::brief::merge_approved(it, head).is_some() {
+        w.extend(["--head", head]);
+    }
     w.extend(plan.iter().map(String::as_str));
     run(&w, &Opt::silent()).ok()
 }
@@ -459,8 +546,8 @@ fn plan_words(args: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        class, headless_land, invocation, land_args, one_repo_ref, plan_words, said, Class, Held,
-        Land, Stop,
+        again_due, class, headless_land, held_on, invocation, land_args, left_to_dispatch,
+        one_repo_ref, plan_words, said, Class, Held, Land, Stop,
     };
     use fleet_base::json::Value;
 
@@ -525,6 +612,45 @@ mod tests {
             assert!(!at(v).spent(), "{v}");
         }
         assert!(!at("ended abc1234 why").failed() && !at("start def5678").failed());
+    }
+
+    #[test]
+    fn a_landing_left_to_dispatch_is_named_by_how_it_ended() {
+        let left = |stamp: &str| {
+            left_to_dispatch(&Value::obj(vec![(
+                "headless_land",
+                Value::Str(stamp.into()),
+            )]))
+        };
+        assert!(left("abc host queue") && left("abc host red main"));
+        assert!(!left("abc host") && !left(""));
+        assert_eq!(held_on("abc host red main", "abc"), Some("main"));
+        // NEGATIVE CONTROLS: a fix pushed since, a queue's end, a run's stamp, one that names no base
+        for stamp in [
+            "old host red main",
+            "abc host queue",
+            "abc host",
+            "abc host red",
+            "",
+        ] {
+            assert_eq!(held_on(stamp, "abc"), None, "{stamp}");
+        }
+    }
+
+    /// The base is green again: the held PR lands headless, whatever stopped an earlier run of its head.
+    #[test]
+    fn a_landing_a_red_base_ended_starts_again_on_any_host() {
+        for stop in ["", "ended abc why", "start abc again", "elsewhere abc"] {
+            let was = Stop::of(
+                &Value::obj(vec![("land_stop", Value::Str(stop.into()))]),
+                "abc",
+            );
+            assert_eq!(
+                class("abc far red main", "abc", "me", &was),
+                Class::Start,
+                "{stop}"
+            );
+        }
     }
 
     #[test]
@@ -765,6 +891,57 @@ mod tests {
             "",
             3,
         );
+        assert!(matches!(
+            headless_land("x", &it, "o/r#7", HEAD, &FREE),
+            Land::Not
+        ));
+        assert_eq!(started(&s), 0, "{:?}", s.log());
+    }
+
+    /// The dispatch dir of one again_due test, its stuck marker for x first standing SECS ago under `t`.
+    fn stuck_for(name: &str, secs: i64) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("land-again-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("stuck")).unwrap();
+        let first = fleet_base::clock::now() - secs;
+        std::fs::write(dir.join("stuck/x"), format!("{first} 0\nt\n")).unwrap();
+        dir
+    }
+
+    /// again_due of item x, its marker SECS old and its last start LAST seconds ago (none recorded when None).
+    fn due(name: &str, secs: i64, last: Option<i64>, stamp: &str, far: i32) -> bool {
+        let at = last.map_or(String::new(), |s| {
+            format!(r#","headless_at":"{}""#, fleet_base::clock::now() - s)
+        });
+        let (_s, it) = world(&format!("{stamp}{at}"), 0, "", far);
+        let dir = stuck_for(name, secs);
+        let got = again_due(&dir, "x", &it, ("o/r#7", HEAD), "t");
+        std::fs::remove_dir_all(&dir).unwrap();
+        got
+    }
+
+    /// #8265 merged at 08:03 on 2027-01-01, its one landing met a fault that passed, and its item closed at 19:17.
+    #[test]
+    fn a_merged_prs_ended_landing_is_due_again_an_hour_after_its_last_start_until_the_ask() {
+        let ended = here(r#","land_stop":"ended abc123456789 API rate limit""#);
+        assert!(due("hour", 3700, Some(3700), &ended, 3));
+        // an item stamped before headless_at: is due once it stood an hour
+        assert!(due("legacy", 3700, None, &ended, 3));
+        // NEGATIVE CONTROLS: under an hour since its last start, or stuck for less, or already the human's ask
+        assert!(!due("fresh", 3700, Some(3000), &ended, 3));
+        assert!(!due("short", 3000, None, &ended, 3));
+        assert!(!due("asked", 72 * 3600 + 60, Some(3700), &ended, 3));
+        // a stamp at the PR's head, not its merge, is headless_land's first start
+        let head = r#","headless_land":"def000 h""#;
+        assert!(!due("head", 3700, Some(3700), head, 3));
+        // on another host: due unless that host reports the unit live
+        let far = format!(r#","headless_land":"{HEAD} far-host""#);
+        assert!(due("far", 3700, Some(3700), &far, 3));
+        assert!(!due("farlive", 3700, Some(3700), &far, 0));
+    }
+
+    #[test]
+    fn an_open_prs_ended_landing_never_starts_again_however_old() {
+        let (s, it) = world(&here(r#","headless_at":"1""#), 0, "API rate limit", 3);
         assert!(matches!(
             headless_land("x", &it, "o/r#7", HEAD, &FREE),
             Land::Not

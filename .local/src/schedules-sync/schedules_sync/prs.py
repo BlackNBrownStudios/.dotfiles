@@ -13,7 +13,7 @@ import sys
 from datetime import timezone
 
 from .base import GhDeferred, GhError, iso, older, parse_iso, past_stale, read_sync, when, write_json
-from .config import FAILED, FJ_PAGE, LIB_DIR, OVERLAP, PER_PAGE, PRS_ONLY, STALE, WAKE_LIB
+from .config import AGENT_CORE, FAILED, FJ_PAGE, LIB_DIR, OVERLAP, PER_PAGE, PRS_ONLY, STALE
 from .forge import fj, gh, gh_graphql, gh_page
 from .ledger import newest_attempts, read_jobs, read_ledger, run_id_pick, stale_why, write_ledger
 from .workflows import has_prs, read_repos
@@ -213,12 +213,11 @@ def newest_prs(name, rows, last):
 
 
 def dispatch_wake(why, green=False):
-    """Wake a fleet-dispatch kick through the one wake signal, dispatch-wake.sh's dispatch_wake (it writes
-    .wake in the dispatch store), or with `green` its dispatch_wake_green, which also leaves the marker the
+    """Wake a fleet-dispatch kick through the one wake signal, `agent-core dispatch-wake wake` (it writes
+    .wake in the dispatch store), or with `green` its green verb, which also leaves the marker the
     kick's reap clears (store green-reap, greenreap.rs). Never fails: a wake not written is read by the next timed pass."""
-    fn = "dispatch_wake_green" if green else "dispatch_wake"
     try:
-        subprocess.run(["bash", "-c", f'. "$1" && {fn} "$2"', "_", WAKE_LIB, why], timeout=10, check=False)
+        subprocess.run([AGENT_CORE, "dispatch-wake", "green" if green else "wake", why], timeout=10, check=False)
     except (OSError, subprocess.TimeoutExpired):
         pass
 
@@ -423,8 +422,9 @@ def gives_way(r, twin):
 def pr_checks_all(groups):
     """Each PR's CI on its head commit, from the run ledger, for every (forge, repo, rows) of `groups`:
     `ci` NONE, PENDING, FAIL or PASS (the newest run of each workflow file, a workflow_dispatch run aside:
-    a PR's checks never hold one; so is one no_verdict names), and `red`, the failed runs'
-    failed job ids from the job archive, comma-separated, `-` for a run the archive has no jobs of yet.
+    a PR's checks never hold one; so is one no_verdict names), `red`, the failed runs'
+    failed job ids from the job archive, comma-separated, `-` for a run the archive has no jobs of yet, and
+    `red_workflows`, the failed runs' workflow files, empty unless `ci` is FAIL.
     The run ledger is read once for every group's head shas and the job archive once for every failed run
     id, parsing only the lines that name one (read_ledger's pick): a read of each file per repo was 11.8 of
     the 12.2 s a `prs all --checks` took (ar-7540, ar-7952)."""
@@ -459,8 +459,9 @@ def pr_checks_all(groups):
     jobs = (read_jobs(red_ids, only, run_id_pick(ids))[0] or {}) if ids else {}
     for g, (forge, repo, rows) in enumerate(groups):
         for i, p in enumerate(rows):
-            red = []
-            for r in failed_of.get((g, i), []):
+            red, failed = [], failed_of.get((g, i), [])
+            p["red_workflows"] = sorted({r.get("path") or r.get("workflow") or "-" for r in failed})
+            for r in failed:
                 red += jobs.get((forge, repo.lower(), r["id"], r.get("attempt") or 1), ["-"])
             p["red"] = ",".join(red) or "-"
 

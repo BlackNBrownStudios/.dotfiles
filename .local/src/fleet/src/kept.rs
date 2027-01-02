@@ -10,7 +10,8 @@
 //!
 //! Both belong to the whole process, so a call is made while no other thread prints, reads the
 //! environment or makes one: the command-line tools, never hub-core's threads, whose reads are kept
-//! by queue/hub.rs.
+//! by queue/hub.rs. A thread that runs beside one says through `said::kept`, and its starter prints
+//! the lines (dispatch/roundtail.rs `Tails`).
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -20,13 +21,13 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::Command;
 
-extern "C" {
+unsafe extern "C" {
     fn dup2(from: i32, to: i32) -> i32;
 }
 
 // memfd is Linux's: macOS has no such symbol, so an ungated declaration fails the crate's link there (hc-2515).
 #[cfg(target_os = "linux")]
-extern "C" {
+unsafe extern "C" {
     fn memfd_create(name: *const std::ffi::c_char, flags: u32) -> i32;
 }
 
@@ -377,7 +378,8 @@ impl World {
             point(f, to)?;
         }
         for (k, v) in env {
-            std::env::set_var(k, v);
+            // SAFETY: no other thread runs during a kept call (module doc).
+            unsafe { std::env::set_var(k, v) };
         }
         Ok(own)
     }
@@ -396,12 +398,14 @@ impl Drop for World {
         }
         for (k, _) in std::env::vars_os() {
             if !self.env.iter().any(|(own, _)| *own == k) {
-                std::env::remove_var(k);
+                // SAFETY: no other thread runs during a kept call (module doc).
+                unsafe { std::env::remove_var(k) };
             }
         }
         for (k, v) in &self.env {
             if std::env::var_os(k).as_ref() != Some(v) {
-                std::env::set_var(k, v);
+                // SAFETY: no other thread runs during a kept call (module doc).
+                unsafe { std::env::set_var(k, v) };
             }
         }
     }
@@ -433,8 +437,10 @@ mod tests {
         let mut c = Command::new("sh");
         c.args(["-c", "echo child; echo child err >&2; cat"]);
         assert!(fleet_base::status(&mut c).unwrap().success());
-        std::env::remove_var("KEPT_OWN");
-        std::env::set_var("KEPT_NEW", "1");
+        // SAFETY: the test runs alone in a process of its own.
+        unsafe { std::env::remove_var("KEPT_OWN") };
+        // SAFETY: the test runs alone in a process of its own.
+        unsafe { std::env::set_var("KEPT_NEW", "1") };
         fleet_base::exported::unset("KEPT_EXPORTED");
         fleet_base::exported::set("KEPT_EXPORTED_NEW", "1");
         print!("no newline");
@@ -455,8 +461,10 @@ mod tests {
         reason = "the test runs alone in a process of its own"
     )]
     fn alone() {
-        std::env::set_var("KEPT_OWN", "own");
-        std::env::set_var("TMPDIR", "/no/such/dir");
+        // SAFETY: the test runs alone in a process of its own.
+        unsafe { std::env::set_var("KEPT_OWN", "own") };
+        // SAFETY: the test runs alone in a process of its own.
+        unsafe { std::env::set_var("TMPDIR", "/no/such/dir") };
         fleet_base::exported::set("KEPT_EXPORTED", "own");
         let r = TOOL.call(&["7"]).env("KEPT_ONE", "1").stdin("in\n").run();
         assert_eq!(r.rc, 7);

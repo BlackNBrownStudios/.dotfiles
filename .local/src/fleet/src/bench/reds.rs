@@ -4,6 +4,7 @@
 //! A value jq could not have read the same way (a title or tags that are not text, a time that is
 //! not a string) fails the call, as it failed the jq.
 
+use super::causes::Cause;
 use super::comeback::{came_back, instance, later};
 use super::vals::{self, s};
 use super::R;
@@ -37,8 +38,9 @@ pub struct Facts {
     pub rowed: Vec<(String, String)>,
     /// What the last triage pass read red; None when no pass finished lately (`seen`).
     pub seen: Option<Seen>,
-    /// How long a watch stays tripped before triage files it (TRIAGE_WATCH_AFTER).
-    pub patience: f64,
+    /// Triage's patience: how long a watch stays tripped before it is filed (`after`), and whether a
+    /// closed fix's probe cannot read it yet (Cause::proving).
+    pub(crate) proves: Cause,
     pub now: f64,
     /// How long a merged cleanup holds before it reads held.
     pub hold_s: f64,
@@ -377,15 +379,16 @@ pub(super) fn ep0(row: &Value, k: &str) -> R<f64> {
 /// the slug of a later item queued for the same red after it finished (while its red is live, one
 /// on the same live key that is in hand or merged: a cancelled or empty one leaves it red); else,
 /// while its red is live, `row:<id>` of the open or started board row keyed on it (triage
-/// re-queues fix items from that row); else what triage does with it (triage_owner); null when
-/// nothing does, or for a row that is no miss.
-fn owners(reds: &mut [Value], titles: &[&str], f: &Facts) -> R<()> {
+/// re-queues fix items from that row); else `proving` while a fix of its cause waits on its proves_at, which
+/// keeps triage from filing that row; else what triage does with it (triage_owner); null when
+/// nothing does, or for a row that is no miss. `items` are the queue items `reds` were read from.
+fn owners(reds: &mut [Value], items: &[&Value], titles: &[&str], f: &Facts) -> R<()> {
     let mut who = Vec::with_capacity(reds.len());
     for (n, i) in reds.iter().enumerate() {
         let o = i.at("outcome");
         let miss = *o == s("still red") || *o == s("came back");
         who.push(if miss {
-            owner(n, reds, titles, f)?
+            owner(n, reds, items, titles, f)?
         } else {
             Value::Null
         });
@@ -410,8 +413,19 @@ fn carries(j: &Value) -> bool {
     *j.at("merged") != Value::Null || [s("queued"), s("fixing"), s("needs merge")].contains(o)
 }
 
+/// The items of miss `n`'s cause, as triage reads them: one of them proving holds its row back
+/// for all. A miss with no cause tag has only its own.
+fn of_cause<'a>(n: usize, reds: &[Value], items: &[&'a Value]) -> Vec<&'a Value> {
+    let cause = reds[n].at("cause");
+    let same = |j: usize| j == n || *cause != Value::Null && reds[j].at("cause") == cause;
+    (0..items.len())
+        .filter(|&j| same(j))
+        .map(|j| items[j])
+        .collect()
+}
+
 /// Miss `n`'s owner (see owners).
-fn owner(n: usize, reds: &[Value], titles: &[&str], f: &Facts) -> R<Value> {
+fn owner(n: usize, reds: &[Value], items: &[&Value], titles: &[&str], f: &Facts) -> R<Value> {
     let key = live_key(titles[n], f);
     for j in later(&reds[n], reds)? {
         if key.is_none_or(|k| carries(&reds[j]) && titles[j].starts_with(k.as_str())) {
@@ -424,6 +438,7 @@ fn owner(n: usize, reds: &[Value], titles: &[&str], f: &Facts) -> R<Value> {
     let k = key.to_lowercase();
     match f.rowed.iter().find(|(_, text)| text.starts_with(&k)) {
         Some((id, _)) => Ok(s(&format!("row:{id}"))),
+        None if f.proves.proving(&of_cause(n, reds, items)) => Ok(s("proving")),
         None => triage_owner(&reds[n], key, f),
     }
 }
@@ -446,7 +461,9 @@ fn triage_owner(miss: &Value, red: &str, f: &Facts) -> R<Value> {
     }
     let due = match (row, watch) {
         (Some(_), _) => true,
-        (None, Some(w)) => f.watches.at(&w).as_f64().unwrap_or(0.0) + f.patience <= seen.at,
+        (None, Some(w)) => {
+            f.watches.at(&w).as_f64().unwrap_or(0.0) + f.proves.after as f64 <= seen.at
+        }
         (None, None) => red.starts_with("fix(hold): "),
     };
     Ok(if due && ep0(miss, "finished")? <= seen.at {
@@ -495,13 +512,14 @@ pub fn rows(items: &Value, f: &Facts) -> R<Vec<Value>> {
         .into_iter()
         .map(|it| cleanup_row(it, &went, &held, f))
         .collect::<R<Vec<_>>>()?;
-    let mut reds = reds
+    let fixes = reds;
+    let mut reds = fixes
         .iter()
-        .map(|it| red_row(it, repeat_merge(it, &reds)?, f))
+        .map(|it| red_row(it, repeat_merge(it, &fixes)?, f))
         .collect::<R<Vec<_>>>()?;
     came_back(&mut reds)?;
     let p90 = p90(&reds, f.samples);
-    owners(&mut reds, &titles, f)?;
+    owners(&mut reds, &fixes, &titles, f)?;
     let mut out = Vec::with_capacity(reds.len() + cleanups.len());
     for mut r in reds {
         let in_hand = [s("queued"), s("fixing")].contains(r.at("outcome"));
@@ -806,7 +824,7 @@ mod tests {
             moved: v("{}"),
             rowed: vec![],
             seen: None,
-            patience: 1800.0,
+            proves: Cause::patience(1_796_741_527, 1800, 86_400, 35 * 86_400),
             now: 1_796_741_527.0,
             hold_s: 86_400.0,
             samples: 2.0,
@@ -1125,6 +1143,52 @@ not json
             let miss = v(r#"{"finished":"2026-12-08T11:00:00Z"}"#);
             assert_eq!(triage_owner(&miss, red, &f).unwrap(), owner, "{red}");
         }
+    }
+
+    // ar-13481 (2027-01-01): playground-night's fix merged 18:30Z with a proves_at after its next nightly
+    // run, so triage filed no row for the red, and reds_unfixed counted it as owned by nobody.
+    #[test]
+    fn a_live_miss_is_its_fixs_until_its_proves_at_and_patience_pass() {
+        const K: &str = "fix(runner): night is";
+        let mut f = facts(&[K], "{}");
+        let fin = ep(&v(r#""2026-12-08T11:00:00Z""#)).unwrap().unwrap();
+        f.seen = Some(seen(&format!("{K}\t#high\n"), fin + 60.0));
+        let read = |proves: &str, status: &str, f: &Facts| {
+            let items = v(&format!(
+                r#"[{{"slug":"a","tags":"red","title":"{K} FAILED","state":"done","status":"{status}","merged":"m","proves_at":"{proves}","queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z"}}]"#
+            ));
+            let got = rows(&items, f).unwrap();
+            assert_eq!(got[0].at("outcome"), &s("still red"));
+            let n = counts(&got, 0.0, false).unwrap();
+            let owner = got[0].at("owner").clone();
+            assert_eq!(n.starts_with("reds_unfixed=0\n"), owner.truthy(), "{n}");
+            owner
+        };
+        // the facts' now is 14:52:07Z
+        assert_eq!(read("2026-12-08T20:00:00Z", "ok", &f), s("proving"));
+        assert_eq!(read("2026-12-08T14:30:00Z", "ok", &f), s("proving"));
+        assert_eq!(read("2026-12-08T14:20:00Z", "ok", &f), Value::Null);
+        assert_eq!(read("", "ok", &f), Value::Null);
+        assert_eq!(read("2026-12-08T20:00:00Z", "failed", &f), Value::Null);
+        // a later fix of the same cause with no proves_at of its own: triage still holds on the first
+        let two = |second: &str| {
+            let fix = |slug: &str, cause: &str, at: &str, proves: &str| {
+                format!(
+                    r#"{{"slug":"{slug}","tags":"red cause:{cause}","title":"{K} FAILED","state":"done","status":"ok","merged":"{slug}","proves_at":"{proves}","queued":"2026-12-08T{at}:00:00Z","finished":"2026-12-08T{at}:30:00Z"}}"#
+                )
+            };
+            let items = v(&format!(
+                "[{},{}]",
+                fix("a", "c1", "09", "2026-12-08T20:00:00Z"),
+                fix("b", second, "10", "")
+            ));
+            rows(&items, &f).unwrap()[1].at("owner").clone()
+        };
+        assert_eq!(two("c1"), s("proving"));
+        assert_eq!(two("c2"), Value::Null);
+        // an open row is the red's record even while its fix proves
+        f.rowed = rowed(&[format!("ar-1\t{K} FAILED")]);
+        assert_eq!(read("2026-12-08T20:00:00Z", "ok", &f), s("row:ar-1"));
     }
 
     // ar-9156's read (2026-12-11): 46 misses, 42 with a later item for the same red and the

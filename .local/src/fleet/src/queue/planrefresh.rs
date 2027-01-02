@@ -30,12 +30,23 @@ pub(super) struct Done {
     pub failed: usize,
 }
 
-/// The goal line a plan add wrote among `lines`.
+/// The goal line a plan add wrote in the phase brief of a row's `lines`.
 fn goal_of(lines: &[String]) -> Option<&str> {
-    lines
+    let (_, brief) = planscan::split_taken(lines);
+    brief
         .iter()
         .flat_map(|l| l.lines())
         .find(|l| l.starts_with("goal: ") && plan::goal_check_line(l))
+}
+
+/// The goal an add wrote among a row's `details` and the one its phases' item `it` gives now, when the two
+/// differ: the one comparison of a row with its plan line, which `refresh` rewrites and `where` reports.
+pub(super) fn stale_goal(details: &Value, it: &Row) -> Option<(String, String)> {
+    let task = it.task();
+    let want = task.lines().find(|l| l.starts_with("goal: "));
+    let lines = planscan::detail_lines(details);
+    let was = goal_of(&lines).filter(|g| Some(*g) != want)?;
+    Some((was.to_string(), want.unwrap_or_default().to_string()))
 }
 
 /// Each open row of `board` whose goal is not the one its phases in `items` give now, briefed again. A row
@@ -61,16 +72,13 @@ pub(super) fn refresh(
         ) else {
             continue;
         };
-        let task = it.task();
-        let want = task.lines().find(|l| l.starts_with("goal: "));
-        let lines = planscan::detail_lines(row.at("details"));
-        let Some(was) = goal_of(&lines).filter(|g| Some(*g) != want) else {
+        let Some((was, want)) = stale_goal(row.at("details"), it) else {
             continue;
         };
-        let Some(brief) = planhold::narrowed(row.at("details"), &base(planf), &task) else {
+        let Some(brief) = planhold::narrowed(row.at("details"), &base(planf), &it.task()) else {
             continue;
         };
-        let (id, want) = (&pr.id, want.unwrap_or_default());
+        let id = &pr.id;
         if dry {
             println!(
                 "would rewrite row {id} (phase {}) of {planf}\n  was: {was}\n  now: {want}",
@@ -303,6 +311,43 @@ mod tests {
         assert_eq!(pass(&n, &planf, &board, false).changed, 1);
         assert!(n.saw("Phase 1b of the plan"), "{:?}", n.calls);
         assert!(!n.saw("12 functions"), "{:?}", n.calls);
+    }
+
+    #[test]
+    fn a_taken_row_keeps_its_own_words_above_the_mark() {
+        let s = Scratch::new("planrefresh-taken");
+        let (planf, board) = world(&s, LONG, "the 12 functions", "open");
+        let own = [
+            "Phase 13b of the plan /p/first.md: move it",
+            "goal: its first goal, merged as the plan lays out",
+            "check: the plan's Phases checklist ticks phase 13b with the PR that landed it, and its checks ran green",
+            "goal: written by hand",
+        ];
+        let mark = planscan::taken_mark(&[]);
+        let taken = |b: &Value| {
+            let mut v: Vec<Value> = own.iter().map(|l| Value::Str(l.to_string())).collect();
+            v.push(Value::Str(mark.clone()));
+            v.extend(
+                b.at("rows").items()[0]
+                    .at("details")
+                    .items()
+                    .iter()
+                    .cloned(),
+            );
+            let was = b.at("rows").items()[0].at("details").to_json();
+            let json = b.to_json().replace(&was, &Value::Arr(v).to_json());
+            fleet_base::json::parse(&json).unwrap()
+        };
+        let n = Fake::new(&[("edit", 0, "")]);
+        assert_eq!(pass(&n, &planf, &taken(&board), false).changed, 1);
+        for l in own {
+            assert!(n.saw(l), "{l}: {:?}", n.calls);
+        }
+        assert!(n.saw(&format!("goal: {LONG}, merged as the plan lays out")));
+        assert!(!n.saw("goal: the 12 functions"), "{:?}", n.calls);
+        // NEGATIVE CONTROL: with its brief as the plan reads, the goal above the mark is no difference.
+        let (planf, board) = world(&s, LONG, LONG, "open");
+        assert_eq!(pass(&n, &planf, &taken(&board), false), Done::default());
     }
 
     #[test]

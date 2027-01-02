@@ -13,8 +13,8 @@ load 'fleet_dispatch_kick'
   [ "$(readlink "$u/default.target.wants/fleet-dispatch-kick.path")" = ../fleet-dispatch-kick.path ] || fail "the .path is not wanted by default.target"
   # The writer and the watcher agree on the file: a wake on a bare HOME lands where the .path looks.
   local h="$BATS_TEST_TMPDIR/wake-home"
-  (unset AGENT_STORE_DIR FLEET_DISPATCH_DIR; HOME="$h"; . "$REPO_ROOT/.local/lib/dispatch-wake.sh"; dispatch_wake test)
-  [ -f "$h/.agent/dispatch/.wake" ] || fail "dispatch_wake did not write the %h/.agent/dispatch/.wake the .path watches"
+  (unset AGENT_STORE_DIR FLEET_DISPATCH_DIR; HOME="$h" agent-core dispatch-wake wake test)
+  [ -f "$h/.agent/dispatch/.wake" ] || fail "the wake did not write the %h/.agent/dispatch/.wake the .path watches"
 }
 
 

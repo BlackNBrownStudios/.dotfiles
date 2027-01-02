@@ -18,11 +18,15 @@ pub(super) struct Args {
     pub plan: String,
     pub phase: String,
     pub item: String,
+    /// `--head`: the commit the human approved, the only head this landing merges (ar-12395).
+    pub head: String,
     pub partial: bool,
     pub merge_commit: bool,
     pub admin: bool,
     pub outage: bool,
     pub ran_checks: bool,
+    /// Wait for the PR's checks and stop there.
+    pub checks_only: bool,
     pub verdict: String,
     pub note: String,
     pub body_only: bool,
@@ -53,6 +57,7 @@ impl Args {
                 "--supersedes" => Some((&mut a.sup, "a value")),
                 "--verdict" => Some((&mut a.verdict, "pass or fail")),
                 "--note" => Some((&mut a.note, "a value")),
+                "--head" => Some((&mut a.head, "a commit")),
                 _ => None,
             };
             if let Some((slot, needs)) = into {
@@ -83,6 +88,7 @@ impl Args {
             "--admin" => self.admin = true,
             "--outage" => (self.outage, self.admin) = (true, true),
             "--ran-checks" => self.ran_checks = true,
+            "--checks-only" => self.checks_only = true,
             "--body-only" => self.body_only = true,
             "--dry-run" => self.dry = true,
             "-h" | "--help" => {
@@ -101,7 +107,18 @@ impl Args {
     // gate: none
     fn check(&mut self) -> Gate {
         let phased = !self.plan.is_empty() || !self.phase.is_empty();
+        let lands = phased
+            || [&self.sup, &self.verdict].iter().any(|v| !v.is_empty())
+            || [
+                self.partial,
+                self.merge_commit,
+                self.admin,
+                self.ran_checks,
+                self.dry,
+            ]
+            .contains(&true);
         let rules = [
+            (!self.checks_only || !lands, "--checks-only lands nothing: it takes only --repo and --item".to_string()),
             (digits(&self.pr), "a PR number is required (try --help)".to_string()),
             (
                 self.sup.is_empty() || digits(&self.sup) && self.sup != self.pr,
@@ -114,6 +131,10 @@ impl Args {
                 "--verdict takes pass or fail, with --note \"<what you checked, or the findings>\"".into(),
             ),
             (self.note.is_empty() || !self.verdict.is_empty(), "--note goes with --verdict".into()),
+            (
+                self.head.is_empty() || self.head.len() >= 7 && self.head.bytes().all(|b| b.is_ascii_hexdigit()),
+                format!("--head takes a commit's hex, 7 digits or more, not {}", self.head),
+            ),
             (!self.body_only || self.failing(), "--body-only goes with --verdict fail".into()),
             (
                 !self.outage || self.verdict.is_empty(),
@@ -214,7 +235,9 @@ impl Land {
             [one] => {
                 self.c.repo = one.to_string();
                 if !slug(one) {
-                    let (_, bare) = one.split_once('/').unwrap();
+                    let (_, bare) = one
+                        .split_once('/')
+                        .expect("the filter above kept refs with a /");
                     self.c.fj = one.to_string();
                     self.c.pr_ref = format!("{one}{tail}");
                     self.c.repo = bare.to_string();
@@ -323,8 +346,10 @@ pub(super) fn places(a: &Args, tries: u32) -> Result<Ctx, String> {
         })
         .into(),
         partial: a.partial,
+        approved_head: a.head.to_lowercase(),
         dry: a.dry,
         outage: a.outage,
+        checks_only: a.checks_only,
         hold_bin: format!("{bin}/agent-hold"),
         land_bin: bin,
         plan_store: crate::planlinks::store(),
@@ -340,7 +365,7 @@ pub(super) fn places(a: &Args, tries: u32) -> Result<Ctx, String> {
 }
 
 /// Why `--admin` (or `--outage`, OUTAGE) is refused to CALLER on ITEM of ORIGIN; None for the human's own session.
-fn not_human(
+pub(in crate::land) fn not_human(
     outage: bool,
     item: &str,
     origin: &str,
@@ -397,6 +422,7 @@ mod tests {
         );
         assert_eq!(argv[2], "/b.md");
         assert!(read(&["42", "--outage"]).is_ok_and(|a| a.admin && a.outage));
+        assert!(read(&["42", "--head", "0123ABC"]).is_ok_and(|a| a.head == "0123ABC"));
     }
 
     #[test]
@@ -434,11 +460,44 @@ mod tests {
                 &["1", "--body-only"],
                 "--body-only goes with --verdict fail",
             ),
+            (
+                &["1", "--head", "xyz1234"],
+                "--head takes a commit's hex, 7 digits or more, not xyz1234",
+            ),
+            (
+                &["1", "--head", "abc"],
+                "--head takes a commit's hex, 7 digits or more, not abc",
+            ),
         ] {
             assert_eq!(stop_of(words), why);
         }
         assert!(stop_of(&["1", "--supersedes", "1"]).starts_with("--supersedes takes the number"));
         assert_eq!(stop_of(&["--help"]), "Exit(2)");
+    }
+
+    #[test]
+    fn a_checks_only_wait_takes_no_word_of_a_landing() {
+        assert!(
+            read(&["42", "--checks-only", "--item", "x", "--repo", "o/r"])
+                .is_ok_and(|a| a.checks_only)
+        );
+        for words in [
+            &["--partial"][..],
+            &["--admin"],
+            &["--outage"],
+            &["--ran-checks"],
+            &["--merge-commit"],
+            &["--dry-run"],
+            &["--supersedes", "7"],
+            &["--verdict", "pass", "--note", "n"],
+            &["--plan", "/p.md", "--phase", "P1"],
+        ] {
+            let all = [&["42", "--checks-only"], words].concat();
+            assert!(
+                stop_of(&all).starts_with("--checks-only lands nothing"),
+                "{words:?}"
+            );
+        }
     }
 
     /// --outage merges past the gate, so a validate item's verdict, which waits for the checks, never takes it.

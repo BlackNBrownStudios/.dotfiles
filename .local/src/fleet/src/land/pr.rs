@@ -56,6 +56,7 @@ use agent_core::forge::remote::{self, Hosts, NotForgejo};
 
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
+use crate::gh_wrap::{POLL_SHARE_S, SHARE_ENV};
 use crate::kept::Ran;
 use fleet_base::call::{emit, strs};
 use fleet_base::json::{self, Value};
@@ -187,6 +188,20 @@ fn fed(cmd: &mut Command, input: &[u8]) -> std::io::Result<std::process::Output>
 /// gh, its stdout on success (a warning on stderr is dropped), else what
 /// it printed. From a reaped cwd it runs from /, with the PR's repo in GH_REPO unless one is set.
 pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u8>, GhFail> {
+    ask(args, input, pr, None)
+}
+
+/// [`gh`] for a read every landing makes: an answer another process got up to SECS seconds ago will do.
+pub(super) fn gh_aged(args: &[String], pr: &Pr, secs: u64) -> Result<Vec<u8>, GhFail> {
+    ask(args, None, pr, Some(secs))
+}
+
+fn ask(
+    args: &[String],
+    input: Option<&[u8]>,
+    pr: &Pr,
+    share: Option<u64>,
+) -> Result<Vec<u8>, GhFail> {
     #[cfg(test)]
     if let Some(r) = fleet_base::test_util::calls::answer_in("gh", args, input) {
         return match r.rc {
@@ -200,6 +215,9 @@ pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u
     let mut cmd = Command::new("gh");
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     reaped(&mut cmd, pr);
+    if let Some(secs) = share {
+        cmd.env(SHARE_ENV, secs.to_string());
+    }
     let out = match input {
         None => fleet_base::output(cmd.stdin(Stdio::null())),
         Some(b) => fed(&mut cmd, b),
@@ -602,7 +620,7 @@ pub(super) fn branch_policy(pr: &Pr, repo: &str, base: &str) -> Policy {
         return fj_policy(&mut cl, &pr.fj, base);
     }
     let rules = format!("repos/{repo}/rules/branches/{base}");
-    let Ok(out) = gh(&strs(&["api", &rules]), None, pr) else {
+    let Ok(out) = gh_aged(&strs(&["api", &rules]), pr, POLL_SHARE_S) else {
         return Policy {
             queue: Some("unread"),
             ..Policy::default()
@@ -613,7 +631,7 @@ pub(super) fn branch_policy(pr: &Pr, repo: &str, base: &str) -> Policy {
         return p;
     }
     let prot = format!("repos/{repo}/branches/{base}/protection");
-    match gh(&strs(&["api", &prot]), None, pr) {
+    match gh_aged(&strs(&["api", &prot]), pr, POLL_SHARE_S) {
         Ok(out) => gh_protection(p, Ok(&String::from_utf8_lossy(&out))),
         Err(f) => gh_protection(p, Err(&f.text())),
     }
@@ -945,7 +963,7 @@ mod tests {
     #[test]
     fn a_forgejo_pr_reads_in_ghs_field_names() {
         let api = r#"{"number":4,"merged":false,"state":"open","base":{"ref":"main","repo":{"full_name":"o/r"}},
-            "head":{"sha":"abc","ref":"b","repo":{"full_name":"f/r"}},"html_url":"u","body":null,
+            "head":{"sha":"abc","ref":"b","repo":{"full_name":"f/r"}},"html_url":"u","title":"fix x","body":null,
             "mergeable":false,"created_at":"t","merged_at":null,"labels":[{"name":"x","id":1}],
             "merge_commit_sha":null}"#;
         let mut cl = fake(vec![reply(0, api, "")]);
@@ -954,9 +972,10 @@ mod tests {
         // Every field agent-land reads, as the shape this replaced gave it (land/pr.rs `shape`); the
         // one change is an unmerged mergeCommit, null as gh prints it, where `shape` gave {"oid":""}.
         let was = v(
-            r#"{"state":"OPEN","baseRefName":"main","url":"u","headRefOid":"abc","headRefName":"b","isCrossRepository":true,"body":"","mergeable":"UNKNOWN","createdAt":"t","mergedAt":null,"labels":[{"name":"x"}]}"#,
+            r#"{"state":"OPEN","baseRefName":"main","url":"u","headRefOid":"abc","headRefName":"b","isCrossRepository":true,"body":"","mergeable":"UNKNOWN","createdAt":"t","mergedAt":null,"labels":[{"name":"x"}],"title":"fix x"}"#,
         );
         for k in [
+            "title",
             "state",
             "baseRefName",
             "url",

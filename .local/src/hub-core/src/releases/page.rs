@@ -10,7 +10,6 @@
 use std::collections::HashMap;
 
 use agent_core::fmt::age;
-use chrono::{Local, TimeZone};
 
 use super::{blank, build, App, AppBuild, Release, Releases, Side, STALE_SECS};
 use crate::app_status::{AppStatus, Check, Day, Incident};
@@ -173,22 +172,36 @@ fn lead(s: &Releases, now: i64, stale: bool) -> Vec<Part> {
     if s.at > 0 {
         parts.push(Part::line(
             &format!("refreshed {} ({} ago)", clock(s.at, now), age(now - s.at)),
-            Tone::warn_if(stale, Tone::Dim),
+            Tone::Plain,
         ));
     }
     if stale {
-        parts.push(Part::line(
-            &format!(
-                "Snapshot taken {} ago, older than the collector's cadence ({}).",
-                age(now - s.at),
-                age(STALE_SECS)
-            ),
-            Tone::Warn,
-        ));
+        parts.push(Part::Tiles {
+            tiles: vec![
+                Tile::figure("Release snapshot", "Stale", Tone::Warn).noted(&format!(
+                    "Snapshot taken {} ago, older than the collector's cadence ({}).",
+                    age(now - s.at),
+                    age(STALE_SECS)
+                )),
+            ],
+        });
     }
-    parts.extend(Part::lines([s.gaps.full()], Tone::Warn));
+    parts.extend(
+        [s.gaps.full()]
+            .into_iter()
+            .filter(|text| !text.is_empty())
+            .map(|text| Part::Tiles {
+                tiles: vec![Tile::figure("Release coverage", "Incomplete", Tone::Warn).noted(text)],
+            })
+            .collect::<Vec<_>>(),
+    );
     for e in &s.errors {
-        parts.push(Part::line(&format!("unread: {}", e.full()), Tone::Warn));
+        parts.push(Part::Tiles {
+            tiles: vec![
+                Tile::figure("Release sources", crate::reading::NOT_READ, Tone::Warn)
+                    .noted(&format!("unread: {}", e.full())),
+            ],
+        });
     }
     parts
 }
@@ -208,7 +221,7 @@ fn foot(s: &Releases, runs: Option<&CountLine>) -> Vec<Part> {
         Some(c) => Part::Tiles {
             tiles: vec![c.tile()],
         },
-        None => Part::line("Release runs: reading...", Tone::Dim),
+        None => Part::line("Release runs: reading...", Tone::Plain),
     });
     parts
 }
@@ -582,7 +595,7 @@ pub fn status(s: &AppStatus, q: &HashMap<String, String>, now: i64) -> Vec<Secti
         }],
     }));
     parts.extend(field("Read", &clock(s.at, now), Tone::Dim));
-    parts.extend(Part::lines(s.errors.iter().map(Shown::full), Tone::Warn));
+    parts.extend(crate::home_view::errors(&s.errors).parts);
     let top = Some(Head::new(
         "Status",
         Tone::verdict(s.level),
@@ -597,10 +610,10 @@ pub fn status(s: &AppStatus, q: &HashMap<String, String>, now: i64) -> Vec<Secti
     if s.checks.is_empty() {
         let groups = s.groups.join(" or ");
         let none = format!("No check reports for {groups} yet.");
-        parts.push(Part::line(&none, Tone::Dim));
+        parts.push(Part::line(&none, Tone::Plain));
     } else if !s.unchecked.is_empty() {
         let none = format!("No Gatus check yet: {}", s.unchecked.join(", "));
-        parts.push(Part::line(&none, Tone::Dim));
+        parts.push(Part::line(&none, Tone::Plain));
     }
     for c in &s.checks {
         parts.extend(check(c, s.at));
@@ -657,7 +670,7 @@ fn check(c: &Check, at: i64) -> Vec<Part> {
         }),
     ];
     out.push(if c.latency.is_empty() {
-        Part::line("No response times in 24 hours.", Tone::Dim)
+        Part::line("No response times in 24 hours.", Tone::Plain)
     } else {
         latency(
             &format!("{}-{}", c.gatus_group, c.check_name),
@@ -682,7 +695,7 @@ fn latency(name: &str, points: &[(i64, f64)], at: i64) -> Part {
         let tip = ms.map_or("no result".into(), |v| format!("average {v:.0} ms"));
         Bar {
             key: format!("h{h}"),
-            bar_label: local(h, "%H:%M"),
+            bar_label: fleet_base::clock::local_clock(h),
             tip: Shown::note_kept(&format!("{}: {tip}", clock(h, at))),
             none: ms.is_none(),
             segs: vec![Seg {
@@ -718,7 +731,7 @@ fn day_bar(d: &Day) -> Bar {
         (all, fail) if (fail as f64) < 0.01 * all as f64 => (Tone::Warn, "busy"),
         _ => (Tone::Bad, "wait"),
     };
-    let label = local(d.at, "%b %-d");
+    let label = crate::text::local_text(d.at, "%b %-d");
     let failed = match d.fail {
         0 => String::new(),
         f => format!(", {f} failed of {all}"),
@@ -731,14 +744,6 @@ fn day_bar(d: &Day) -> Bar {
         segs: vec![Seg { v: 1.0, hue }],
         tone,
     }
-}
-
-/// `t` in local time as `fmt` writes it: a chart's bar label, which carries no date it repeats.
-fn local(t: i64, fmt: &str) -> String {
-    Local
-        .timestamp_opt(t, 0)
-        .single()
-        .map_or(String::new(), |d| d.format(fmt).to_string())
 }
 
 /// An app's incidents of the last 7 days: the check, when it began and ended (ongoing in red) and
@@ -841,7 +846,19 @@ pub fn version(p: &version_page::Page, q: &HashMap<String, String>) -> Vec<Secti
         .map(|(l, n)| Tile::figure(l, &n.to_string(), Tone::Plain))
         .collect(),
     });
-    parts.extend(Part::lines(p.errors.iter().map(Shown::full), Tone::Warn));
+    parts.extend(
+        p.errors
+            .iter()
+            .map(Shown::full)
+            .filter(|text| !text.is_empty())
+            .map(|text| Part::Tiles {
+                tiles: vec![
+                    Tile::figure("Version sources", crate::reading::NOT_READ, Tone::Warn)
+                        .noted(text),
+                ],
+            })
+            .collect::<Vec<_>>(),
+    );
     let version = Section {
         id: "version",
         head,
@@ -965,7 +982,7 @@ fn pipeline(p: &release_page::Page, head: Option<Head>) -> Vec<Part> {
     })];
     out.extend(field("PRs", p.prs_text.full(), Tone::Plain));
     out.extend(field("Rows", p.rows_text.full(), Tone::Plain));
-    out.extend(Part::lines([p.note.full()], Tone::Dim));
+    out.extend(Part::lines([p.note.full()], Tone::Plain));
     out
 }
 

@@ -48,6 +48,7 @@ pub const CELLS: &[&str] = &[
     "dlive",
     "landers",
     "parkn",
+    "outn",
     "wend",
     "askids",
     "askfor",
@@ -158,14 +159,12 @@ pub trait Reads {
     fn stopped(&self, tx: &str, bucket: &str, red: &str, end: &str) -> Option<String>;
     /// edited_work_blockers: unlanded work in other repos the session edited, "" for none.
     fn edited(&self, cwd: &str, edited: &str, sid: &str) -> String;
-    /// repo_prs: the store's PR list (JSON) of `repo`, "" when it cannot answer.
+    /// ref_prs: the store's PR list (JSON) of `repo`, as an item's ref names it, "" when it cannot answer.
     fn repo_prs(&self, repo: &str) -> String;
     /// watch_wait_text over the row's queue lines.
     fn watch_wait(&self, item_of: &str, text: &str, items: &str) -> String;
     fn nudged(&self, sid: &str, fact: &str) -> bool;
     fn escalated(&self, sid: &str, fact: &str) -> bool;
-    /// The close mark `$CLOSED/<sid>` exists.
-    fn closed(&self, sid: &str) -> bool;
     fn labels(&self, sid: &str) -> String;
     /// `agent-core project for-path`: the project a path belongs to.
     fn project_of(&self, path: &str) -> String;
@@ -546,14 +545,14 @@ pub fn fact_step(c: &Cells, v: &Verdict, r: &dyn Reads) -> Fact {
     if !v.stopat.is_empty() {
         fact = format!("{fact} at {}", v.stopat);
     }
-    if bucket.ends_with(&format!("PR #{pr} conflicts with the default branch")) {
+    if bucket.ends_with(&format!("PR #{pr} conflicts with its base branch")) {
         fact = format!("{fact} base {}", crate::store::text::cut(c.v("fork"), 12));
     } else if c.v("state") == "OPEN" && c.v("oid") != "-" {
         fact = format!("{fact}@{}", crate::store::text::cut(c.v("oid"), 12));
     }
     let sid = c.v("sid");
     Fact {
-        nudged: r.nudged(sid, &fact) || r.closed(sid),
+        nudged: r.nudged(sid, &fact),
         escalated: r.escalated(sid, &fact),
         bucket,
         blk,
@@ -681,6 +680,7 @@ const COLS: &[Col] = {
         WaitProject,
         Or("iat", "-"),
         Or("dialog", "-"),
+        Or("outn", "0"),
     ]
 };
 

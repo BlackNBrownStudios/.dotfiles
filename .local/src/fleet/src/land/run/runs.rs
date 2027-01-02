@@ -1,7 +1,9 @@
 //! The workflow runs on the head: the newer run a red gave way to, a re-run that dropped its checks or
 //! never started, and a run held on a workflow the base has since fixed.
 
+use super::jobs::moved;
 use super::{since, Gate, Land};
+use crate::gh_wrap::FIXED_SHARE_S;
 use crate::land::gate::ctx::{git, word};
 use crate::land::gate::fail;
 use crate::land::plumb::{lastline, net_error};
@@ -95,8 +97,8 @@ fn stuck(run: &Value, jobs: &Value, now: i64) -> Option<Stuck> {
     })
 }
 
-/// The longest-queued job of a run made at MADE: its wait and its name.
-fn oldest_queued(jobs: &Value, made: i64, now: i64) -> Option<(i64, String)> {
+/// The jobs of a run made at MADE queued for BUDGET seconds or more, longest first: each one's wait and name.
+fn overdue(jobs: &Value, made: i64, now: i64, budget: i64) -> Vec<(i64, String)> {
     // A queued job's startedAt can be empty or zero, so the run's createdAt stands in.
     let from = |j: &Value| match j.str_at("startedAt") {
         s if s > "2000" => epoch_of(s).unwrap_or(made),
@@ -104,12 +106,15 @@ fn oldest_queued(jobs: &Value, made: i64, now: i64) -> Option<(i64, String)> {
     };
     let queued = |j: &&Value| matches!(j.str_at("status"), "queued" | "pending" | "requested");
     let waits = jobs.at("jobs").items().iter().filter(queued);
-    waits
+    let mut late: Vec<(i64, String)> = waits
         .map(|j| (now - from(j), j.str_at("name").to_string()))
-        .max_by_key(|(age, _)| *age)
+        .filter(|(age, _)| *age >= budget)
+        .collect();
+    late.sort_by_key(|(age, _)| -age);
+    late
 }
 
-/// The local actions and workflows a workflow's text calls: each `uses: ./<path>`.
+/// The local workflows a workflow's text calls: each `uses: ./.github/workflows/<file>`.
 fn called(text: &str) -> Vec<String> {
     let mut paths: Vec<String> = text
         .lines()
@@ -123,14 +128,30 @@ fn called(text: &str) -> Vec<String> {
             let end = l.find(|c: char| "'\"@".contains(c) || c.is_whitespace());
             Some(l[..end.unwrap_or(l.len())].to_string())
         })
-        .filter(|p| !p.is_empty())
+        .filter(|p| p.starts_with(".github/workflows/"))
         .collect();
     paths.sort();
     paths.dedup();
     paths
 }
 
-/// An open first-attempt run whose job no runner takes, and the base's commit that changed its workflow since.
+/// Whether the base commit on LINE (`%H %ct %s`) changed the job JOB of the workflow at PATH. A file the commit or its
+/// parent lacks holds no job; one that is not YAML is named and counts as no change.
+fn changed(line: &str, path: &str, job: &str) -> bool {
+    let sha = word(line, 0);
+    let at = |rev: &str, p: &str| git(&["show", &format!("{rev}:{p}")]).unwrap_or_default();
+    let (before, after) = (|p: &str| at(&format!("{sha}^"), p), |p: &str| at(sha, p));
+    moved(&before, &after, path, job).unwrap_or_else(|e| {
+        println!(
+            "checks: reading the job {job} at base commit {} for a stale workflow failed: {}",
+            json::head(sha, 10),
+            lastline(&e)
+        );
+        false
+    })
+}
+
+/// An open first-attempt run whose job no runner takes, and the base's commit that changed that job since.
 struct Stale {
     id: String,
     line: String,
@@ -277,12 +298,12 @@ impl Land {
         format!("{}.{}m", b / 60, b % 60 / 6)
     }
 
-    /// Whether an open first-attempt run on HEAD had a job queued past the start budget while the base changed that run's
-    /// workflow, or a local workflow or action it calls (one level deep), after the run was created; then the base is
-    /// merged up and pushed and that run cancelled, so the new run reads the fixed file. A pull_request run reads its
+    /// Whether an open first-attempt run on HEAD had a job queued past the start budget while the base changed that job,
+    /// in the run's workflow or a local one it calls (one level deep), after the run was created; then the base is merged
+    /// up and pushed and that run cancelled, so the new run reads the fixed file. A pull_request run reads its
     /// workflows from the merge ref of its push, so a job asking for a runner label no runner has never starts until the
-    /// head is pushed again (ar-8382). A queued job whose workflow the base has not touched holds nothing, and a base
-    /// edit to it that fixed nothing costs one push to the back of the pool, so this fires once per land.
+    /// head is pushed again (ar-8382). A base edit to any other job leaves the run its place in a full pool (ar-13309), and
+    /// one to this job that fixed nothing costs one push to the back of it, so this fires once per land.
     pub(super) fn stale_workflow_run(&mut self, runs: &Value) -> Gate<bool> {
         let Some(repo) = self
             .c
@@ -328,7 +349,7 @@ impl Land {
     /// The workflow file of WF's run ID, one the repo holds. A failed read is named and counts as none.
     fn workflow_file(&self, repo: &str, id: &str, wf: &str) -> Option<String> {
         let run = format!("repos/{repo}/actions/runs/{id}");
-        let got = self.gh(&["api", &run, "--jq", ".path"]);
+        let got = self.gh_aged(&["api", &run, "--jq", ".path"], FIXED_SHARE_S);
         if !got.ok {
             println!(
                 "checks: reading the workflow file of {wf} run {id} failed: {}",
@@ -340,7 +361,7 @@ impl Land {
         path.starts_with(".github/").then(|| path.to_string())
     }
 
-    /// RUN, made at MADE, when its queued job waits on a workflow the base has changed since. A failed read is named and
+    /// RUN, made at MADE, when the base has changed a job it has queued past the start budget since. A failed read is named and
     /// counts as none.
     fn stale(&mut self, run: &Value, made: i64, repo: &str) -> Option<Stale> {
         let id = run.at("databaseId").text();
@@ -353,8 +374,9 @@ impl Land {
             );
             return None;
         }
-        let (age, job) = oldest_queued(&json::parse(&jobs.out)?, made, now())?;
-        if age < self.k.start_budget as i64 {
+        let budget = self.k.start_budget as i64;
+        let late = overdue(&json::parse(&jobs.out)?, made, now(), budget);
+        if late.is_empty() {
             return None;
         }
         let path = self.workflow_file(repo, &id, &wf)?;
@@ -373,30 +395,24 @@ impl Land {
         args.push(&path);
         let log = git(&args).ok()?;
         // Newest first: the base is linear, so the first commit that landed before the run ends the search.
-        let mut fix = None;
         for l in log.lines() {
             match self.landed(repo, l) {
-                Some(t) if t > made => {
-                    fix = Some(l);
-                    break;
-                }
+                Some(t) if t > made => {}
                 Some(_) => break,
                 None => continue,
             }
+            let Some((age, job)) = late.iter().find(|(_, job)| changed(l, &path, job)) else {
+                continue;
+            };
+            let (sha, subject) = (json::head(l, 10), l.splitn(3, ' ').nth(2).unwrap_or(""));
+            let line = format!("checks: {wf} run {id} on the head has had its job {job} queued {}, past the {} CI budget, and {onto} changed that job in {path} or what it calls after the run was created ({sha} {subject}): merging {onto} up for a run on the fixed workflow", since(*age), self.start_cap());
+            return Some(Stale {
+                id,
+                line,
+                workflow: wf,
+            });
         }
-        let fix = fix?;
-        let (sha, subject) = (json::head(fix, 10), fix.splitn(3, ' ').nth(2).unwrap_or(""));
-        let or = if calls.is_empty() {
-            ""
-        } else {
-            " or what it calls"
-        };
-        let line = format!("checks: {wf} run {id} on the head has had its job {job} queued {}, past the {} CI budget, and {onto} changed {path}{or} after the run was created ({sha} {subject}): merging {onto} up for a run on the fixed workflow", since(age), self.start_cap());
-        Some(Stale {
-            id,
-            line,
-            workflow: wf,
-        })
+        None
     }
 
     /// When the base commit on LINE (`%H %ct %s`) landed: the merged_at of the PR that merged it (its merge_commit_sha),
@@ -560,17 +576,22 @@ mod tests {
     #[test]
     fn a_workflows_local_calls_are_its_uses_lines() {
         let text = "jobs:\n  a:\n    uses: ./.github/workflows/b.yml\n    steps:\n      - uses: './.github/actions/x'\n      - uses: actions/checkout@v4\n";
-        assert_eq!(
-            called(text),
-            [".github/actions/x", ".github/workflows/b.yml"]
-        );
+        assert_eq!(called(text), [".github/workflows/b.yml"]);
     }
 
     #[test]
-    fn a_queued_job_with_no_start_waits_from_its_runs_creation() {
+    fn the_overdue_jobs_are_the_queued_ones_past_the_budget_longest_first() {
         let jobs = v(
-            r#"{"jobs":[{"name":"a","status":"queued","startedAt":"0001-01-01T00:00:00Z"},{"name":"b","status":"completed"}]}"#,
+            r#"{"jobs":[{"name":"a","status":"queued","startedAt":"0001-01-01T00:00:00Z"},{"name":"b","status":"completed"},{"name":"c","status":"queued","startedAt":"1970-01-01T00:00:00Z"}]}"#,
         );
-        assert_eq!(oldest_queued(&jobs, 100, 700), Some((600, "a".into())));
+        let late = [(600, "a".to_string()), (600, "c".to_string())];
+        assert_eq!(overdue(&jobs, 100, 700, 600), late);
+        assert!(overdue(&jobs, 100, 700, 601).is_empty());
+        let jobs = v(
+            r#"{"jobs":[{"name":"a","status":"queued","startedAt":"2026-01-01T00:05:00Z"},{"name":"b","status":"queued","startedAt":"2026-01-01T00:00:00Z"}]}"#,
+        );
+        let now = epoch_of("2026-01-01T00:10:00Z").unwrap();
+        let late = [(600, "b".to_string()), (300, "a".to_string())];
+        assert_eq!(overdue(&jobs, 0, now, 300), late);
     }
 }

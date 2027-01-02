@@ -9,10 +9,9 @@ setup() {
   sandbox_init basic
   export FLEET_BENCH_DIR="$HOME/.agent/bench"
   export AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"
-  export BENCH_LIB_DIR="$REPO_ROOT/.local/lib"
   export FLEET_TOOL_STUBS="$SANDBOX/bin"   # fleet-bench reads the queue in its own process: a stub of agent-queue answers there too
   export BENCH_SESSIONS_CMD=sessions-stub   # on PATH: the sandbox path has a space
-  export TRIAGE_ITEMS_CMD=true TRIAGE_WATCH_STATE="$SANDBOX/no-wc" TRIAGE_PROMOTE_CMD=false TRIAGE_ASK_CMD=false   # nor the real queue, watch state, dispatcher or asks for reds
+  export TRIAGE_ITEMS_CMD=true TRIAGE_WATCH_STATE="$SANDBOX/no-wc" TRIAGE_PROMOTE_CMD=false TRIAGE_DROP_CMD=false TRIAGE_ASK_CMD=false   # nor the real queue, watch state, dispatcher or asks for reds
   export BENCH_BASIS_MIN_N=1   # most fixtures measure one phase; the minimum has its own tests
   export BENCH_PROM_TSV=/dev/null BENCH_MERGES_TSV=/dev/null   # no test here reaches Prometheus or a remote
   export DISPATCH_OFF_PROJECTS=   # nor the real project pages' #dispatch/off tags: no project is off unless a test sets one
@@ -30,7 +29,7 @@ setup() {
   export KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
   # nor the real boards, epics or doctor: the chain KPIs read ? unless a test serves them
   export BENCH_VERDICTS_CMD=false   # nor the real dispatch judge
-  export BENCH_PROFILE=personal BENCH_LESSONS_CMD=false BENCH_DONE_ITEMS_CMD=false BENCH_BOARD_CMD=false BENCH_BOARD_IDS_CMD=false BENCH_PROJECTS_CMD=false BENCH_PROJECT_DIRS_CMD=false BENCH_HUB_PROJECTS_CMD=false BENCH_DOCTOR_LAST="$SANDBOX/doctor.last" BENCH_STOCK_LAST="$SANDBOX/stock.last" BENCH_INGEST="$SANDBOX/ingest.jsonl"
+  export BENCH_PROFILE=personal BENCH_LESSONS_CMD=false BENCH_DONE_ITEMS_CMD=false BENCH_MERGED_PRS_CMD=false BENCH_BOARD_CMD=false BENCH_BOARD_IDS_CMD=false BENCH_PROJECTS_CMD=false BENCH_PROJECT_DIRS_CMD=false BENCH_HUB_PROJECTS_CMD=false BENCH_DOCTOR_LAST="$SANDBOX/doctor.last" BENCH_STOCK_LAST="$SANDBOX/stock.last" BENCH_INGEST="$SANDBOX/ingest.jsonl"
   export BENCH_STEPS_CMD=false BENCH_MIX_CMD=false   # nor the real chain event log or class mix
   export BENCH_CHURN_MERGES_CMD=false   # nor the real merge log: the churn KPIs read no merges unless a test serves them
   export BENCH_STOPPED_CMD=false PIPELINE_SNAPSHOT="$SANDBOX/pipeline/pipeline.json" FLEET_LEASE=false   # nor the real dispatch, snapshot or lease (no tick pushes to a peer)
@@ -43,8 +42,6 @@ setup() {
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SNAP" > "$SANDBOX/bin/sessions-stub"
   chmod +x "$SANDBOX/bin/sessions-stub"
   SUBJECT="$REPO_ROOT/.local/bin/fleet-bench"
-  # What a test sources: $SUBJECT is the Rust front, which a shell cannot source.
-  SUBJECT_SRC="$REPO_ROOT/.local/src/fleet-bench/fleet-bench"
   SUBJECT_TRIAGE="$REPO_ROOT/.local/bin/fleet-triage"
   T0=1793160000
   # agent-queue stats, canned: records --since and every argument, and serves $QSTATS when it exists, else fails
@@ -79,8 +76,8 @@ board_up() {
   return "$rc"
 }
 
-# triage_spent_write <spent> [routed rows]: records a pass's spent causes and its held asks (needs bench_store: source "$SUBJECT_SRC").
-triage_spent_write() { bench_store triage-spent-write --spent "$1" <<<"${2:-}"; }
+# triage_spent_write <spent> [routed rows]: records a pass's spent causes and its held asks.
+triage_spent_write() { "$SUBJECT_TRIAGE" store triage-spent-write --spent "$1" <<<"${2:-}"; }
 
 # upsert_why <key> <priority>: the priority reason a triage row takes.
 upsert_why() { "$SUBJECT_TRIAGE" store upsert-why -- "$1" "$2"; }
@@ -288,7 +285,8 @@ errlog() {
     '{name: $n, finished: $f, outcome: "WORKED", err: [$a, $b]}' >> "$AGENTCTL_STATE_DIR/runs.jsonl"
 }
 
-# log_triage_setup: triage_setup, a promote stub logging to $PLOG and an empty route table
+# log_triage_setup: triage_setup, a promote stub logging to $PLOG, a drop stub logging to $DROPLOG (it exits
+# $DROP_RC) and an empty route table
 log_triage_setup() {
   triage_setup
   mkdir -p "$AGENTCTL_STATE_DIR"; PLOG="$SANDBOX/promote.log"
@@ -303,7 +301,9 @@ log_triage_setup() {
   # ASKWHY and answered_at ASKANSWERED name
   ASKLOG="$SANDBOX/ask.log"; export TRIAGE_ASK_CMD=ask-stub
   printf '#!/usr/bin/env bash\n[ "$1" != capability-keys ] || { printf "sudo-workstation\\nphysical\\n"; exit; }\nprintf "%%s\\n" "$*" >> %q\ncase $1 in post) echo Ask123 ;; show) echo "status: ${ASKSTATUS:-pending}"; [ -z "${ASKCLOSED:-}" ] || echo "closed_at: $ASKCLOSED"; [ -z "${ASKWHY:-}" ] || echo "closed_reason: $ASKWHY"; [ -z "${ASKANSWERED:-}" ] || echo "answered_at: $ASKANSWERED" ;; esac\n' "$ASKLOG" > "$SANDBOX/bin/ask-stub"
-  chmod +x "$SANDBOX/bin/promote-stub" "$SANDBOX/bin/ask-stub"
+  DROPLOG="$SANDBOX/drop.log"; export TRIAGE_DROP_CMD=drop-stub
+  printf '#!/usr/bin/env bash\necho "$*" >> %q\nexit "${DROP_RC:-0}"\n' "$DROPLOG" > "$SANDBOX/bin/drop-stub"
+  chmod +x "$SANDBOX/bin/promote-stub" "$SANDBOX/bin/drop-stub" "$SANDBOX/bin/ask-stub"
   # one error in two runs (the pid, path and stamp differ), one error in a single run, one run
   # outside the window, and a range the log rotation took away
   errlog alpha -7200 '[2026-11-05T01:00:00-08:00] error: lock /run/a/1.lock held by pid 4411' 'just noise'
@@ -407,9 +407,12 @@ chain_fixture() {
   jq -cn '[{name: "game", epics: [{id: "g-0", open: 1, done: 2}]}, {name: "tools", epics: [{id: "t-0", open: 1, done: 0}]}]' > "$PJSON"
   printf '{"rows":[]}\n' > "$SANDBOX/ids.json"; printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/ids.json" > "$SANDBOX/bin/ids-stub"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$BJSON" > "$SANDBOX/bin/board-stub"
+  MERGED="$SANDBOX/merged.json"; echo '[]' > "$MERGED"
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$MERGED" > "$SANDBOX/bin/merged-stub"; chmod +x "$SANDBOX/bin/merged-stub"
+  export BENCH_MERGED_PRS_CMD=merged-stub
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$PJSON" > "$SANDBOX/bin/projects-stub"
   chmod +x "$SANDBOX/bin/ids-stub" "$SANDBOX/bin/done-stub" "$SANDBOX/bin/board-stub" "$SANDBOX/bin/projects-stub"
-  printf 'PASS  map is valid JSON\nWARN  one stale anchor\n' > "$BENCH_DOCTOR_LAST"
+  printf '# scanned %s night 20261107 on h\nPASS  map is valid JSON\nWARN  one stale anchor\n' "$BENCH_NOW" > "$BENCH_DOCTOR_LAST"
 }
 
 # pipeline_fixture: one item at each queue step, one open agent row still unpicked and one the queued item
@@ -540,7 +543,7 @@ item() {
 }
 
 # caused <text> <id>: the marker body of a row: its id, and on a keyed text (leading #tags cut, as
-# board_key_rows cuts them) the cause and origin fleet-bench files that key's row with (key_cause of the
+# the keyed-row read cuts them) the cause and origin fleet-bench files that key's row with (key_cause of the
 # pass's key, which has no trailing space: the native runner rows write `fix(runner): <name> is`)
 caused() {
   (

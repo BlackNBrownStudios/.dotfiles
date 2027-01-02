@@ -75,10 +75,8 @@ fn cron_prev_finds_the_last_due_minute_before_now() {
 #[test]
 fn cron_next_counts_days_and_months_from_one_and_takes_either_day_field() {
     let at = |y, m, d| {
-        chrono::NaiveDate::from_ymd_opt(y, m, d)
-            .and_then(|x| x.and_hms_opt(0, 0, 0))
-            .map(|x| x.and_utc().timestamp())
-            .unwrap()
+        use agent_core::day;
+        day::between(day::EPOCH, day::new(y, m, d).unwrap()) * 86_400
     };
     // Odd days and January, April...: a */N from zero would land on even days and March.
     assert_eq!(
@@ -657,6 +655,31 @@ fn row(kind: &str, name: &str, streak: i32, purpose: &str) -> Schedule {
     r
 }
 
+fn said(s: &Schedules) -> (String, String, crate::view::Tone) {
+    let (rows, t) = crate::table::View::default().summary(&s.rows);
+    let p = super::page::page(s, &rows, t, "");
+    let crate::view::Part::Tiles { tiles } = &p[0].parts[0] else {
+        panic!("no tiles")
+    };
+    let t: Vec<String> = tiles
+        .iter()
+        .map(|t| format!("{} {}", t.label.full(), t.value.full()))
+        .collect();
+    let crate::view::Part::Tiles { tiles: read } = &p[0].parts[1] else {
+        panic!("no CI read tile")
+    };
+    assert_eq!(read[0].label.full(), "CI read");
+    assert_eq!(
+        read[0].tone,
+        crate::view::Tone::warn_if(s.ci_at.is_none(), crate::view::Tone::Plain)
+    );
+    (
+        t.join(", "),
+        read[0].value.full().to_string(),
+        tiles[1].tone,
+    )
+}
+
 #[test]
 fn exceptions_lead_and_the_page_tiles_count_them() {
     let mut quiet = row(TIMER, "quiet", 4, "why");
@@ -682,21 +705,6 @@ fn exceptions_lead_and_the_page_tiles_count_them() {
         ci_at: Some(AT - 600),
         rows,
         ..Schedules::default()
-    };
-    let said = |s: &Schedules| {
-        let (rows, t) = crate::table::View::default().summary(&s.rows);
-        let p = super::page::page(s, &rows, t, "");
-        let crate::view::Part::Tiles { tiles } = &p[0].parts[0] else {
-            panic!("no tiles")
-        };
-        let t: Vec<String> = tiles
-            .iter()
-            .map(|t| format!("{} {}", t.label.full(), t.value.full()))
-            .collect();
-        let crate::view::Part::Line { runs } = &p[0].parts[1] else {
-            panic!("no CI line")
-        };
-        (t.join(", "), runs[0].text.full().to_string(), tiles[1].tone)
     };
     assert_eq!(
         said(&s),
@@ -874,7 +882,7 @@ fn the_tab_reads_back_the_same_so_a_restart_can_load_it() {
 mod the_page {
     use super::super::page::{self, cols, key};
     use super::*;
-    use crate::view::{How, Kind, Part};
+    use crate::view::{How, Kind, Part, Tone};
 
     fn sample() -> Schedules {
         let row = |kind: &str, name: &str, page: &str| Schedule {
@@ -944,7 +952,7 @@ mod the_page {
         let p = build(&s, &key(&s.rows[0]));
         let parts = &p[1].parts;
         assert!(
-            matches!(&parts[0], Part::Line { runs } if runs[0].text.full().starts_with("no purpose written"))
+            matches!(&parts[0], Part::Tiles { tiles } if tiles[0].label.full() == "Purpose" && tiles[0].value.full() == "Missing" && tiles[0].tone == Tone::Warn && tiles[0].sub[0].text.full().starts_with("no purpose written"))
         );
         let runs = parts
             .iter()
@@ -961,7 +969,7 @@ mod the_page {
         let s = sample();
         let p = build(&s, "");
         assert!(
-            matches!(&p[0].parts[2], Part::Line { runs } if runs[0].text.full() == "unread: k8s: prometheus down")
+            matches!(&p[0].parts[2], Part::Tiles { tiles } if tiles[0].label.full() == "Schedule sources" && tiles[0].tone == Tone::Warn && tiles[0].sub[0].text.full() == "unread: k8s: prometheus down")
         );
         let (rows, t) = View::new::<Schedule>("nothing-matches", "", "", "").summary(&s.rows);
         let none = page::page(&s, &rows, t, "");

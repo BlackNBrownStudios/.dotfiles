@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::session_actions::{argv, Runner};
-use crate::table::{Row, Val};
+use crate::table::{Row, Sum, Val};
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
@@ -34,9 +34,7 @@ pub struct Proposal {
 impl Proposal {
     /// When it was filed, in epoch seconds.
     pub fn at(&self) -> Option<i64> {
-        chrono::DateTime::parse_from_rfc3339(&self.created)
-            .ok()
-            .map(|t| t.timestamp())
+        crate::fleet::ts(&self.created)
     }
 }
 
@@ -45,6 +43,7 @@ impl Row for Proposal {
     const COLUMNS: &'static [&'static str] = &["stream", "project", "proposal", "created", "verb"];
     const STATES: &'static [&'static str] = &["all", "queue", "row", "mem0", "none"];
     const FACETS: &'static [&'static str] = &["stream", "project"];
+    const KEY: &'static [&'static str] = &["project", "stream", "proposal"];
     const LEAD: &'static str = "proposal";
     const GLANCE: &'static [&'static str] = &["stream", "project"];
 
@@ -110,6 +109,8 @@ impl Row for StreamRow {
     const COLUMNS: &'static [&'static str] = &["stream", "project", "newest", "oldest", "count"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["project"];
+    const KEY: &'static [&'static str] = &["project", "stream"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("count", Sum::Count)];
     const LEAD: &'static str = "stream";
     const GLANCE: &'static [&'static str] = &["project", "count"];
 

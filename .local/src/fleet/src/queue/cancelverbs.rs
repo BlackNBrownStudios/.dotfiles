@@ -18,7 +18,7 @@ use super::cli::options_of;
 use super::close::{cancel_refusal, cancel_why, row_refusal};
 use super::hold::{self, Eval, World, ROW_DROPPED};
 use super::itemevent::{self, chain_event, Event};
-use super::moveverbs::{fatal, op_call, owned, stamp_outcome, world, Ends};
+use super::moveverbs::{fatal, op_call, owned, stamp_outcome, world, Ends, EX_MOVED_ON};
 use super::owners::{self, Ask};
 use super::ownstamps::stamp_own_run;
 use super::setverbs::{caller, env, exclusive, find, guarded, set_header, transition, who};
@@ -34,11 +34,11 @@ use std::process::{Command, Stdio};
 
 /// How far back `agent-ask said` looks for the human's words a --quote cites: agent-hold's HUMAN_QUOTE_SECS.
 const QUOTE_SECS: i64 = 3600; // mechanism: the guard's window matches agent-hold's, the same hour, no operator choice.
-const DROP_USAGE: &str = "usage: agent-queue drop <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>], or drop <slug> (--dup-of <live item slug> | --done-by <owner/repo#N>) --why <what is the same, or what the PR did>";
+const DROP_USAGE: &str = "usage: agent-queue drop <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>] [--if <state>], or drop <slug> (--dup-of <live item slug> | --done-by <owner/repo#N>) --why <what is the same, or what the PR did>";
 /// A word of an ask's text that may be another item's slug: a dash or digit in it.
 const SLUG_WORD: &str = "[A-Za-z0-9][A-Za-z0-9_.+-]*[-0-9][A-Za-z0-9_.+-]*";
 const PR_REF: &str = "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+";
-const PR_URL: &str = "://[^/ ]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+";
+pub(crate) const PR_URL: &str = "://[^/ ]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+";
 
 /// A flag's value, `${2:?<need>}`: refused when it is missing or empty.
 pub(super) fn value<'a>(args: &'a [String], i: usize, need: &str) -> Result<&'a str, i32> {
@@ -56,6 +56,8 @@ struct DropArgs {
     ask: String,
     quote: String,
     as_: String,
+    /// --if: the one state the item may be in.
+    expect: String,
     twin: String,
     pr: String,
 }
@@ -67,8 +69,8 @@ impl DropArgs {
 }
 
 /// drop's flags, each refused when unknown, and the pairs that cannot go together: --ask with --quote,
-/// --dup-of with --done-by, and evidence with --as, --ask or --quote (the evidence is the proof and sets the
-/// as). A drop on evidence needs a one-line --why.
+/// --dup-of with --done-by, and evidence with --as, --ask, --quote or --if (the evidence is the proof and sets
+/// the as). A drop on evidence needs a one-line --why.
 fn drop_args(args: &[String]) -> Result<DropArgs, i32> {
     let mut a = DropArgs::default();
     let mut i = 1;
@@ -85,6 +87,7 @@ fn drop_args(args: &[String]) -> Result<DropArgs, i32> {
                     )));
                 }
             }
+            "--if" => a.expect = value(args, i, "--if needs a state")?.to_string(),
             "--quote" => a.quote = oneline(value(args, i, "--quote needs words the human typed")?),
             "--dup-of" => {
                 a.twin = value(args, i, "--dup-of needs the live item it duplicates")?.to_string()
@@ -105,8 +108,11 @@ fn drop_args(args: &[String]) -> Result<DropArgs, i32> {
     if !a.evidence() {
         return Ok(a);
     }
-    if !a.as_.is_empty() || !a.ask.is_empty() || !a.quote.is_empty() {
-        return Err(die("--dup-of and --done-by are their own proof and set the --as: not with --as, --ask or --quote"));
+    if [&a.as_, &a.ask, &a.quote, &a.expect]
+        .iter()
+        .any(|v| !v.is_empty())
+    {
+        return Err(die("--dup-of and --done-by are their own proof and set the --as: not with --as, --ask, --quote or --if"));
     }
     if a.why.is_empty() {
         return Err(die("drop needs --why: the evidence shows the twin is live or the PR merged, so say what is the same work or what the PR did"));
@@ -117,10 +123,11 @@ fn drop_args(args: &[String]) -> Result<DropArgs, i32> {
     Ok(a)
 }
 
-/// drop <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>]: close an active item
+/// drop <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>] [--if <state>]: close an active item
 /// undelivered on the caller's word. A session or script drops work the human asked for only with an answered
 /// ask or the human's quoted words (guard); an item whose file is gone is closed in the chain record alone
-/// (record_only).
+/// (record_only). --if <state> drops it only while it is in that state, compared under the lock as move --if
+/// does: an item that moved on, or is gone, is left and the exit is 3.
 ///
 /// drop <slug> (--dup-of <twin> | --done-by <PR>) --why <text>: close an item whose evidence says it needs no
 /// run: <twin> is another live item (queued, running or in review) of the same project, or <PR> (owner/repo#N or
@@ -147,6 +154,16 @@ fn drop_in(s: &Setting, args: &[String]) -> Result<(), i32> {
     }
 }
 
+/// Why a drop --if leaves the item: it is not in state `expect`, or has no active file. None for no --if.
+fn moved_on(dir: &Path, slug: &str, file: Option<&Path>, expect: &str) -> Option<String> {
+    let state = file.map_or_else(
+        || "not active".to_string(),
+        |f| store::state_of(dir, &f.to_string_lossy()),
+    );
+    (!expect.is_empty() && state != expect)
+        .then(|| format!("{slug} is {state}, not {expect}: left as it is"))
+}
+
 /// A drop on the caller's word: its guards, then the close.
 fn word_in(s: &Setting, slug: &str, a: &DropArgs) -> Result<(), i32> {
     let by = who();
@@ -159,7 +176,12 @@ fn word_in(s: &Setting, slug: &str, a: &DropArgs) -> Result<(), i32> {
         quote_check(slug, &a.quote)?;
     }
     let _lock = exclusive(s)?;
-    let Some(f) = find(s, slug, false)? else {
+    let found = find(s, slug, false)?;
+    if let Some(no) = moved_on(&s.dir, slug, found.as_deref(), &a.expect) {
+        eprintln!("agent-queue: {no}");
+        return Err(EX_MOVED_ON);
+    }
+    let Some(f) = found else {
         if !a.as_.is_empty() {
             eprintln!("agent-queue: {slug} has no item file, so --as {} is recorded nowhere and reap drops no row: notes ptask <project> drop <row id> --why \"{}\"", a.as_, a.why);
         }
@@ -244,7 +266,7 @@ fn drop_pr(r: &str) -> Result<String, String> {
 
 /// `<host>/<owner>/<repo>/pull/<N>...` (what follows `://`) as owner/repo#N, the digits that open the pull
 /// segment; none when the text is no pull URL.
-fn pull_ref(rest: &str) -> Option<String> {
+pub(crate) fn pull_ref(rest: &str) -> Option<String> {
     let mut seg = rest.splitn(5, '/');
     let (host, owner, repo, pull, tail) = (
         seg.next()?,
@@ -312,7 +334,7 @@ pub fn drop_evidence(args: &[String]) -> i32 {
             Ok(w) => w,
             Err(rc) => return rc,
         };
-        let mut ev = Eval::new(&w);
+        let ev = Eval::new(&w);
         for r in refs {
             if ev.pr_state(&r) == "MERGED" {
                 let _ = writeln!(out, "done-by {r}");
@@ -429,7 +451,6 @@ pub(super) fn close(s: &Setting, f: &Path, c: &Close) -> Result<(), i32> {
         why: &why,
         by: c.by,
         aq_by: c.aq_by,
-        wake_lib: &s.wake_lib(),
     });
     // Close what the item owns, after its event is written, so a close that ends the caller cannot lose the
     // record (ar-4902: four cancels that killed their caller left no item-cancelled line).
@@ -587,7 +608,7 @@ fn close_on(s: &Setting, host: &str, args: &[&str], quiet: bool) -> bool {
     if quiet {
         cmd.stderr(Stdio::null());
     }
-    fleet_base::status(&mut cmd).is_ok_and(|st| st.success())
+    fleet_base::succeeds(&mut cmd)
 }
 
 /// `<slug> <status>`: the first slug in the item's after: that closed other than ok, else the first board row in
@@ -644,7 +665,7 @@ pub(super) fn unlanded(w: &World, words: &str) -> Vec<(String, String)> {
     // sort -uf: one of each ref, case folded.
     refs.sort_by_key(|r| r.to_ascii_lowercase());
     refs.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-    let mut ev = Eval::new(w);
+    let ev = Eval::new(w);
     refs.into_iter()
         .map(|r| (r.to_string(), ev.pr_state_now(r)))
         .filter(|(_, st)| st != "MERGED" && st != "CLOSED")
@@ -1000,6 +1021,29 @@ mod tests {
         // Another live item lists it: it was handed over.
         item(&w, "queued", "taker", "open_pr: O/r#5\n");
         assert!(!held("pr: o/r#5\nmerged: deadbeef\n"));
+    }
+
+    /// ar-13569: triage drops a cleared alert's item only while no run has started it.
+    #[test]
+    fn a_drop_if_leaves_an_item_that_moved_on_or_is_gone() {
+        let s = Scratch::new("cancel-drop-if");
+        let w = world(&s);
+        let queued = item(&w, "queued", "i1", "");
+        let running = item(&w, "running", "i2", "");
+        let left = |f: Option<&str>, expect: &str| moved_on(&w.dir, "i", f.map(Path::new), expect);
+        assert_eq!(left(Some(&queued), "queued"), None);
+        assert_eq!(
+            left(Some(&running), "queued").as_deref(),
+            Some("i is running, not queued: left as it is")
+        );
+        assert_eq!(
+            left(None, "queued").as_deref(),
+            Some("i is not active, not queued: left as it is")
+        );
+        assert_eq!(left(Some(&running), ""), None);
+        // evidence is its own reason, so it takes no state
+        let args = ["i2", "--done-by", "o/r#1", "--if", "queued", "--why", "x"].map(String::from);
+        assert!(drop_args(&args).is_err());
     }
 
     /// ar-12873: dispatch reuses session names, and returning an item in review whose run had long ended killed

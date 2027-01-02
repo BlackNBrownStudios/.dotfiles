@@ -17,7 +17,7 @@ pub(super) async fn watch_board(State(s): State<Shared>) -> ApiResult<Response> 
 pub(super) fn read_watch() -> (Bytes, bool) {
     let watch = boards::watch(
         &boards::fleet_state(),
-        &boards::shepherd_dir().join("watch.log"),
+        &boards::watch_log(),
         &actions::System,
     );
     match serde_json::to_vec(&watch) {
@@ -60,9 +60,9 @@ pub(super) async fn log_day(Query(q): Query<LogQuery>) -> ApiResult<Json<serde_j
         let near = |i: Option<usize>| i.and_then(|i| days.get(i)).cloned();
         let grid = boards::merges_by_hour(
             rec.as_ref().unwrap_or(&serde_json::Value::Null),
-            &chrono::Local,
+            &jiff::tz::TimeZone::system(),
         );
-        let mut page = hub_core::day::day(rec.as_ref(), &grid, chrono::Local::now().timestamp());
+        let mut page = hub_core::day::day(rec.as_ref(), &grid, agent_core::now());
         page.extend(hub_core::day::history(
             &boards::history(&dir, hub_core::day::CHART_DAYS),
             &date,
@@ -93,10 +93,10 @@ pub(super) async fn log_changes(
 ) -> ApiResult<Json<serde_json::Value>> {
     let noisy = q.noisy == "1";
     tokio::task::spawn_blocking(move || {
-        let all = boards::transitions(&boards::shepherd_dir().join("watch.log"));
-        let now = chrono::Local::now().naive_local();
+        let all = boards::transitions(&boards::watch_log());
+        let now = agent_core::now();
         let kept = hub_core::changes::kept(&all, noisy, now);
-        let today = now.date().to_string();
+        let today = fleet_base::clock::local_day(now);
         let vocab = hub_core::vocab::Vocab::read();
         let sec = hub_core::changes::feed(&kept, noisy, &today, &vocab);
         serde_json::json!({ "page": [sec] })

@@ -73,8 +73,11 @@ load 'common'
   assert_failure; assert_output --partial "is done, duplicate or moot, not gone"
   run "$AQ" drop d1 --as duplicate
   assert_failure; assert_output --partial "duplicate drops the item's board row with its --why"
+  # --if: another state leaves the item, exit 3; the item's own state drops it (ar-13569)
+  run "$AQ" drop d1 --as duplicate --if running --why "x"
+  assert_failure 3; assert_output --partial "d1 is queued, not running: left as it is"
   [ -n "$(item queued d1)" ]
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop d1 --as duplicate --why "duplicate of d2"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop d1 --as duplicate --if queued --why "duplicate of d2"
   assert_success
   f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-d1.md)"
   [ "$(field "$f" cancel_as)" = duplicate ]
@@ -510,6 +513,22 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   z="$(grep -rl "za (a) closed failed" "$HOME/.agent/asks" | awk 'NR<=1')"
   grep -q "^recommend: drop" "$z"
   grep -qx "options: retry|drop" "$z"
+  # Tries that do not read recommend nothing: no ask until they do (ar-13447).
+  export DISPATCH_FIX_TRIES=2 FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
+  mkdir -p "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  "$AQ" add --project game --from shepherd --slug ua "a"
+  legacy ub "after: ua" --project game --from shepherd "b"
+  "$AQ" set ua row=game:gm-6
+  "$AQ" move ua done --status failed >/dev/null
+  run "$AQ" settle-after ua
+  assert_failure 1
+  assert_output --partial "verdicts.jsonl could not be read"
+  assert_output --partial "no ask is filed for the 1 items after it"
+  [ -z "$(field "$(item queued ub)" dead_ask)" ]
+  rmdir "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run "$AQ" settle-after ua
+  assert_success
+  grep -q "^recommend: retry" "$HOME/.agent/asks/game/$(field "$(item queued ub)" dead_ask).md"
   # An ask filed before ar-10081 and answered keep leaves the waits and takes the stamp off, so the next settle asks again.
   "$AQ" add --project game --from shepherd --slug ka "a"
   "$AQ" add --project game --from shepherd --slug ko "other"

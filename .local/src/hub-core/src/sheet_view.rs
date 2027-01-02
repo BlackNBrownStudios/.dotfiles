@@ -7,6 +7,7 @@
 //! them, so the sheet and the hub print the same words. Each line is a [`Shown`] sub, the muted
 //! line beside a record, so `hub ui-text` grades it as the other pages' texts.
 
+use agent_core::day::{self, Day};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -125,9 +126,8 @@ pub fn heads(feed: &Feed, cards: &[Card]) -> Vec<Head> {
 }
 
 /// The day a feed was read, what its forecasts count from.
-pub(crate) fn today_of(feed: &Feed) -> chrono::NaiveDate {
-    chrono::NaiveDate::parse_from_str(&feed.day, "%Y-%m-%d")
-        .unwrap_or_else(|_| chrono::Local::now().date_naive())
+pub(crate) fn today_of(feed: &Feed) -> Day {
+    day::parse(&feed.day).unwrap_or_else(day::today)
 }
 
 /// The feed with each open row's `forecast` and `queue` filled in, and the stats and queue it
@@ -170,7 +170,7 @@ pub fn join(mut feed: Feed, stats: Result<&[Stats], &str>, queue: &crate::queue:
 /// project's net rate, as days from `today`. A leaf is a row in an open section that no row
 /// names in `#of/`: an epic or parent weighs what its children weigh, so it adds nothing and
 /// gets no day. A project with no net rate gets no day, never a guess.
-fn forecast(feed: &mut Feed, stats: &[Stats], today: chrono::NaiveDate) {
+fn forecast(feed: &mut Feed, stats: &[Stats], today: Day) {
     let parents: std::collections::HashSet<String> = feed
         .rows
         .iter()
@@ -203,7 +203,7 @@ fn forecast(feed: &mut Feed, stats: &[Stats], today: chrono::NaiveDate) {
         input.push(((r.wire.profile.clone(), project), r.wire.weight, rate));
     }
     for (i, days) in leaves.into_iter().zip(throughput::row_days(input)) {
-        feed.rows[i].forecast = days.map(|d| (today + chrono::Days::new(u64::from(d))).to_string());
+        feed.rows[i].forecast = days.map(|d| day::text(day::add(today, d.into())));
     }
 }
 
@@ -236,7 +236,7 @@ pub fn gather() -> Value {
         Some(&feed),
         &projects::fleet_state(),
         Some(&queue),
-        chrono::Utc::now(),
+        agent_core::now(),
     )
     .cards;
     json!({
@@ -316,8 +316,8 @@ mod tests {
         assert_eq!(f.errors, ["queue: stale", "notes projects: down"]);
     }
 
-    fn day(s: &str) -> chrono::NaiveDate {
-        chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+    fn day(s: &str) -> Day {
+        day::parse(s).unwrap()
     }
 
     fn row(id: &str, section: &str, rank: u64, weight: u32) -> Row {

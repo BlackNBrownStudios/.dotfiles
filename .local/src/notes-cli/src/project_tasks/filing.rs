@@ -1,10 +1,11 @@
 //! the inbox, intake refusals, filing a row and its ids
 
 use super::*;
-use kind_check::{followup_row_refusal, self_filed_refusal, SHARED_RED_FILER};
+use kind_check::{followup_row_refusal, self_filed_refusal};
 
 mod kind_check;
 use crate::admission;
+use agent_core::day::{self, Day};
 
 /// The tag a human's want carries on the agent board, put there by the writer.
 pub(super) const WANT_TAG: &str = "#requested";
@@ -100,7 +101,7 @@ const INBOX_PLAN: &str = "inbox-plan";
 ///
 /// A name is the process's, never the caller's word: `--origin <name>` counts only when it is
 /// the runner's own `AGENTCTL_NAME` (with no session in the environment) or the parent process
-/// runs a script of that basename, and `--origin plan` only when that parent is `agent-queue`
+/// runs a script of that basename (fleet-triage files as `fleet-bench`), and `--origin plan` only when that parent is `agent-queue`
 /// filing a plan's phase row (`AQ_ITEM_PLAN` set, its `file_story`). A vouched name sends no
 /// automated row past the outbox: it labels the `added` event, and passes a plan's phase and a
 /// story row by the evidence gate and the pause ([`Writer::gated`], [`Writer::held_by_pause`]).
@@ -234,6 +235,7 @@ impl Writer {
         let script = parent_script(parent);
         let vouched = |o: &str| match o {
             ORIGIN_PLAN => plan && script == Some(crate::ingest::ORIGIN_STORY),
+            cause::ORIGIN_RED if script == Some(cause::RED_TOOL) => true,
             _ => runner_name == Some(o) || script == Some(o),
         };
         let (name, refused) = match origin {
@@ -519,7 +521,7 @@ pub(super) fn followup_refusal(
     // improvement and leaves a paused board's line in the inbox (route.sh `file_routed`), so a split
     // with one unevidenced row is refused by the gate even on a paused board.
     for row in &rows {
-        if ungated || crate::gate::shared_red_line(&line.text, row, SHARED_RED_FILER) {
+        if ungated || crate::gate::runner_row::admits_line(&line.text, row) {
             continue;
         }
         let why = followup_row_refusal(
@@ -708,14 +710,14 @@ pub(super) fn carry_sizing(old: &str, new: &str) -> String {
 
 /// The marker token on a row the triager filed today: `filed:YYYY-MM-DD`. The tiers line's
 /// Filed today reads it back with [`filed_on`].
-pub(crate) fn filed_token(day: chrono::NaiveDate) -> String {
-    format!("filed:{}", day.format("%Y-%m-%d"))
+pub(crate) fn filed_token(day: Day) -> String {
+    format!("filed:{}", day::text(day))
 }
 
 /// The day a row was filed from an inbox, from its `filed:` marker token.
 pub(crate) fn filed_on(line: &str) -> Option<String> {
     md::marker_token(line, "filed:")
-        .filter(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok())
+        .filter(|d| day::parse(d).is_some())
         .map(str::to_string)
 }
 
@@ -771,6 +773,9 @@ pub(crate) struct Filing {
     /// How the sweep decided it (`--why`), on the ingest event.
     pub why: Option<String>,
     pub how: How,
+    /// An automated writer files it, so a row for the human lane passes the human sheet's door
+    /// ([`refused_on_human_sheet`]).
+    pub gated: bool,
 }
 
 impl Filing {
@@ -1079,6 +1084,9 @@ fn build_rows(
             "not ready for the agent board: {row} ({why}), so it stays in the Inbox"
         )));
     }
+    if let Some(why) = refused_on_human_sheet(how.gated, dest.lane, &line.raw, &block)? {
+        return Ok(Step::Unready(format!("{why}; it stays in the Inbox")));
+    }
     if let FilePass::Fresh(bin) = pass {
         if let Some(rows) = link_standing(p, log, &dest.name, &dest.proj, &texts, bin)? {
             return Ok(Step::Relink(rows));
@@ -1112,7 +1120,7 @@ fn rows_block(
         dest.lane,
         &texts.iter().map(String::as_str).collect::<Vec<_>>(),
     )?;
-    let today = chrono::Local::now().date_naive();
+    let today = day::today();
     let block = new_rows(
         p,
         &dest.name,

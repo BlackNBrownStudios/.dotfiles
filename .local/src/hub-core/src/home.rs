@@ -19,6 +19,7 @@
 
 use std::collections::HashSet;
 
+use agent_core::day;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -448,6 +449,7 @@ impl crate::table::Row for Need {
         "Stopped",
     ];
     const FACETS: &'static [&'static str] = &["project"];
+    const KEY: &'static [&'static str] = &["kind", "project", "what"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "what";
     const GLANCE: &'static [&'static str] = &["kind", "project", "waited"];
@@ -793,10 +795,7 @@ impl Home {
             .filter(|u| !u.is_empty())
             .min()?;
         let day = at.get(..10).unwrap_or(at);
-        Some(
-            chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
-                .map_or_else(|_| day.to_string(), |d| d.format("%b %-d").to_string()),
-        )
+        Some(day::parse(day).map_or_else(|| day.to_string(), |d| day::text_as(d, "%b %-d")))
     }
 }
 
@@ -861,12 +860,9 @@ fn worked_rows(items: &[&Item]) -> HashSet<String> {
 
 /// Unix seconds at the local start of a `YYYY-MM-DD` day, a sheet row's `since`.
 pub(crate) fn day_start(day: &str) -> Option<i64> {
-    use chrono::TimeZone;
-    let d = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
-    chrono::Local
-        .from_local_datetime(&d.and_hms_opt(0, 0, 0)?)
-        .earliest()
-        .map(|t| t.timestamp())
+    let midnight = day::at(day::parse(day)?, jiff::civil::Time::midnight());
+    let at = jiff::tz::TimeZone::system().to_timestamp(midnight).ok()?;
+    Some(at.as_second())
 }
 
 /// A tier-3 queue item (tag `tier3`, merging behind the red-fix gate) that finished failed: it ran unattended, so its failure is the human's.
@@ -893,11 +889,14 @@ pub(crate) fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
 }
 
-/// A session row (fleet-sessions state.json) whose every ask the human parked (`parked_asks`):
-/// it waits on the human's later step, so it is not a Needs you row, and no live read flips it.
-pub(crate) fn waits_on_parked(s: &Value) -> bool {
-    let parked = s["parked_asks"].as_i64().unwrap_or(0);
-    parked > 0 && parked >= s["asks"].as_i64().unwrap_or(0)
+/// A session row (fleet-sessions state.json) whose every ask is parked (`parked_asks`) or filed by a
+/// session outside its item (`outside_asks`, whose own row shows the decision): it is not a Needs you
+/// row, and no live read flips it, since its agent shows neither kind. A dialog open in its own
+/// terminal is its own wait, whatever asks it has.
+pub(crate) fn no_ask_of_its_own(s: &Value) -> bool {
+    let n = |k: &str| s[k].as_i64().unwrap_or(0);
+    !boards::at_dialog(s)
+        && agent_core::asks::none_its_own(n("asks"), n("parked_asks"), n("outside_asks"))
 }
 
 /// The first line, whitespace squeezed, capped at `TEXT_MAX` chars.
@@ -1040,9 +1039,8 @@ fn ask_need(
 
 /// Whether ask `a` waits on a decision. An audit (`audit_of`, posted before ar-4765) reviews an
 /// answer and the fleet reads it: it stands for its item in `needs` and lists nothing.
-/// A machine wait likewise claims its session and item without asking the human.
 fn has_decision(a: &Value) -> bool {
-    str_of(a, "audit_of").is_empty() && a["machine_wait"] != true
+    str_of(a, "audit_of").is_empty()
 }
 
 /// The queued item ask `a` holds once its session is gone: the one tagged `ask:<id>`, or the one
@@ -1138,41 +1136,24 @@ impl Home {
 /// the board feed and, when asked, infra, the slow one, read beside the others.
 pub fn gather(with_infra: bool) -> (Value, Queue, Result<Feed, String>, Option<Infra>) {
     use crate::session_actions::System;
-    let mut state = boards::state(&boards::fleet_state(), &System);
-    let (queue, board, infra, holds) = std::thread::scope(|s| {
+    let state = boards::state(&boards::fleet_state(), &System);
+    let (queue, board, infra) = std::thread::scope(|s| {
         let infra = with_infra.then(|| s.spawn(crate::infra::gather));
-        let holds = s.spawn(|| epic_holds(&System));
         let queue = Queue::read(&System);
         let board = crate::tasks::feed(&System);
-        (
-            queue,
-            board,
-            infra.map(|i| i.join().unwrap_or_default()),
-            holds.join().unwrap_or_default(),
-        )
+        (queue, board, infra.map(|i| i.join().unwrap_or_default()))
     });
-    if state.is_object() {
-        state["epic_holds"] = serde_json::to_value(holds).unwrap_or_default();
-    }
     (state, queue, board, infra)
 }
 
-/// The asks that block an epic idle past `kpi.epic_idle_h_max` (`epics::idle_asks`), for the
-/// state's `epic_holds`. A read that fails holds nothing: the ask stays a decision, as before.
-fn epic_holds(runner: &dyn crate::session_actions::Runner) -> Vec<crate::epics::IdleAsk> {
-    let max = runner
-        .run(&[
-            "settings".into(),
-            "get".into(),
-            "kpi.epic_idle_h_max".into(),
-        ])
-        .ok()
-        .and_then(|t| t.trim().parse::<f64>().ok());
-    let chains = crate::epics::all(runner);
-    match (max, chains) {
-        (Some(m), Ok(c)) => crate::epics::idle_asks(&c, m),
-        _ => Vec::new(),
-    }
+/// Home for the needs pager over `state` (`boards::state`): the queue's items and the board feed are
+/// all it reads. No row it pages comes from Prometheus, the queue's stats or the PR store, so none is
+/// read, and `errors` holds only the reads that failed: with none, the pass is complete.
+pub fn for_pager(state: &Value, runner: &dyn crate::session_actions::Runner, now: i64) -> Home {
+    let items = crate::queue::list(runner, "all");
+    let queue = Queue::from_reads(items, Ok(Default::default()));
+    let board = crate::tasks::feed(runner);
+    read_parts(Some(state), Some(&queue), Some(&board), None, now)
 }
 
 /// The Hold rows of `state["holds"]` (`signals::join`: the standing holds the human set), one a
@@ -1217,6 +1198,7 @@ fn unread_sources(state: Option<&Value>) -> Vec<String> {
             "ntfy" => "no janitor lines are shown",
             "agentctl" => "no budget stops are shown",
             "holds" => "no standing holds are shown",
+            "epic-idle" => "no ask is marked as holding an idle epic",
             _ => return None,
         };
         Some(format!("{u} could not be read, so {what}"))
@@ -1228,6 +1210,30 @@ fn unread_sources(state: Option<&Value>) -> Vec<String> {
 /// Home from fleet-sessions' `state.json` (null when missing), the queue, the board feed,
 /// and infra: NEEDS YOU in `needs` order, the vitals and the chips.
 pub fn build(
+    state: Option<&Value>,
+    queue: Option<&Queue>,
+    board: Option<&Result<Feed, String>>,
+    infra: Option<&Infra>,
+    now: i64,
+) -> Home {
+    let mut h = read_parts(state, queue, board, infra, now);
+    match infra {
+        None => h.errors.note("Prometheus: reading"),
+        Some(i) if !i.ok => h.errors.note(format!(
+            "Prometheus: {}",
+            i.error_text().unwrap_or("did not answer")
+        )),
+        Some(i) => {
+            h.health = i.health();
+            h.vitals = crate::vitals::read(i);
+        }
+    }
+    h
+}
+
+/// `build` without its word on infra, the vitals and the health: the needs, and what the other reads
+/// could not say.
+fn read_parts(
     state: Option<&Value>,
     queue: Option<&Queue>,
     board: Option<&Result<Feed, String>>,
@@ -1263,18 +1269,6 @@ pub fn build(
     ));
     if let Some(q) = queue {
         h.errors.extend(q.errors.iter().cloned());
-    }
-
-    match infra {
-        None => h.errors.note("Prometheus: reading"),
-        Some(i) if !i.ok => h.errors.note(format!(
-            "Prometheus: {}",
-            i.error_text().unwrap_or("did not answer")
-        )),
-        Some(i) => {
-            h.health = i.health();
-            h.vitals = crate::vitals::read(i);
-        }
     }
     h
 }

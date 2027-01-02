@@ -15,7 +15,8 @@ use std::process::Command;
 pub(crate) const ASK_RUNNER: &[&str] = &["agent-ask"];
 
 /// `agent-ask`'s `AGENT_ASK_QUESTION_MAX`: a longer question is refused there, so here first.
-const QUESTION_MAX: usize = 150; // mechanism: agent-ask's own limit, refused here first to say why
+// limit(size): one question, read on a phone; no work waits on it
+const QUESTION_MAX: usize = 150;
 
 /// The answers a row that names none gets: every choice can be taken or left.
 const DEFAULT_OPTIONS: &str = "yes=go ahead|no=leave it as it is";
@@ -26,9 +27,10 @@ fn is_decision(text: &str) -> bool {
 }
 
 /// Whether this add is posted as an ask: a `decide(` row, on the human lane, from an automated
-/// writer ([`Writer::triages`]). The agent lane's `decide(` rows are board work, not a wait.
+/// writer, an intake runner relaying the person's words too (ar-13071: ucp-5058 got in that way).
+/// The agent lane's `decide(` rows are board work, not a wait.
 pub(super) fn routes_to_ask(lane: Lane, writer: &Writer, text: &str) -> bool {
-    lane == Lane::Human && writer.triages() && is_decision(text)
+    lane == Lane::Human && writer.automated && is_decision(text)
 }
 
 /// The value of the detail line `key: <value>`, if any line has it.
@@ -43,8 +45,9 @@ fn detail<'a>(details: &'a [String], key: &str) -> Option<&'a str> {
 }
 
 /// The `agent-ask post` arguments for the row `text` of project `name`. The title is the
-/// question, with its `?` put on; `options:`, `recommend:`, `why:` and `context:` detail lines
-/// become the flags of the same name. A question past [`QUESTION_MAX`] is refused.
+/// question, with its `?` put on; `options:`, `recommend:`, `no-recommend:`, `why:` and
+/// `context:` detail lines become the flags of the same name; a session's post with neither of the
+/// second and third is refused. A question past [`QUESTION_MAX`] is refused.
 fn post_args(name: &str, text: &str, details: &[String]) -> Result<Vec<String>> {
     let mut words: Vec<&str> = text.split_whitespace().collect();
     while words.last().is_some_and(|w| w.starts_with('#')) {
@@ -69,7 +72,7 @@ fn post_args(name: &str, text: &str, details: &[String]) -> Result<Vec<String>> 
             .unwrap_or(DEFAULT_OPTIONS)
             .to_string(),
     );
-    for key in ["recommend", "why", "context"] {
+    for key in ["recommend", "no-recommend", "why", "context"] {
         if let Some(v) = detail(details, key) {
             args.extend([format!("--{key}"), v.to_string()]);
         }
@@ -109,26 +112,80 @@ pub(super) fn post_decision(
 /// The `ptask add` of a decision, posted through `runner`: Some(exit) once it is an ask, None for
 /// any other row (which files as before). `--to` and `--want` aim a row, and an ask has neither, so
 /// they refuse.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn ask_if_decision(
     runner: &[&str],
     log: &Logger,
+    row: &intake::Intake,
+) -> Result<Option<i32>> {
+    let (text, details) = intake::row_line(row.text.trim(), row.details)?;
+    if !routes_to_ask(row.lane, row.writer, text) {
+        return Ok(None);
+    }
+    if row.to.is_some() || row.want.is_some() {
+        bail!("a decision is posted as an ask, which has no `--to` or `--want`; drop them, so nothing was posted");
+    }
+    post_decision(log, runner, row.name, text, &details).map(Some)
+}
+
+/// Triage's `ptask file` of an inbox line (`pick` on `name`'s sheet) on the human lane, by an
+/// automated writer: each `decide(` row it files as (`rows`, else the line as written) is posted
+/// as an ask through `runner` for `project` (else `name`) and taken out of `rows`. Some(exit) when
+/// that leaves no row, the line then dropped from the Inbox under the ptask lock; None when rows
+/// are left (a split's other rows) or none was a choice, which go on to [`file`] and the human
+/// sheet's door there. A routed ask's own row (`(agent-ask <id>;`) is never re-asked; the door
+/// keeps it in the Inbox. Runs before the lock, as [`ask_if_decision`] does.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn file_decision(
+    p: &Profile,
+    log: &Logger,
+    runner: &[&str],
     name: &str,
-    typed: &str,
+    pick: &Pick,
+    project: Option<&str>,
+    rows: &mut Vec<String>,
     details: &[String],
-    to: Option<&str>,
-    want: Option<&str>,
     lane: Lane,
     writer: &Writer,
 ) -> Result<Option<i32>> {
-    let (text, row_details) = intake::row_line(typed.trim(), details)?;
-    if !routes_to_ask(lane, writer, text) {
+    if lane != Lane::Human || !writer.automated {
         return Ok(None);
     }
-    if to.is_some() || want.is_some() {
-        bail!("a decision is posted as an ask, which has no `--to` or `--want`; drop them, so nothing was posted");
+    let Some((_, content)) = sheet_and_content(p, name)? else {
+        return Ok(None);
+    };
+    let lines = sheet::inbox_lines(&content);
+    let Some(line) = picked_line(pick, &lines)?.and_then(|n| lines.iter().find(|l| l.line == n))
+    else {
+        return Ok(None);
+    };
+    let texts = if rows.is_empty() {
+        vec![line.text.clone()]
+    } else {
+        rows.clone()
+    };
+    let (choices, rest): (Vec<String>, Vec<String>) =
+        texts.into_iter().partition(|t| is_decision(t));
+    if md::agent_tag(&line.text) || choices.is_empty() || line.raw.contains("(agent-ask ") {
+        return Ok(None);
     }
-    post_decision(log, runner, name, text, &row_details).map(Some)
+    let all: Vec<String> = line.details.iter().chain(details).cloned().collect();
+    for choice in &choices {
+        let (text, row_details) = intake::row_line(choice.trim(), &all)?;
+        post_decision(log, runner, project.unwrap_or(name), text, &row_details)?;
+    }
+    if !rest.is_empty() {
+        *rows = rest;
+        return Ok(None);
+    }
+    let _lock = p.lock(LOCK)?;
+    inbox_drop(
+        p,
+        log,
+        name,
+        &Pick::Exact(line.raw.clone()),
+        "posted as an ask: a choice is an ask, never a sheet row",
+    )
+    .map(Some)
 }
 
 #[cfg(test)]
@@ -217,6 +274,16 @@ mod tests {
     }
 
     #[test]
+    fn a_taste_row_says_why_it_names_no_pick() {
+        let v = vault("decide-taste", "", "");
+        let row = ["options: a=blue|b=red", "no-recommend: taste"];
+        let (r, args) = run(&v, 0, "decide(ui): which panel colour?", &row);
+        assert_eq!(r.unwrap(), 0);
+        assert!(args.contains("--no-recommend\ntaste\n"), "{args}");
+        assert!(!args.contains("--recommend\n"), "{args}");
+    }
+
+    #[test]
     fn a_row_with_no_options_offers_yes_or_no_and_a_question_mark_is_not_doubled() {
         let v = vault("decide-default", "", "");
         let (r, args) = run(&v, 0, "decide(ui): rename the chip?", &[]);
@@ -277,8 +344,17 @@ mod tests {
             .to_string();
         let runner = ["sh", script.as_str()];
         let agent = Writer::outbox_line(None, None);
-        let ask = |text: &str, to: Option<&str>, lane: Lane, w: &Writer| {
-            ask_if_decision(&runner, &v.log, "scratch", text, &[], to, None, lane, w)
+        let ask = |text: &str, to: Option<&str>, lane: Lane, writer: &Writer| {
+            let row = intake::Intake {
+                name: "scratch",
+                text,
+                details: &[],
+                to,
+                want: None,
+                lane,
+                writer,
+            };
+            ask_if_decision(&runner, &v.log, &row)
         };
         assert_eq!(
             ask("decide(ui): rename it? #size/s", None, Lane::Human, &agent).unwrap(),
@@ -348,5 +424,74 @@ mod tests {
         let args: Vec<&str> = args.lines().collect();
         assert_eq!(args[4], "a=first|b=second");
         assert_eq!(*args.last().unwrap(), "merge #4992 first or second?");
+    }
+
+    const CHOICE: &str = "decide(ucp): give players their own macros #size/m";
+
+    /// `file_decision` of the inbox line `q` on `v` as `rows`, by `w`, through a stub ask.
+    fn file_as(v: &inbox_tests::Vault, q: &str, w: &Writer, rows: &mut Vec<String>) -> Option<i32> {
+        let script = stub(&v.root, "asked: cd34", 0);
+        let script = script.to_string_lossy().to_string();
+        let pick = Pick::line(q, false).unwrap();
+        let runner = ["sh", script.as_str()];
+        let lane = Lane::Human;
+        file_decision(
+            &v.p,
+            &v.log,
+            &runner,
+            "scratch",
+            &pick,
+            None,
+            rows,
+            &[],
+            lane,
+            w,
+        )
+        .unwrap()
+    }
+
+    /// ucp-5058's shape (ar-13071): triage files the person's line as a `decide(` row, which is
+    /// posted as an ask and leaves the Inbox; no row reaches the sheet.
+    #[test]
+    fn triage_filing_a_line_as_a_choice_posts_an_ask_and_drops_the_line() {
+        let inbox = "- Decide if players get their own macros\n\
+                     - #agent macros for the agent\n\
+                     - run(x): merge 8013 (agent-ask o3x5as; close this row when done)\n";
+        let v = vault("decide-file", inbox, "");
+        let agent = Writer::outbox_line(None, None);
+        let file = |q: &str, w: &Writer| file_as(&v, q, w, &mut vec![CHOICE.to_string()]);
+        // NEGATIVE CONTROLS: a person filing by hand, a line for the agent lane, and a routed
+        // ask's own row are no post; the door in `file` takes them.
+        assert_eq!(file("players get", &Writer::human()), None);
+        assert_eq!(file("macros for the agent", &agent), None);
+        assert_eq!(file("merge 8013", &agent), None);
+        assert!(!v.root.join("args").exists());
+        assert_eq!(file("players get", &agent), Some(0));
+        let args = fs::read_to_string(v.root.join("args")).unwrap();
+        assert_eq!(args.lines().last(), Some("give players their own macros?"));
+        let sheet = v.read();
+        let inbox = sheet.split("## Tasks").next().unwrap();
+        assert!(!inbox.contains("- Decide if players"), "{sheet}");
+        assert!(!sheet.contains("decide(ucp)"), "{sheet}");
+    }
+
+    /// A split's choice is asked and taken out of its rows; the other rows and the line go on to
+    /// `file`.
+    #[test]
+    fn a_splits_choice_is_asked_and_its_other_rows_go_on_to_file() {
+        let v = vault("decide-split", "- players want macros and a bar\n", "");
+        let agent = Writer::outbox_line(None, None);
+        let mut split = vec![
+            CHOICE.to_string(),
+            "fix(ui): the macro bar #high".to_string(),
+        ];
+        assert_eq!(file_as(&v, "players want", &agent, &mut split), None);
+        assert_eq!(split, ["fix(ui): the macro bar #high"]);
+        let args = fs::read_to_string(v.root.join("args")).unwrap();
+        assert_eq!(args.lines().last(), Some("give players their own macros?"));
+        assert!(
+            v.read().contains("- players want macros"),
+            "the line waits for `file`"
+        );
     }
 }

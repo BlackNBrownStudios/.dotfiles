@@ -2,6 +2,7 @@
 
 use super::*;
 use agent_core::board_feed::LastWindow;
+use agent_core::day::{self, Day};
 
 /// What [`migrate_sprints`] moved: committed sections, scores, and sprint files it left alone
 /// because one already existed.
@@ -143,16 +144,15 @@ fn parse(version: String, line: String) -> Past {
 /// sprint files that hold a `## Score`. A window still running, or queued, has none, and a
 /// version that never recorded a window has no file.
 pub(crate) fn history(dir: &Path) -> Vec<Past> {
-    let mut found: Vec<(Option<NaiveDate>, V, Past)> =
-        projects::version_notes(&dir.join(SPRINTS_DIR))
-            .into_iter()
-            .filter_map(|(v, path)| {
-                let note = fs::read_to_string(path).ok()?;
-                let line = md::section_text(&note, SCORE)?.lines().next()?.to_string();
-                let past = parse(projects::fmt_version(v), line);
-                Some((cut_day(&past.line), v, past))
-            })
-            .collect();
+    let mut found: Vec<(Option<Day>, V, Past)> = projects::version_notes(&dir.join(SPRINTS_DIR))
+        .into_iter()
+        .filter_map(|(v, path)| {
+            let note = fs::read_to_string(path).ok()?;
+            let line = md::section_text(&note, SCORE)?.lines().next()?.to_string();
+            let past = parse(projects::fmt_version(v), line);
+            Some((cut_day(&past.line), v, past))
+        })
+        .collect();
     found.sort_by_key(|(day, v, _)| (*day, *v));
     found.into_iter().map(|(_, _, p)| p).collect()
 }
@@ -168,9 +168,9 @@ pub(crate) fn last(dir: &Path) -> Option<LastWindow> {
 }
 
 /// The `cut` day a [`cut_line`] records, `None` when the line has none.
-pub(super) fn cut_day(line: &str) -> Option<NaiveDate> {
+pub(super) fn cut_day(line: &str) -> Option<Day> {
     let (_, rest) = line.split_once(", cut ")?;
-    NaiveDate::parse_from_str(rest.get(..10)?, "%Y-%m-%d").ok()
+    day::parse(rest.get(..10)?)
 }
 
 /// Whether a project's windows are sprints: it is `#prio/focus`, or its open window is a sprint
@@ -179,13 +179,13 @@ pub(super) fn cut_day(line: &str) -> Option<NaiveDate> {
 /// (`board::sprint_lines`); any other project's window still opens, scores its cut and sets its
 /// state word.
 pub(crate) fn runs_sprints(dir: &Path) -> bool {
-    projects::prio_of(dir) == "focus" || lock_runs(dir, chrono::Local::now().naive_local())
+    projects::prio_of(dir) == "focus" || lock_runs(dir, jiff::ZonedDateTime::now().datetime())
 }
 
 /// Whether project `dir`'s open window is a sprint lock whose cut is still ahead of `now`: a
 /// lock runs its project as a sprint until its cut, as it holds a focus project's focus that long
 /// (`projects::extend_focus`).
-pub(crate) fn lock_runs(dir: &Path, now: chrono::NaiveDateTime) -> bool {
+pub(crate) fn lock_runs(dir: &Path, now: jiff::civil::DateTime) -> bool {
     projects::open_version(dir)
         .and_then(|v| read(dir, v))
         .is_some_and(|s| s.locked.is_some() && s.cut.is_some_and(|c| c > now))
@@ -328,10 +328,10 @@ pub(crate) fn admit(dir: &Path, cur: Option<V>, block: Vec<String>) -> Vec<Strin
     let window = frozen_window(dir, cur);
     // What a row waits on, read once a filing: the window's end and the rows open on its sheets.
     let ends = window.map(|c| {
-        let now = chrono::Local::now().naive_local();
+        let now = jiff::ZonedDateTime::now().datetime();
         let home = home(dir);
         let end = read(&home, c).and_then(|s| s.end()).unwrap_or(now);
-        (now.date(), end, open_ids(&home))
+        (day::of(now), end, open_ids(&home))
     });
     let none = HashSet::new();
     block

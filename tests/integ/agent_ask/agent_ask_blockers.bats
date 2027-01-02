@@ -10,7 +10,7 @@ load 'common'
 
 blocked() { # <sid> <project> <blocker> [more post flags...]
   local sid="$1" project="$2" key="$3"; shift 3
-  CLAUDE_CODE_SESSION_ID="$sid" "$AGENT_ASK" post --project "$project" --blocker "$key" \
+  CLAUDE_CODE_SESSION_ID="$sid" "$AGENT_ASK" post --no-recommend knowledge --project "$project" --blocker "$key" \
     --options 'fix=fix billing|wait=wait for the runners' "$@" 'GitHub billing blocks the private checks: fix it?'
 }
 
@@ -79,7 +79,7 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   local first id
   scope() { # <sid> <project> [more post flags...] <question>: the same action, worded two ways
     local sid="$1" project="$2"; shift 2
-    CLAUDE_CODE_SESSION_ID="$sid" "$AGENT_ASK" post --project "$project" --options 'run=you run it|skip=leave it' "$@"
+    CLAUDE_CODE_SESSION_ID="$sid" "$AGENT_ASK" post --no-recommend knowledge --project "$project" --options 'run=you run it|skip=leave it' "$@"
   }
   first="$(scope sid-1 demo 'Run gh auth refresh -s workflow on the workstation so PR 1413 can merge?' 2>/dev/null)"
   run --separate-stderr scope sid-2 other 'Add the workflow scope to the workstation GitHub login?'
@@ -116,7 +116,7 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   export AQ_SHOW=running AQ_TAGS=tier3
   local bl=kblack0610/fleet:local-auth-state-gh-workflow
   asks() { find "$HOME/.agent/asks" -name '*.md' | wc -l; }
-  wf() { CLAUDE_CODE_SESSION_ATTENDED='' CLAUDE_CODE_SESSION_ID=${SID:-sid-1} AGENT_QUEUE_ITEM=wf-1 "$AGENT_ASK" post --project demo --options 'run=you run it|skip=leave it' "$@"; }
+  wf() { CLAUDE_CODE_SESSION_ATTENDED='' CLAUDE_CODE_SESSION_ID=${SID:-sid-1} AGENT_QUEUE_ITEM=wf-1 "$AGENT_ASK" post --no-recommend knowledge --project demo --options 'run=you run it|skip=leave it' "$@"; }
   run --separate-stderr wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
   assert_failure 2
   [[ "$stderr" == *"no ask filed"*"wf-1 is tagged needs:workflow-scope"* ]]
@@ -152,7 +152,7 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   assert_success
   SID=sid-5 AQ_TAGS=red run wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
   assert_success
-  CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID=sid-7 AGENT_QUEUE_ITEM=wf-1 run "$AGENT_ASK" post --project demo --options 'run=you run it|skip=leave it' --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
+  CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID=sid-7 AGENT_QUEUE_ITEM=wf-1 run "$AGENT_ASK" post --no-recommend knowledge --project demo --options 'run=you run it|skip=leave it' --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
   assert_success
   SID=sid-8 run wf 'Should I add a lint for the workflow scope of reusable workflows?'
   assert_success
@@ -163,7 +163,7 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   SID=sid-10 run wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
   assert_success
   echo '[{"name":"w2","kit":["ghwf"]}]' >"$AGENT_ASK_HOSTS_SNAP"
-  CLAUDE_CODE_SESSION_ATTENDED='' CLAUDE_CODE_SESSION_ID=sid-11 run "$AGENT_ASK" post --project demo --options 'run=you run it|skip=leave it' --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
+  CLAUDE_CODE_SESSION_ATTENDED='' CLAUDE_CODE_SESSION_ID=sid-11 run "$AGENT_ASK" post --no-recommend knowledge --project demo --options 'run=you run it|skip=leave it' --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
   assert_success
   assert_not_called 'agent-queue move'
   assert_not_called 'agent-queue set'
@@ -389,10 +389,11 @@ FAKE
   printf 'h2-p1\t%s\tfixed\n' "$id" > "$SANDBOX/holds"
   run "$AGENT_ASK" show "$id"
   assert_line 'judge: human'
-  # The asker may not answer it, and the refusal names the check.
+  # The asker may not answer it, and the refusal names its pick, not a check.
   run "$AGENT_ASK" answer --by agent "$id" fixed
   assert_failure
-  assert_output --partial "agent-ask check $id"
+  assert_output --partial "agent-ask recommend $id"
+  refute_output --partial "agent-ask check $id"
   # A check that fails now is kept, and the ask stays pending.
   run "$AGENT_ASK" check "$id" "test -f '$ok'"
   assert_success
@@ -402,15 +403,6 @@ FAKE
   assert_line 'status: pending'
   assert_line "check: test -f '$ok'"
   assert_line 'host: ws'
-  # An item held on another option than the check would give: the ask says so, for as long as it is true.
-  printf 'h2-p1\t%s\tleave\n' "$id" > "$SANDBOX/holds"
-  "$AGENT_ASK" assume-due 2>/dev/null
-  run "$AGENT_ASK" show "$id"
-  assert_line 'check_left: its answer would not release every item held on it'
-  printf 'h2-p1\t%s\tfixed\n' "$id" > "$SANDBOX/holds"
-  "$AGENT_ASK" assume-due 2>/dev/null
-  run "$AGENT_ASK" show "$id"
-  refute_line --partial 'check_left:'
   touch "$ok"
   "$AGENT_ASK" assume-due 2>/dev/null
   run "$AGENT_ASK" show "$id"
@@ -422,7 +414,7 @@ FAKE
   assert_line 'delivery: queued'
 }
 
-@test "check: refused on an approval, a judge-authority ask, more than one command word, and post while it passes; with no recommendation it answers done; a held item it would not release keeps the ask" {
+@test "check: refused on an approval, a judge-authority ask, a wait on a build, more than one command word, and an ask with options or post while it passes; with no options it answers done; a held item it would not release keeps the ask" {
   cat > "$BATS_TEST_TMPDIR/aq" <<FAKE
 #!/usr/bin/env bash
 case "\$1" in ask-holds) cat "$SANDBOX/holds" 2>/dev/null ;; esac
@@ -430,7 +422,7 @@ exit 0
 FAKE
   chmod +x "$BATS_TEST_TMPDIR/aq"
   export AGENT_ASK_QUEUE_CMD="$BATS_TEST_TMPDIR/aq" FLEET_HOST=ws
-  local id
+  local id run_check
   id="$("$AGENT_ASK" post --project demo --kind approval 'approve the deploy?' 2>/dev/null)"
   run "$AGENT_ASK" check "$id" true
   assert_failure 2
@@ -445,12 +437,38 @@ FAKE
   assert_output --partial "names judge.sh"
   run "$AGENT_ASK" show "$id"
   assert_line 'status: pending'
+  # An ask that only waits on a build is refused, naming the ci/ gate; one only a person can end files (ar-13254).
+  run_check='gh run view 53039176996 --json conclusion --jq .conclusion | grep -qx success'
+  run "$AGENT_ASK" post --project demo --kind gate --options 'retry=land it|close=drop it' --check "$run_check" \
+    'Resume landing PR #7746 after its main-branch CI build is green, or close it?'
+  assert_failure 2
+  assert_output --partial 'agent-ask post: this asks the human nothing'
+  assert_output --partial '--gate ci/<owner>/<repo>/<workflow file>/<sha>'
+  # Filed with no check and words that name no wait, it is refused once the check says what it waits on.
+  id="$("$AGENT_ASK" post --project demo --kind gate --options 'resume=go on|hold=stay' 'Resume the landing?' 2>/dev/null)"
+  run "$AGENT_ASK" check "$id" "$run_check"
+  assert_failure 2
+  assert_output --partial 'agent-ask check: this asks the human nothing'
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  refute_line --regexp '^check: '
+  run "$AGENT_ASK" post --project demo --kind gate --options 'fix=new PSU and SD card|retire=take it down' --check false \
+    'The bedroom speaker Pi is dead (bad supply, failed SD card): fix it with a new PSU and SD card, or retire it?'
+  assert_success
   # The command is one quoted argument, kept as typed: unquoted words are refused, not joined.
   id="$("$AGENT_ASK" post --project demo --options 'a=do a|b=do b' 'a or b?' 2>/dev/null)"
   run "$AGENT_ASK" check "$id" test -f '/tmp/a b'
   assert_failure 2
   assert_output --partial "one quoted line"
-  # With options and no recommendation, a passing check answers done, as the gh check always has.
+  # With options, a check that passes already is refused and leaves the ask as it was (ar-13577).
+  cp "$(ask_file "$id")" "$BATS_TEST_TMPDIR/before"
+  run "$AGENT_ASK" check "$id" true
+  assert_failure 2
+  assert_output --partial "$id has options and its check passes on ws already (true)"
+  run diff "$BATS_TEST_TMPDIR/before" "$(ask_file "$id")"
+  assert_success
+  # With no options, a passing check answers done, as the gh check always has.
+  id="$("$AGENT_ASK" post --project demo 'is the new key on razer?' 2>/dev/null)"
   run "$AGENT_ASK" check "$id" 'test  -n x'
   assert_success
   run "$AGENT_ASK" show "$id"
@@ -458,17 +476,18 @@ FAKE
   assert_line 'check: test  -n x'
   assert_line --regexp '^answer: done: its check passed on ws at [0-9:]+ \(test -n x\)\. Rerun the step that needed it\.$'
   # post refuses an ask whose check passes already: it would wait on nothing.
-  run --separate-stderr "$AGENT_ASK" post --project demo --options 'a=do a|b=do b' --recommend a --check true 'a or b?'
+  run --separate-stderr "$AGENT_ASK" post --project demo --options 'a=do a|b=do b' --recommend a --check true 'which port, a or b?'
   [ "$status" -eq 2 ]
   [[ "$stderr" == *"its check passes on ws (true)"* ]]
   # A held item that only `b` releases: answering `a` would leave it held, so the ask stays pending.
-  id="$("$AGENT_ASK" post --project demo --options 'a=do a|b=do b' --recommend a --check false 'a or b?' 2>/dev/null)"
+  local act="$BATS_TEST_TMPDIR/act"
+  id="$("$AGENT_ASK" post --project demo --options 'a=do a|b=do b' --recommend a --check "test -f '$act'" 'which disk, a or b?' 2>/dev/null)"
   printf 'item-1\t%s\tb\n' "$id" > "$SANDBOX/holds"
-  run "$AGENT_ASK" check "$id" true
-  assert_success
+  touch "$act"
+  "$AGENT_ASK" assume-due 2>/dev/null
   run "$AGENT_ASK" show "$id"
   assert_line 'status: pending'
-  assert_line 'check: true'
+  assert_line "check: test -f '$act'"
   : > "$SANDBOX/holds"
   "$AGENT_ASK" assume-due 2>/dev/null
   run "$AGENT_ASK" show "$id"
@@ -481,7 +500,7 @@ FAKE
 loop_ask() {
   env -u CLAUDE_CODE_SESSION_ID TRIAGE_ASK_CMD="$AGENT_ASK" KPI_BOARD=demo \
     TRIAGE_SPENT_FILE="$BATS_TEST_TMPDIR/$1/spent" TRIAGE_HELD_FILE="$BATS_TEST_TMPDIR/$1/held" \
-    bash -c '. "$1"; scratch_open loop-ask || exit 1; bench_store triage-spent-ask --cause c1 --key "check(watch): gate-budget tripped since" --slugs "ar-1 o/r#5, ar-2 o/r#6" --final ar-2 --found "the bound counts idle hours" --closes 2 <<<"[]"' _ "$REPO_ROOT/.local/src/fleet-bench/fleet-bench"
+    "$REPO_ROOT/.local/bin/fleet-triage" store triage-spent-ask --cause c1 --key "check(watch): gate-budget tripped since" --slugs "ar-1 o/r#5, ar-2 o/r#6" --final ar-2 --found "the bound counts idle hours" --closes 2 <<<"[]"
 }
 
 # 2026-12-22 (ar-11439): dotfiles-gate-budget was asked as sOxfME on one machine and as aJA7Kr on another while

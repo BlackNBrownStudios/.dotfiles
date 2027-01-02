@@ -3,6 +3,7 @@
 //! state planrun.rs's `Run` keeps.
 
 use super::addops;
+use super::addrun::EX_PLACED;
 use super::cli;
 use super::gate;
 use super::hold;
@@ -15,6 +16,7 @@ use super::planscan;
 use super::plantakes::{self, Worked};
 use super::store;
 use super::story::{self, Notes};
+use super::whereis;
 use super::writers;
 use crate::plans;
 use fleet_base::ere::Ere;
@@ -435,7 +437,7 @@ impl Run<'_> {
             self.raise_rows(); // a mark added to a filed plan is the whole point of this re-add
             self.stamp();
             self.refresh_rows(); // so is an edited line
-            return Err(addops::die(self.nothing_fresh()));
+            return Err(self.nothing_fresh());
         }
         for s in &self.fresh {
             if matches!(gate::find_item(&self.s.dir, s), Ok(Some(_))) {
@@ -580,33 +582,20 @@ impl Run<'_> {
         gated.map_err(addops::die)
     }
 
-    /// The refusal for a plan whose every phase is queued or filed already.
-    fn nothing_fresh(&self) -> String {
-        let mut hs: Vec<&String> = self.holder.values().collect();
-        hs.sort();
-        hs.dedup();
-        let held: String = hs.iter().map(|h| format!(" {h}")).collect();
-        let mut ids: Vec<&String> = self.rowof.values().collect();
-        ids.sort_by(|a, b| fleet_base::ere::collate(a, b));
-        ids.dedup();
-        let rows = if ids.is_empty() {
-            String::new()
-        } else {
-            let sep = if self.holder.is_empty() { "" } else { "," };
-            format!(
-                "{sep} rows {}",
-                ids.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" ")
-            )
-        };
+    /// A plan whose every phase is queued or filed already adds nothing: where each one is and what is
+    /// wrong with it (`agent-queue where`), and [`EX_PLACED`].
+    fn nothing_fresh(&self) -> i32 {
+        print!("{}", whereis::of_plan(self.n, self.s, &self.planf).text());
         let named = if self.picked.is_empty() {
             ""
         } else {
             " named by --phase"
         };
-        format!(
-            "the phases of {}{named} are already queued or filed:{held}{rows} (nothing was added)",
+        addops::note(format!(
+            "nothing was added: the phases of {}{named} are on the board or in the queue already",
             self.planf
-        )
+        ));
+        EX_PLACED
     }
 
     /// A narrowed row's text names its phases as `(P<a>+<b>,` or `(P..)`: rewrite that label to the new phases.
@@ -738,9 +727,11 @@ impl Run<'_> {
 /// A row's `details` with its brief line (one naming phases of plan file `p`) swapped for `brief`;
 /// none when no line names them. The row's goal: and check: lines that plan::goal_check wrote go
 /// with it, so a narrowed row's goal names its phases now; a goal or check written by hand stays,
-/// and then the brief's line of that key is left out.
+/// and then the brief's line of that key is left out. A taken row's own words, above its mark line, stay as
+/// they are (ar-12351: a rewrite dropped the goal it had before the plan took it).
 pub(super) fn narrowed(d: &Value, p: &str, brief: &str) -> Option<String> {
-    let lines = planscan::detail_lines(d);
+    let all = planscan::detail_lines(d);
+    let (own, lines) = planscan::split_taken(&all);
     let hand = |k: &str| {
         lines
             .iter()
@@ -759,8 +750,8 @@ pub(super) fn narrowed(d: &Value, p: &str, brief: &str) -> Option<String> {
         crate::planlinks::PHASE_SENTENCE
     ));
     let mut hit = false;
-    let mut out = Vec::new();
-    for l in &lines {
+    let mut out = own.to_vec();
+    for l in lines {
         if !hit && re.is_match(l) && l.contains(p) {
             out.push(kept.join("\n"));
             hit = true;

@@ -5,13 +5,13 @@
 //! takes minutes. `costs::read` parses the files once; this sums the parsed days, and the dollars
 //! per tool are the tool cut over the same days.
 
-use chrono::{Days, NaiveDate};
+use agent_core::day;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::costs::{Snapshot, ToolDay, STALE_SECS};
 use crate::display::Shown;
-use crate::table::{Keys, Row, Summary, Val};
+use crate::table::{Keys, Row, Sum, Summary, Val};
 
 /// Calendar days the week view sums, the newest snapshot's day the last.
 const WEEK_DAYS: usize = 7;
@@ -66,6 +66,8 @@ impl Row for LfTool {
     const COLUMNS: &'static [&'static str] = &["tool", "calls", "p50", "p95", "total"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["tool"];
+    const SUMS: &'static [(&'static str, Sum)] = &[("calls", Sum::Count), ("total", Sum::Secs)];
     const LEAD: &'static str = "tool";
     const GLANCE: &'static [&'static str] = &["calls", "p95", "total"];
 
@@ -256,6 +258,13 @@ impl Row for Share {
         &["tool", "calls", "output", "share", "carried", "time", "avg"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["tool"];
+    const SUMS: &'static [(&'static str, Sum)] = &[
+        ("calls", Sum::Count),
+        ("output", Sum::Count),
+        ("carried", Sum::Tokens),
+        ("time", Sum::Ms),
+    ];
     const LEAD: &'static str = "tool";
     const GLANCE: &'static [&'static str] = &["calls", "output", "share"];
 
@@ -324,9 +333,7 @@ pub fn from_snapshots(days: &[Snapshot], now: i64) -> Option<Tokens> {
     let newest = days.first()?;
     let (date, generated_at) = (newest.date.clone(), newest.generated_at);
     // A night the run missed leaves no file, and "7d" must not reach back past it.
-    let first =
-        NaiveDate::parse_from_str(&date, "%Y-%m-%d").ok()? - Days::new(WEEK_DAYS as u64 - 1);
-    let first = first.format("%Y-%m-%d").to_string();
+    let first = day::text(day::add(day::parse(&date)?, 1 - WEEK_DAYS as i64));
     // Newest first, so the week is a prefix.
     let n = days
         .iter()
@@ -493,9 +500,7 @@ mod tests {
     }
 
     fn stamp(age: i64) -> String {
-        chrono::DateTime::from_timestamp(NOW - age, 0)
-            .unwrap()
-            .to_rfc3339()
+        fleet_base::clock::utc_iso(NOW - age)
     }
 
     fn day(d: &Scratch, date: &str, age: i64, bash: u64, sed: u64) {

@@ -153,6 +153,16 @@
       "active": true
     },
     {
+      "id": "notes-gate-release-pr",
+      "layer": "notes-cli",
+      "who": "release-cut (AGENTCTL_NAME=release-cut) filing its own row while inbox-triage is off, or inbox-triage filing its outbox line (#from/release-cut)",
+      "trigger": "a run(release): prepare <name> <version> row: the one row release-cut files per version, asking an agent to open and land its release PR",
+      "skips": "gate, kind",
+      "reason": "a cut waits on its release PR and nothing else asks for it, so kept in improvements.md the release never ships; the cut itself still waits on the human's ship command (the human, ask 6RpC5H)",
+      "owner": "human",
+      "active": true
+    },
+    {
       "id": "notes-gate-hand-tool",
       "layer": "notes-cli",
       "who": "a plan's phases or agent-queue's story row, by its carried origin on any writer path",
@@ -289,6 +299,16 @@
       "trigger": "the record row of a merged PR whose item has no row: added and closed with the PR as proof in the same landing",
       "skips": "outbox, evidence gate, pause, cause",
       "reason": "a closed row for a PR already merged is a record, not new work, so triage has nothing to decide; without it a session or hand-queued item's PR is named by no row and hub releases check reds on it (ar-10649).",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-gate-ask",
+      "layer": "notes-cli",
+      "who": "any agent row held on an ask (#ask/<id>[/<option>]), on either filing door",
+      "trigger": "agent-queue gate reads each #ask/ gate of the row as pending, or as clear by an option the gate names; a bare #ask/<id> already answered is no trigger",
+      "skips": "evidence gate, kind check",
+      "reason": "the row starts only on the human's answer, and kept in improvements.md the answer releases nothing (ask OXXNbh, ar-13504)",
       "owner": "human",
       "active": true
     }

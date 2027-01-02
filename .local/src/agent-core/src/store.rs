@@ -54,6 +54,12 @@ pub fn dispatch_dir() -> PathBuf {
     env_dir("FLEET_DISPATCH_DIR", "dispatch")
 }
 
+/// The asks that hold an idle epic, `{"at": <epoch>, "holds": [{ask, epic, idle_h}]}`: every
+/// `fleet-bench sample` pass writes it, and the hub's state join reads it.
+pub fn epic_idle_file() -> PathBuf {
+    env_dir("FLEET_BENCH_DIR", "bench").join("epic-idle.json")
+}
+
 /// The store `name` under a given `home` (`<home>/.agent/<name>`), for a caller that holds an
 /// injected home instead of this process's, as `paths::state_under` is for the state home. It does
 /// not read `$AGENT_STORE_DIR`, which belongs to this process: a caller with an injected home is a

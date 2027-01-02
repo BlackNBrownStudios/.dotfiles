@@ -5,10 +5,10 @@
 /// or a bare integer (interpreted as seconds): `"25m"`, `"1h"`, `"90s"`, `"1500"`.
 pub fn parse_duration(s: &str) -> Result<u64, String> {
     let s = s.trim();
-    if s.is_empty() {
+    let Some(unit) = s.chars().last() else {
         return Err("empty duration".into());
-    }
-    let (num, mult): (&str, u64) = match s.chars().last().unwrap() {
+    };
+    let (num, mult): (&str, u64) = match unit {
         'h' | 'H' => (&s[..s.len() - 1], 3600),
         'm' | 'M' => (&s[..s.len() - 1], 60),
         's' | 'S' => (&s[..s.len() - 1], 1),

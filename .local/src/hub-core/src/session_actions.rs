@@ -379,7 +379,7 @@ fn limit_data(command: &mut Command, bytes: u64) {
         max: u64,
     }
     const RLIMIT_DATA: std::ffi::c_int = 2; // mechanism: the Linux number on every architecture, setrlimit(2)
-    extern "C" {
+    unsafe extern "C" {
         fn getrlimit(resource: std::ffi::c_int, rlim: *mut Rlimit) -> std::ffi::c_int;
         fn setrlimit(resource: std::ffi::c_int, rlim: *const Rlimit) -> std::ffi::c_int;
     }
@@ -404,7 +404,7 @@ fn limit_data(_command: &mut Command, _bytes: u64) {}
 
 /// The most of a failed command's stdout its error carries: the first line, cut here. A refusal
 /// said on stdout is one line; a JSON report a check prints before it exits 1 is not an error.
-const STDOUT_SAID_MAX: usize = 300; // mechanism: the size of an error line, not an operator choice
+const STDOUT_SAID_MAX: usize = 300; // limit(size): one error line on the page
 
 /// Why a command, or an action built of commands, gave no answer. agent-web answers each kind
 /// with its own status (`failed` in its main.rs).

@@ -110,7 +110,7 @@ pub fn trip_level(manifest: &str, state_dir: &str) -> String {
     }
 }
 
-/// watch_is_stale: its last poll (`lastrun`, an epoch) is older than three intervals. A missing or
+/// Its last poll (`lastrun`, an epoch) is older than three intervals. A missing or
 /// non-numeric lastrun is not stale: the watch was never polled, and its state says so.
 pub fn is_stale(manifest: &str, lastrun: &str, now: i64) -> bool {
     bash_num(lastrun).is_some_and(|l| now - l > STALE_FACTOR * interval_secs(manifest))
@@ -286,7 +286,7 @@ pub fn held(state: &str, name: &str) -> bool {
         && !lines.iter().any(|l| is_stage_red(l))
 }
 
-/// watch_quarantined: a quarantine holds, open and covering every red line the watch names now
+/// A quarantine holds, open and covering every red line the watch names now
 /// (ar-3916), or the reading says a hold blinds its source ([`held`]). Past UNTIL, or once it names a
 /// red it was not taken on, the watch reads red again.
 pub fn quarantined(quarantine: &str, state: &str, name: &str, now: i64) -> bool {

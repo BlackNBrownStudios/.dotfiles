@@ -20,6 +20,8 @@
 # live in gitignored `.config/agentctl/`, so a test that read them would pass on
 # this machine and fail in CI, and reading the deployed ~/.config copy would assert this
 # machine's provisioning rather than the contract.
+# The private repo's tests/rules-register.bats holds the real files to it: review.role excludes the
+# author's family, and every judge conf pins Sonnet.
 
 setup() {
   load '../vendor/bats-support/load'

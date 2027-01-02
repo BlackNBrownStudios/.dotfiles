@@ -32,6 +32,8 @@ pub(super) struct Ctx<'a> {
     /// The deployed checkouts off their default branch.
     pub(super) off: &'a [String],
     pub(super) asks: AskPass,
+    /// The pending protected-file asks, by the PR each holds (ask/consent.rs waiting).
+    pub(super) consent: HashMap<String, String>,
     /// The queue read failed: each row's item is unknown.
     pub(super) qblind: bool,
     /// The pass's clock, one for every row.
@@ -97,6 +99,7 @@ impl<'a> Row<'a> {
             m.insert(k, "-".into());
         }
         m.insert("parkn", "0".into());
+        m.insert("outn", "0".into());
         m.insert("now", ctx.now.to_string());
         Row {
             ctx,
@@ -264,7 +267,9 @@ impl<'a> Row<'a> {
         let a = row::row_asks(&ctx.asks, &r, Path::new(cfg.asks), &ctx.host, ctx.home);
         let n = a.ids.len();
         self.set_all(
-            &["item", "ownask", "askids", "asks", "hv", "parkn", "askfor"],
+            &[
+                "item", "ownask", "askids", "asks", "hv", "parkn", "outn", "askfor",
+            ],
             vec![
                 a.item,
                 a.own.to_string(),
@@ -272,6 +277,7 @@ impl<'a> Row<'a> {
                 n.to_string(),
                 bit(a.heavy),
                 a.parked.to_string(),
+                a.outside.to_string(),
                 a.waited.join(" "),
             ],
         );
@@ -637,6 +643,17 @@ impl<'a> Row<'a> {
         self.set("bitem", b.trim_end_matches('\n'));
     }
 
+    /// The pending ask the open PR's protected file waits on, or "-": looked up by the checkout's
+    /// origin, which agent-land's ask names it by (`owner/repo#N`).
+    fn consent_ask(&self, gd: &str) -> String {
+        if self.ctx.consent.is_empty() || gd == "-" {
+            return "-".into();
+        }
+        let of = format!("{}#{}", git::origin_repo(gd), self.v("pr"));
+        let id = self.ctx.consent.get(&of.to_ascii_lowercase());
+        id.map_or_else(|| "-".into(), String::clone)
+    }
+
     /// What an open PR waits on (landing.rs pr_wait), and for a session waiting its
     /// landing turn how long its gate has waited, so the shepherd names a multi-hour wait on its
     /// own line (ar-2525).
@@ -649,6 +666,11 @@ impl<'a> Row<'a> {
             if !k.is_empty() {
                 fills::prs_fill(p, &gd, &k);
             }
+            let base_reds = if self.is("ci", "FAIL") && self.is("mh", "RED") {
+                health::red_workflows(p, &gd, &cfg.rules)
+            } else {
+                Vec::new()
+            };
             let o = OpenPr {
                 g: self.v("g"),
                 state: self.v("state"),
@@ -659,7 +681,8 @@ impl<'a> Row<'a> {
                 oid: self.v("oid"),
                 chain: self.v("chain"),
                 islugs: dash(self.v("islugs")),
-                health: dash(self.v("mh")),
+                consent: &self.consent_ask(&gd),
+                base_reds: &base_reds,
             };
             let wait = landing::pr_wait(&self.qrow, &o, &k, &p.base(), Path::new(cfg.asks));
             self.set("wait_on", wait);
@@ -730,7 +753,7 @@ fn panel_cells(v: &Value) -> Vec<String> {
     } else {
         or_dash(s(v.at("plan_file")))
     };
-    // wwait: a worker row's live processes, read on the worker (wp_wait); empty for a local
+    // wwait: a worker row's live processes, read on the worker (worker_panel.rs); empty for a local
     // row, which reads /proc here.
     let wwait = match v.at("wait") {
         w @ Value::Obj(_) if worker => w.to_json(),

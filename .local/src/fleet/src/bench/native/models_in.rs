@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 /// The fields models_json reads of a done item: each item is cut to them before it is held.
-pub(super) const ITEM_FIELDS: [&str; 14] = [
+pub(super) const ITEM_FIELDS: [&str; 15] = [
     "slug",
     "model",
     "harness",
@@ -28,6 +28,7 @@ pub(super) const ITEM_FIELDS: [&str; 14] = [
     "pr",
     "prs",
     "canary",
+    "factory",
 ];
 
 /// What one models report is asked for: the window, the split and where its sessions come from.
@@ -146,10 +147,9 @@ fn day_start(day: &str) -> Result<i64, String> {
     clock::local_epoch(&format!("{day}T00:00")).ok_or_else(|| format!("cannot read the day {day}"))
 }
 
-/// The newest outcome row of each session, cut to what models_json reads (core.sh
-/// outcomes_latest), as `{session_id: row}`: kept to the sessions `items` name and, given
-/// `subagents`, to those with a subagent run since it, and given `runners`, to the runner rows
-/// updated since it.
+/// The newest outcome row of each session, cut to what models_json reads, as `{session_id: row}`:
+/// kept to the sessions `items` name and, given `subagents`, to those with a subagent run since it,
+/// and given `runners`, to the runner rows updated since it.
 fn named_outcomes(
     items: &[Value],
     subagents: Option<i64>,

@@ -3,7 +3,10 @@
 //! triage's checks while it is off; and a game on its parent's version and a focus that ends.
 
 use super::caller::as_writer;
-use super::{add_as, add_from, add_human, agent, ids, ok, outbox, Home, HAND, SYSTEMS, TRIAGE_OFF};
+use super::{
+    add_as, add_from, add_human, agent, ids, ok, outbox, Home, CHECK, GOAL, HAND, SYSTEMS,
+    TRIAGE_OFF,
+};
 use std::fs;
 use std::path::PathBuf;
 
@@ -40,6 +43,43 @@ fn a_hand_sessions_row_waits_for_triage_and_files_itself_while_triage_is_off() {
         ev.contains(r#""why":"triage-off""#) && !ev.contains("checked"),
         "{ev}"
     );
+}
+
+#[test]
+fn a_hand_session_moves_to_the_human_only_what_the_sheet_takes_and_closes_only_with_proof() {
+    let h = Home::new("hand-sheet-proof");
+    h.queue("");
+    let docs = h.0.join(".local/src/docs");
+    fs::create_dir_all(&docs).unwrap();
+    fs::copy(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/capabilities.md"),
+        docs.join("capabilities.md"),
+    )
+    .unwrap();
+    h.write_sheet(&format!(
+        "- [ ] fix(ui): bare #size/s #owner/agent <!-- id:dm-1 -->\n  {GOAL}\n  {CHECK}\n\
+         - [ ] fix(ui): keyed #size/s #owner/agent <!-- id:dm-2 -->\n  {GOAL}\n  {CHECK}\n  capability: physical\n"
+    ));
+    let run = |args: &[&str]| {
+        let mut c = h.bare_cmd(&[&["ptask", "demo"], args].concat());
+        as_writer(&mut c, &[HAND]);
+        fleet_base::output(&mut c).unwrap()
+    };
+    // The human sheet takes a row that names what only the human can do, and no other.
+    let o = run(&["owner", "dm-1", "human"]);
+    assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
+    assert!(stderr(&o).contains("no `capability: <key>` line"));
+    ok(&run(&["owner", "dm-2", "human"]));
+    // A row closes with its proof, and stays open without one.
+    let before = h.sheet();
+    let o = run(&["--owner", "agent", "done", "dm-1"]);
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("done needs proof"), "{}", stderr(&o));
+    assert_eq!(h.sheet(), before);
+    ok(&run(&[
+        "--owner", "agent", "done", "dm-1", "--proof", "pr:9",
+    ]));
+    assert_ne!(h.sheet(), before);
 }
 
 #[test]
@@ -293,7 +333,7 @@ fn a_new_game_row_from_a_session_waits_for_the_next_window_of_a_focus_parent() {
 }
 
 /// A focus is a short push: `--set focus` records its end on a `Focus until:` head line
-/// (`--hours`, default 4, at most 24), `--set normal` drops the tag and the line, and a focus
+/// (`--hours`, default 4), `--set normal` drops the tag and the line, and a focus
 /// whose end has passed, or that has none, is not listed by `--prios`. The retired ladder words
 /// are refused.
 #[test]
@@ -345,10 +385,6 @@ fn a_focus_ends_on_its_hours_and_then_reads_as_none() {
         "{sheet}"
     );
     assert!(!h
-        .run(&["projects", "--prio", "demo", "--set", "focus", "--hours", "30"])
-        .status
-        .success());
-    assert!(!h
         .run(&["projects", "--prio", "demo", "--set", "normal", "--hours", "2"])
         .status
         .success());
@@ -362,6 +398,23 @@ fn a_focus_ends_on_its_hours_and_then_reads_as_none() {
         .run(&["projects", "--prio", "demo", "--set", "focus", "--hours", "0.001"])
         .status
         .success());
+}
+
+/// `--hours` has no cap; an end past the calendar is an error, not a panic.
+#[test]
+fn a_focus_of_any_length_is_taken_up_to_the_calendar() {
+    let h = Home::new("focus-long");
+    ok(&h.run(&[
+        "projects", "--prio", "demo", "--set", "focus", "--hours", "30",
+    ]));
+    let o = h.run(&[
+        "projects", "--prio", "demo", "--set", "focus", "--hours", "1e12",
+    ]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        !o.status.success() && err.contains("past the calendar"),
+        "{err}"
+    );
 }
 
 /// The fixture admission table with `id` turned off, written into this HOME; its path.
@@ -436,4 +489,36 @@ fn agent_lands_record_row_of_a_merged_pr_files_at_once_or_not_at_all() {
         "{}",
         outbox(&h)
     );
+}
+
+/// A session that runs `fleet-triage triage` by hand files each red under fleet-bench's name and
+/// cause: fleet-triage vouches for the name it files by. It refused every row with "--cause needs a
+/// named writer", so the pass read FAILED (ar-12480).
+#[test]
+fn a_session_running_fleet_triage_files_its_reds_as_fleet_bench() {
+    let h = Home::new("hand-triage");
+    let red = |script: &str, origin: &str, text: &str| {
+        add_from(
+            &h,
+            script,
+            &[HAND],
+            &["--owner", "agent"],
+            &["--origin", origin, "--cause", "check.watch:demo"],
+            text,
+        )
+    };
+    let text = "check(watch): demo tripped since 2027-01-01 #high #why/runtime-fault #size/s";
+    let o = red("fleet-triage", "fleet-bench", text);
+    assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
+    let ob = outbox(&h);
+    assert!(
+        ob.contains("cause:check.watch:demo") && ob.contains("origin:fleet-bench"),
+        "{ob}"
+    );
+    // NEGATIVE CONTROL: no other script takes the name, and fleet-triage takes no other.
+    for (script, origin) in [("other", "fleet-bench"), ("fleet-triage", "agent-land")] {
+        let o = red(script, origin, text);
+        assert!(!o.status.success(), "{script} as {origin}");
+        assert!(stderr(&o).contains("named writer"), "{}", stderr(&o));
+    }
 }

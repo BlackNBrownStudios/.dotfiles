@@ -1,6 +1,7 @@
 //! moving, finishing, reopening, tagging and dropping rows
 
 use super::*;
+use agent_core::day::{self, Day};
 
 /// `notes ptask <name> move <query> --to vX.Y.Z` - aim the first open task matching `<query>`
 /// at `<ver>`. The row stays where it is; only its tag changes.
@@ -178,7 +179,7 @@ pub fn move_to_project(
 /// exit). The row stays where it is and keeps its id, tags and children. It is not intake or a
 /// sprint change: the row is already filed and stays in its release, so the per-project pause, a
 /// frozen sprint and the twin check do not apply; the agent's ready door does, and to the human
-/// an automated writer's move needs a capability key ([`human_door`], else exit `agent_core::capabilities::NO_KEY_EXIT`). An active queue
+/// an automated writer's move needs a capability key ([`move_door`], else exit `agent_core::capabilities::NO_KEY_EXIT`). An active queue
 /// item on the row is re-pointed to its new owner (`agent-queue rehome --owner`).
 pub fn set_owner(
     p: &Profile,
@@ -210,7 +211,7 @@ pub fn set_owner(
     let brief = [brief_of(&content, &row), details.to_vec()].concat();
     door(p, name, to, &row, &brief, "given to the agent")?;
     if to == Lane::Human {
-        if let Some(refused) = human_door(writer, &row, &brief)? {
+        if let Some(refused) = move_door(writer, &row, &brief)? {
             eprintln!("{refused}");
             return Ok(agent_core::capabilities::NO_KEY_EXIT);
         }
@@ -567,11 +568,11 @@ pub fn done(
 
 /// The day a close is stamped with: `--on <day>`, else today. A future day is refused: a close
 /// is something that happened, and the pace counts read a later day as not yet closed.
-pub(super) fn close_day(on: Option<&str>) -> Result<chrono::NaiveDate> {
-    let today = chrono::Local::now().date_naive();
+pub(super) fn close_day(on: Option<&str>) -> Result<Day> {
+    let today = day::today();
     let Some(raw) = on else { return Ok(today) };
-    let day = chrono::NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
-        .map_err(|_| anyhow::anyhow!("--on takes a day as YYYY-MM-DD, not '{raw}'"))?;
+    let day = day::parse(raw.trim())
+        .ok_or_else(|| anyhow::anyhow!("--on takes a day as YYYY-MM-DD, not '{raw}'"))?;
     if day > today {
         bail!("--on {raw} is in the future");
     }
@@ -765,27 +766,26 @@ pub(super) fn unclose(line: &str, stamp: &str) -> String {
 
 /// [`unclose`] stamped with this second.
 fn unclose_now(line: &str) -> String {
-    unclose(line, &reopened_token(chrono::Utc::now()))
+    unclose(line, &reopened_token(agent_core::now()))
 }
 
 /// The marker token a reopen stamps: when, to the UTC second. The row carries it in the shared
 /// store, so a host that did not reopen it can tell a reopen from a close a landing lost: the
 /// `reopened` event is only in the record of the host that wrote it (fleet-bench
 /// merged_open_rows).
-pub(crate) fn reopened_token(at: chrono::DateTime<chrono::Utc>) -> String {
-    format!("reopened:{}", at.format("%Y-%m-%dT%H:%M:%SZ"))
+pub(crate) fn reopened_token(at: i64) -> String {
+    format!("reopened:{}", fleet_base::clock::utc_z(at))
 }
 
 /// The marker token `done` stamps beside the proof: the day the row closed, what a project's
 /// pace counts (`notes projects --stats --json`). Before the proof, so a prose proof stays last.
-pub(crate) fn done_token(day: chrono::NaiveDate) -> String {
-    format!("done:{}", day.format("%Y-%m-%d"))
+pub(crate) fn done_token(day: Day) -> String {
+    format!("done:{}", day::text(day))
 }
 
 /// The day a closed row closed, from its `done:` marker token.
-pub(crate) fn done_on(line: &str) -> Option<chrono::NaiveDate> {
-    md::marker_token(line, "done:")
-        .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+pub(crate) fn done_on(line: &str) -> Option<Day> {
+    md::marker_token(line, "done:").and_then(day::parse)
 }
 
 /// `notes ptask <name> tag <query> [--add T]... [--remove T]...` - add or take hashtags off the
@@ -995,7 +995,7 @@ pub fn drop(
     {
         free_waiters(p, log, name, &id, &[]);
     }
-    let day = chrono::Local::now().date_naive();
+    let day = day::today();
     close_spent_parents(
         p,
         log,

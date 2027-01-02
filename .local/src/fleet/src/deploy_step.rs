@@ -47,14 +47,26 @@ const FF: &str = r#"{ { GIT_TERMINAL_PROMPT=0 git fetch -q && git merge -q --ff-
 /// foreground pass waits on the pass lock behind it, then resumes the build, so each round waits on a pass ending,
 /// never on a timer. An upstream without the merge gives a pass nothing to move, so it stops there.
 /// One pass ran and failed the live check on #7619's step while a cut build held the checkout (ar-12450).
+/// A pass that GitHub's rate limit kept from reading CI's builds holds the checkout until the time the limit ends
+/// (--gh-held), so the next pass waits for that time and the held one is not counted: #8215's step spent all 5
+/// passes inside one limit. `$end`, set by [`job`], is the last time it waits to; a limit past it fails at once.
 const AUTOPULL: &str = r#"i=0 n=''
 until git merge-base --is-ancestor "$2" HEAD 2>/dev/null; do
   [ -n "$n" ] || n=$(dotfiles-autopull --passes 2>/dev/null)
   [[ "$n" =~ ^[0-9]+$ ]] || { echo "dotfiles-autopull --passes printed no count: '$n'"; exit 1; }
-  [ "$i" -lt "$n" ] || break
   if [ "$i" -gt 0 ]; then
     git merge-base --is-ancestor "$2" '@{u}' 2>/dev/null || break
-    echo "$1 is at $(git rev-parse --short HEAD), short of merge $2 its upstream holds, after pass $i of $n: running the next" >&2
+    t=$(dotfiles-autopull --gh-held 2>/dev/null)
+    if [[ "$t" =~ ^[0-9]+$ ]]; then
+      held="$1 is at $(git rev-parse --short HEAD), held by GitHub's rate limit until $(date -d "@$t" +%T)"
+      [ "$t" -le "$end" ] || { echo "$held, past the time this step waits to"; break; }
+      echo "$held: waiting for it to end" >&2
+      sleep "$((t - $(date +%s)))"
+      i=$((i - 1))
+    else
+      [ "$i" -lt "$n" ] || break
+      echo "$1 is at $(git rev-parse --short HEAD), short of merge $2 its upstream holds, after pass $i of $n: running the next" >&2
+    fi
   fi
   i=$((i + 1))
   dotfiles-autopull --now "$1" >/dev/null
@@ -163,7 +175,9 @@ pub fn job(slug: &str, task: &str) -> Result<Job, String> {
             return Err(unreadable(l));
         }
         let pull = match agent_core::names::basename(repo) {
-            ".dotfiles" | ".dotfiles-private" => AUTOPULL.to_string(),
+            ".dotfiles" | ".dotfiles-private" => {
+                format!("end=$(($(date +%s) + {}))\n{AUTOPULL}", crate::GH_WAIT_S)
+            }
             _ => format!(r#"git merge-base --is-ancestor "$2" HEAD 2>/dev/null || {FF}"#),
         };
         let base = lines().find_map(|l| l.strip_prefix(BASE)).unwrap_or("");
@@ -387,7 +401,7 @@ impl Run {
     ) -> Result<(std::process::Child, std::io::PipeReader), i32> {
         let mut cmd = vec!["bash".to_string(), "-c".into(), script.into(), NAME.into()];
         cmd.extend(args.iter().map(|a| a.to_string()));
-        let argv = host_ssh::argv(&self.host, cmd, &self.hosts)?;
+        let argv = host_ssh::argv(&self.host, cmd, &self.hosts, None)?;
         let joined = std::io::pipe().and_then(|(r, w)| Ok((r, w.try_clone()?, w)));
         let (r, w1, w2) = joined.map_err(|e| {
             eprintln!("agentctl-deploy-step: no pipe: {e}");

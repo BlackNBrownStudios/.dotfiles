@@ -204,11 +204,39 @@ commits_at() {
   commits_at "$store" 500 '2026-11-17 11:30:00'
   run "$BIN" --peers "$store/.sync/sync.log"
   assert_failure 1
-  assert_line --index 0 "store sync red on home: store sync commits: 10501 in 24 h (limit 10000) and 500 in the last hour; what makes them: QUEUE.md, Troubleshooting"
+  assert_line --index 0 "store sync red on home: store sync commits: 10501 in 24 h (limit 10000) and 500 in the last hour; what makes them: agent-queue docs/troubleshooting.md"
   assert_line --index 1 --partial "store sync current"
   # Dispatch's own read of the store asks about origin alone.
   run "$BIN" --origin "$store/.sync/sync.log"
   assert_success
+}
+
+# big_file_commits <clone> <path> <count> <when>: <count> commits dated <when>, each a new 30 MB version of <path>.
+# bigFileThreshold: git then tries no delta between versions, which halves the import's time.
+big_file_commits() {
+  local at n
+  at=$(date -d "$4" +%s)
+  for ((n = 0; n < $3; n++)); do
+    printf 'commit refs/heads/master\ncommitter t <t@example.invalid> %s +0000\ndata 1\nx\n' "$at"
+    [ "$n" -gt 0 ] || ! git -C "$1" rev-parse -q --verify refs/heads/master >/dev/null || printf 'from refs/heads/master^0\n'
+    printf 'M 100644 inline %s\ndata 30000000\n%-30000000s\n' "$2" "$at $n"
+  done | git -C "$1" -c core.bigFileThreshold=1m fast-import --quiet
+}
+
+@test "--peers: a file over the cap rewritten by many commits is red by name, and a quiet last hour clears it (ar-13265)" {
+  peers_setup
+  local store="$BATS_TEST_TMPDIR/store"
+  git init -q -b master "$store"
+  mkdir -p "$store/.sync"
+  cp "$LOG" "$store/.sync/sync.log"
+  big_file_commits "$store" shepherd/watch.log 72 '2026-11-17 08:00:00'
+  run "$BIN" --peers "$store/.sync/sync.log"
+  assert_success
+  big_file_commits "$store" shepherd/watch.log 4 '2026-11-17 11:30:00'
+  run "$BIN" --peers "$store/.sync/sync.log"
+  assert_failure 1
+  assert_line --index 0 "store sync red on home: store sync big files: shepherd/watch.log 2174 MiB in 76 commits in 24 h (limit 2048 MiB a file); keep each as segments: agent-queue docs/troubleshooting.md"
+  assert_line --index 1 --partial "store sync current"
 }
 
 @test "--peers: a worker stuck in a conflict turns the check red, and leads the output" {

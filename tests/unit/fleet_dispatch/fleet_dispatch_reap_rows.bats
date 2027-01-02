@@ -121,7 +121,7 @@ settle_fixture() {
   assert_output --partial 'un-started game: gm-7'
   grep -qF -- '- [ ] fix y' "$NOTES_FIXTURE/rows.game.human" || fail "row still started"
   grep -qxF 'notes --profile bnb ptask game unstart gm-7' "$NOTES_FIXTURE/calls.log" || fail "not un-started on the human sheet: $(cat "$NOTES_FIXTURE/calls.log")"
-  assert_equal "$(jq -r 'select(.key == "gm-7") | .owner + " " + .verdict + ": " + .reason' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 'human failed: started 24h with no queue item'
+  assert_equal "$(jq -r 'select(.key == "gm-7") | .owner + " " + .verdict + ": " + .reason' <(verdicts_log))" 'human failed: started 24h with no queue item'
   [ ! -s "$FLEET_DISPATCH_DIR/orphans.tsv" ] || fail "un-started row still tracked: $(cat "$FLEET_DISPATCH_DIR/orphans.tsv")"
 }
 
@@ -691,7 +691,7 @@ STUB
   agent-queue move fix-crash done --status failed >/dev/null
   run row_settle fix-crash
   assert_output --partial 'un-started game: fix crash (queue item fix-crash ended failed, failed)'   # control: its own row
-  assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
+  assert_equal "$(grep -c '"verdict":"failed"' <(verdicts_log))" 1
   printf 'fix crash\t- [/] fix crash\n' > "$NOTES_FIXTURE/rows.game.agent"   # the rerun started it again
   started_item fix-crash-2 lab:game-agent-2 run '' 'board:game:fix crash'
   agent-queue set fix-crash-2 owner=agent >/dev/null
@@ -699,7 +699,7 @@ STUB
   assert_success
   assert_output ''
   grep -qF -- '- [/] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started the row a newer item works"
-  assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
+  assert_equal "$(grep -c '"verdict":"failed"' <(verdicts_log))" 1
 }
 
 # ended_on_row <slug> <finished> <status> [field: value]... -- a second ended item on pr_item's row, written into done/
@@ -728,7 +728,7 @@ ended_on_row() {
   assert_success
   assert_output --partial 'dropped game: fix crash (queue item fix-crash-2 cancelled: already fixed by #12)'
   ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row un-started"
-  ! grep -qs '"verdict":"failed"' "$VERDICTS" || fail "a returned item or a cancel as done was recorded failed"
+  ! grep -qs '"verdict":"failed"' <(verdicts_log) || fail "a returned item or a cancel as done was recorded failed"
 }
 
 @test "reap: an older failed item still un-starts and counts when the newer item on its row only returned (ar-7930 control)" {
@@ -743,7 +743,7 @@ ended_on_row() {
   run row_settle fix-crash
   assert_success
   assert_output --partial 'un-started game: fix crash (queue item fix-crash ended failed, failed)'
-  assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
+  assert_equal "$(grep -c '"verdict":"failed"' <(verdicts_log))" 1
 }
 
 @test "reap: an item that ended returned with its row gated records no failure; one with no gate on its row still does (ar-5955)" {
@@ -759,10 +759,10 @@ ended_on_row() {
   run row_settle fix-crash
   assert_success
   assert_output --partial 'un-started game: fix crash (queue item fix-crash ended cancelled, returned)'
-  ! grep -qs '"verdict":"failed"' "$VERDICTS" || fail "a returned item with a gated row was recorded failed"
+  ! grep -qs '"verdict":"failed"' <(verdicts_log) || fail "a returned item with a gated row was recorded failed"
   printf 'fix crash\t- [/] fix crash\n' > "$NOTES_FIXTURE/rows.game.agent"
   run row_settle fix-crash
-  assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
+  assert_equal "$(grep -c '"verdict":"failed"' <(verdicts_log))" 1
 }
 
 @test "reap settle: a row the sheet will not gate keeps its dead gate, and the next reap puts it on the sheet; one the human answered waits the same way and joins none" {

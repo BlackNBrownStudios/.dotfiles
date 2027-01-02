@@ -51,7 +51,7 @@ case "$*" in
     [ -e "$FX/commit.fail" ] && { echo "error: game has no Version: line, so no open window" >&2; exit 1; }
     cp "$FX/board.opened" "$FX/board.json"; echo "game v1.2.0: 2 row(s) committed of capacity 3, due 2026-11-20" ;;
   # An owner-tagged project's ship row: logged to $FX/ptask, exit $FX/ptask.rc (default 4, to the outbox).
-  "--profile p ptask game add"*) echo "$*" >> "$FX/ptask"; exit "$(cat "$FX/ptask.rc" 2>/dev/null || echo 4)" ;;
+  "--profile p ptask game add"*) echo "$*" >> "$FX/ptask"; echo "Error: why notes said no" >&2; exit "$(cat "$FX/ptask.rc" 2>/dev/null || echo 4)" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -468,7 +468,7 @@ develop_owner() {
   assert_output --partial 'game v1.2.0: ready to cut, but main is at 1.1.9: filed the row for its release PR from develop'
   refute_output --partial FAILED
   [ ! -e "$F/dispatched" ]
-  assert_equal "$(cat "$F/ptask")" "--profile p ptask game add prepare game v1.2.0: open and land its release PR from develop to main, up to the owner's ship command; main is at 1.1.9 --owner agent --origin release-cut --cause release-cut:prepare:game@v1.2.0"
+  assert_equal "$(cat "$F/ptask")" "--profile p ptask game add run(release): prepare game v1.2.0: open and land its release PR from develop to main, up to the owner's ship command; main is at 1.1.9 #size/s --owner agent --why release-needs --detail goal: main holds game v1.2.0, so release-cut can cut it --detail check: api/package.json on main reads 1.2.0 --origin release-cut --cause release-cut:prepare:game@v1.2.0"
   # The next pass still holds, and neither logs nor files again.
   run "$BIN"
   assert_success
@@ -492,6 +492,8 @@ develop_owner() {
   run "$BIN"
   assert_success
   assert_output --partial 'game v1.2.0: ready to cut, but main lacks g-2: filed the row'
+  # Main already reads v1.2.0 here, so the row's check names the commits, not the version.
+  grep -qF -- '--detail check: main has the commits of g-2 --origin' "$F/ptask"
   board - g-1:open g-5:done:urgent:bbb2222:i
   echo '{"status":"ahead"}' > "$F/compare"
   run "$BIN"
@@ -584,7 +586,7 @@ develop_owner() {
   echo 1 > "$F/ptask.rc"
   run "$BIN"
   assert_failure
-  assert_output --partial 'notes ptask add of its ship row failed (exit 1)'
+  assert_output --partial 'notes ptask add of its ship row failed (exit 1: Error: why notes said no)'
   # NEGATIVE CONTROL: no row filed, so no passed record either.
   assert_equal "$(cut -f5 "$AGENTCTL_INBOX/cuts/game@v1.2.0")" ""
 }
@@ -1055,6 +1057,8 @@ SH
   assert_output --partial 'the cut.yml run 12 for game v1.2.0 succeeded; the roll follows its tag'
   assert_output --partial 'game: Forgejo has no deployments API, so promote.deployment_suffix is skipped'
   grep -qx 'https://git.example.test/api/v1/repos/o/game/tags/v1.2.0' "$F/fj.urls"
+  grep -qx 'https://git.example.test/api/v1/repos/o/game/actions/runs?workflow_id=ci.yml&status=success&ref=refs/heads/main&limit=50&page=1' "$F/fj.urls"
+  grep -qx 'https://git.example.test/api/v1/repos/o/game/actions/runs?workflow_id=cut.yml&limit=20&page=1' "$F/fj.urls"
   [ ! -e "$F/dispatched" ]
   # A Forgejo project's tests must be head-tested: no tested-sha store is read there (negative control).
   rm -rf "$AGENTCTL_INBOX" "$F/fjdispatched" && echo 0 > "$F/tag"

@@ -2,6 +2,11 @@
 //! every verb writes one event naming its row's id, an agent row is refused untyped,
 //! size-less and near-duplicate rows, and concurrent writers mint distinct ids under the lock.
 
+#![allow(
+    clippy::unwrap_used,
+    reason = "a failed unwrap in a test helper fails the test that called it"
+)]
+
 use agent_core::scratch::Scratch;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1241,7 +1246,7 @@ fn a_runners_row_waits_and_a_persons_shell_files_its_own_and_its_want() {
 }
 
 #[test]
-fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
+fn a_queue_items_epic_goes_to_the_outbox_and_its_human_lane_fix_is_refused() {
     let h = Home::new("human-lane");
     let sess = ("AGENT_QUEUE_ITEM", "abcdef01");
     let human = |flags: &[&str], text: &str| {
@@ -1253,17 +1258,15 @@ fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
         fleet_base::output(&mut c).unwrap()
     };
     let before = h.sheet();
-    assert_eq!(
-        human(&[], "fix(ui): a human-lane row").status.code(),
-        Some(4)
-    );
+    // A typed row that is no `run` or `check` act never reaches the human sheet, not even as a
+    // proposal (capabilities.md, the one door); an epic is exempt and stays a proposal.
+    for (flags, text) in [
+        (&[][..], "fix(ui): a human-lane row"),
+        (&["--want", "human"][..], "fix(ui): a want by hand"),
+    ] {
+        assert_eq!(human(flags, text).status.code(), Some(1), "{text}");
+    }
     assert_eq!(human(&[], "epic(ui): a new epic").status.code(), Some(4));
-    assert_eq!(
-        human(&["--want", "human"], "fix(ui): a want by hand")
-            .status
-            .code(),
-        Some(4)
-    );
     // An epic on the board from a session is a proposal too, not a refusal.
     assert_eq!(
         add_as(&h, &[sess], &[], "epic(ui): a board epic")
@@ -1275,13 +1278,12 @@ fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
     assert!(ids(&h.sheet()).is_empty());
     let ob = outbox(&h);
     for line in [
-        "#p:demo #from/abcdef01 fix(ui): a human-lane row",
         "#p:demo #from/abcdef01 epic(ui): a new epic",
-        "#p:demo #from/abcdef01 #want/human fix(ui): a want by hand",
         "#p:demo #from/abcdef01 epic(ui): a board epic",
     ] {
         assert!(ob.contains(line), "{line}\n{ob}");
     }
+    assert!(!ob.contains("fix(ui)"), "{ob}");
     assert!(
         // An epic is the human's, so even an --owner agent one carries no #agent for triage.
         !ob.contains("#agent #p:demo #from/abcdef01 fix(ui): a human")

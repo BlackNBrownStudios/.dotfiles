@@ -42,7 +42,7 @@ pub const COLUMNS: [&str; 35] = [
     "previews",
     "audit_of",
     "judge_level",
-    "machine_wait",
+    "batch_taken",
 ];
 
 /// Which asks a listing keeps.
@@ -106,13 +106,7 @@ pub fn row(ask: &Ask, f: &Filter, now: u64) -> Option<String> {
     let cells: Vec<&str> = COLUMNS
         .iter()
         .map(|k| {
-            if *k == "machine_wait" {
-                if ask.machine_wait() && !ask.check_late() {
-                    "true"
-                } else {
-                    "false"
-                }
-            } else if *k == "parked_until" && !parked {
+            if *k == "parked_until" && !parked {
                 ""
             } else {
                 ask.get(k)
@@ -179,23 +173,6 @@ mod tests {
         assert!(cells[2].is_empty() && cells[33].is_empty());
     }
 
-    #[test]
-    fn a_machine_wait_column_uses_the_store_test() {
-        let f = Filter::default();
-        let text = "kind: gate\nstatus: pending\ncheck: true\nhost: worker\n";
-        let machine = row(&ask(text), &f, NOW).unwrap();
-        assert_eq!(machine.split('\t').nth(34), Some("true"));
-        let hands = row(
-            &ask(&format!("{text}judge_type: human_physical_action\n")),
-            &f,
-            NOW,
-        )
-        .unwrap();
-        assert_eq!(hands.split('\t').nth(34), Some("false"));
-        let late = row(&ask(&format!("{text}check_late: true\n")), &f, NOW).unwrap();
-        assert_eq!(late.split('\t').nth(34), Some("false"));
-    }
-
     /// fleet-bench, the hub and agent-web cut by number, so a column never moves.
     #[test]
     fn the_columns_readers_cut_by_number_stay_in_place() {
@@ -220,7 +197,7 @@ mod tests {
             (32, "previews"),
             (33, "audit_of"),
             (34, "judge_level"),
-            (35, "machine_wait"),
+            (35, "batch_taken"),
         ] {
             assert_eq!(COLUMNS[n - 1], name, "column {n}");
         }

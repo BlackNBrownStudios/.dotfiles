@@ -53,12 +53,14 @@ fn untagged_or_missed(o: &Value, missed: &[String]) -> bool {
 
 /// Marks each line a session's or a `#plan` line. A key fleet-bench files a red row by is filed
 /// as written, never retitled by the model, so fleet-triage's retire (src/triage/retire.rs) closes the row by that title once its
-/// red clears.
+/// red clears. So is a runner's own row (`gate/runner_row.rs`), which the gate knows by its title.
 fn mark_lines(all: &mut [Line]) {
     let session = Ere::new(SESSION_RE);
     let plan = Ere::icase("(^|[[:space:]])#plan([[:space:]]|$)");
     for l in all {
-        l.session = session.is_match(&l.text) && !keyed(&l.text);
+        l.session = session.is_match(&l.text)
+            && !keyed(&l.text)
+            && !crate::gate::runner_row::admits_line(&l.text, &l.text);
         l.plan = plan.is_match(&l.text);
     }
 }
@@ -444,7 +446,7 @@ impl Pass {
     /// The runners hold that stops this sweep, if one is set: `runners` or `runners.<host>`, by
     /// `agent-hold check`. Only its exit 1 is a hold; a check that could not run is said.
     fn runners_held(&self) -> Option<String> {
-        let host = format!("runners.{}", crate::config::system_hostname());
+        let host = format!("runners.{}", agent_core::host::short_name());
         for r in ["runners".to_string(), host] {
             let o = run_cmd(
                 Command::new("agent-hold").args(["check", &r, "--no-caller"]),
@@ -467,9 +469,7 @@ impl Pass {
             .or_else(|| agent_core::store::dir("holds").ok())?;
         let text = std::fs::read_to_string(dir.join(res)).ok()?;
         let until = text.lines().find_map(|l| l.strip_prefix("until: "))?.trim();
-        let t = chrono::DateTime::parse_from_rfc3339(until)
-            .or_else(|_| chrono::DateTime::parse_from_str(until, "%Y-%m-%dT%H:%M:%S%z"));
-        t.ok().map(|t| t.timestamp())
+        crate::moment::instant(until).map(|t| t.as_second())
     }
 
     /// One sweep; its exit is 0, 1 (a step failed) or 75 (stopped at its budget).
@@ -717,6 +717,21 @@ mod tests {
             keyed("#from/x check(alert): disk full"),
             Ere::new(BOARD_KEY_ERE).is_match("check(alert): disk full")
         );
+    }
+
+    #[test]
+    fn a_runners_own_row_is_filed_as_written_and_a_sessions_goes_to_the_model() {
+        let prepare = "run(release): prepare game v1.2.0: open and land its release PR #size/s";
+        let mut lines: Vec<Line> = ["release-cut", "abcdef01", "shepherd"]
+            .iter()
+            .map(|from| Line {
+                text: format!("#agent #from/{from} {prepare}"),
+                ..Default::default()
+            })
+            .collect();
+        mark_lines(&mut lines);
+        let session: Vec<bool> = lines.iter().map(|l| l.session).collect();
+        assert_eq!(session, [false, true, true]);
     }
 
     #[test]

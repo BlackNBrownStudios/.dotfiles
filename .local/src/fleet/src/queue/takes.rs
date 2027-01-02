@@ -10,10 +10,10 @@ use super::story::{self, Notes};
 use fleet_base::json::{self, Value};
 
 /// The cap on a slug derived from a title, slugify's default.
-pub const SLUG_TEXT_MAX: usize = 40; // mechanism: the slug length every queue tool and test reads back
+pub const SLUG_TEXT_MAX: usize = 40; // limit(size): one slug cut from a title, the length every queue tool and test reads back
 /// The cap on an explicit --slug, a join key a caller looks up by (fleet-dispatch validate's
 /// validate-<item>-<head8>), so it comes back whole: only a filename-safe length.
-pub const SLUG_MAX: usize = 200; // mechanism: a filename-safe cap, not a tuning
+pub const SLUG_MAX: usize = 200; // limit(size): one explicit slug, kept filename-safe; no work waits on it
 
 /// slugify: the first line as a slug, ASCII lowercase, each other byte a `-`, runs of `-` squeezed
 /// and one cut from each end, then cut to `max` bytes with a trailing `-` dropped.

@@ -89,11 +89,6 @@ fn pass_account(ctx: &Ctx) -> String {
     sys::tool(acct::TOOL.call(&["pick"])).out
 }
 
-fn tool_list(v: &str) -> bool {
-    v.split(',')
-        .all(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
-}
-
 /// Every `.md` under `dir`, following links as `find -L` does, as `a/b` for `a/b.md`.
 fn md_files(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
@@ -142,7 +137,7 @@ fn deployed() -> Vec<String> {
 fn lean_flags(ctx: &Ctx) -> String {
     let mut f = String::new();
     if let Some(t) = env_set("PASS_TOOLS") {
-        if tool_list(&t) {
+        if telemetry::tool_list(&t) {
             f += &format!(" --tools {}", shell_quote(&t));
         } else {
             let n = &ctx.name;
@@ -172,7 +167,7 @@ fn lean_flags(ctx: &Ctx) -> String {
 
 /// The script the pass pane runs: the runner's environment, its live ssh agent (a worker takes
 /// only an agent key over BatchMode ssh, and a hub pane holds whatever the last client to attach
-/// brought, ar-5878), the conf's MODEL, the account, claude-telemetry.sh's exports, then `tail`,
+/// brought, ar-5878), the conf's MODEL, the account, the launch environment's exports, then `tail`,
 /// the agentctl-run command line.
 fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String {
     let z = fleet_base::clock::utc_z(sys::now());
@@ -207,11 +202,8 @@ fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String 
     let acct = if acct.is_empty() { "default" } else { acct };
     s += &format!("export AGENTCTL_ACCOUNT={}\n", shell_quote(acct));
     let home = home();
-    // Sourced here, in the runner's own environment: a pass starts without a telemetry file that is
-    // missing or fails to source.
-    if let Ok(tel) = telemetry::sourced(&home) {
-        s += &tel.exports();
-    }
+    // Computed here, from the runner's own environment.
+    s += &telemetry::sourced(&home).exports();
     s + "exec " + tail
 }
 
@@ -334,7 +326,7 @@ fn open_pane(ctx: &Ctx, pane: &str, cmd: &str) -> String {
     };
     if !pane.is_empty() {
         let mut c = tmux(ctx, &["respawn-pane", "-k", "-t", &pane, "-c", &cwd, cmd]);
-        let ok = fleet_base::status(c.stdin(Stdio::null())).is_ok_and(|s| s.success());
+        let ok = fleet_base::succeeds(c.stdin(Stdio::null()));
         return if ok { pane } else { String::new() };
     }
     let at = format!("={}:", ctx.session);
@@ -418,7 +410,7 @@ pub fn launch_pass(
         return false;
     }
     let proof_mark = ctx.ledger.join(format!(".proof-{id}"));
-    let log = ctx.ledger.join("log.md");
+    let log = super::ledger::live_log(&ctx.ledger);
     let _ = crate::proof::Watch::new(&[&log]).mark(&proof_mark);
     if !ensure_session(ctx) {
         return false;
@@ -464,10 +456,10 @@ mod tests {
 
     #[test]
     fn a_tool_list_is_comma_separated_words() {
-        assert!(tool_list("Bash,Read,Skill"));
-        assert!(tool_list("mcp_x"));
-        assert!(!tool_list("Bash, Read"));
-        assert!(!tool_list("Bash,,Read"));
-        assert!(!tool_list(""));
+        assert!(telemetry::tool_list("Bash,Read,Skill"));
+        assert!(telemetry::tool_list("mcp_x"));
+        assert!(!telemetry::tool_list("Bash, Read"));
+        assert!(!telemetry::tool_list("Bash,,Read"));
+        assert!(!telemetry::tool_list(""));
     }
 }

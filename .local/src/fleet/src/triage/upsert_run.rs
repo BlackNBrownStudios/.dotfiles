@@ -95,7 +95,7 @@ pub fn lock(path: &Path, wait: u64) -> Result<File, String> {
     }
 }
 
-/// board_key_rows of the board's agent lane, or of its human sheet with `sheet`.
+/// The keyed rows of the board's agent lane, or of its human sheet with `sheet`.
 pub(super) fn key_rows(board: &str, sheet: bool) -> Option<Vec<Row>> {
     let mut args = vec!["ptask", board];
     if !sheet {
@@ -226,6 +226,7 @@ impl Pass<'_> {
         } else {
             vec!["--detail".into(), split]
         };
+        let whole = mem[0].1.clone();
         if crate::row_tags::tag_of(&text, "size").is_empty() {
             text.push_str(" #size/s");
         }
@@ -244,6 +245,11 @@ impl Pass<'_> {
             .unwrap_or_default();
         self.drop_twins(&p, &hid, &twins);
         if !have.is_empty() {
+            // a row another key was filed on takes this one's symptom as it takes any member's
+            let others = |r: &Row| r.id().as_ref() == Some(&hid) && !r.caused(&c);
+            if self.board.iter().any(others) {
+                sym.extend(["--detail".into(), whole]);
+            }
             self.refresh(&p, &hid, &have, &text, detail, sym);
             return;
         }
@@ -484,11 +490,8 @@ pub fn run(
     let _held = lock(&ctx.lock, ctx.wait).map_err(Stop::Lock)?;
     let board = key_rows(&ctx.board, false)
         .ok_or_else(|| Stop::Board(format!("{} agent board unreadable", ctx.board)))?;
-    let cache = std::env::var_os("BENCH_READ_CACHE")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from);
     let feed = match crate::bench::sources_read::read_cached(
-        cache.as_deref(),
+        None,
         &native::words(&conf::get("BENCH_BOARD_CMD")),
     ) {
         (0, text) => json::parse(&text).unwrap_or_default(),
@@ -522,7 +525,7 @@ pub(super) fn members_of(rows: &[Row]) -> Result<String, String> {
     let ids: Vec<String> = rows
         .iter()
         .filter(|r| r.origin == WRITER)
-        .filter_map(|r| r.id().map(str::to_string))
+        .filter_map(Row::id)
         .collect();
     if ids.is_empty() {
         return Ok(String::new());

@@ -19,9 +19,12 @@
 //! and `window` (`hub actions`, the briefing's digest) read the ledgers alone.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeZone};
+use agent_core::day::{self, Day};
+use agent_core::seglog::Log;
+use fleet_tools::rotated;
+use jiff::tz::TimeZone;
 use serde::Serialize;
 
 use crate::display::{Notes, Shown};
@@ -93,6 +96,7 @@ impl Row for Action {
     const COLUMNS: &'static [&'static str] = &["when", "actor", "verb", "prio", "source", "text"];
     const STATES: &'static [&'static str] = &["all", "loud", "failed"];
     const FACETS: &'static [&'static str] = &["actor", "verb"];
+    const KEY: &'static [&'static str] = &["when", "actor", "text"];
     const LEAD: &'static str = "text";
     const GLANCE: &'static [&'static str] = &["when", "actor", "verb"];
 
@@ -187,7 +191,8 @@ impl Reject {
 /// actor -> verb -> how many.
 pub type Counts = BTreeMap<String, BTreeMap<String, u64>>;
 
-/// The ledger files, by the same variables their writers resolve.
+/// The ledger files, by the same variables their writers resolve. `shepherd_log` and `audit` name
+/// segmented logs (`agent_core::seglog`).
 #[derive(Clone, Debug)]
 pub struct Paths {
     pub shepherd_log: PathBuf,
@@ -349,21 +354,30 @@ pub fn gather(paths: &Paths, since: i64, items: &[Item]) -> Gathered {
     g
 }
 
+/// A segmented log's text as `read` gives it, empty when there is no log.
+fn segments(p: &Path, read: impl Fn(&Path) -> std::io::Result<String>) -> Result<String, String> {
+    match read(p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        r => r.map_err(|e| format!("{}: {e}", p.display())),
+    }
+}
+
 /// Every action and reject at or after `since`, none dropped: what `hub actions --records` streams.
 pub fn window(paths: &Paths, since: i64, items: &[Item]) -> Gathered {
-    let mut errors = vec![];
-    let mut read = |p: &PathBuf| {
-        read_or_empty(p).unwrap_or_else(|e| {
+    let (runs, unread) = rotated::runs(&paths.runs, since as f64);
+    let mut errors: Vec<String> = unread.into_iter().collect();
+    let mut said = |r: Result<String, String>| {
+        r.unwrap_or_else(|e| {
             errors.push(e);
             String::new()
         })
     };
     let (shepherd, notify, runs, ingest, audit) = (
-        read(&paths.shepherd_log),
-        read(&paths.notify_log),
-        read(&paths.runs),
-        read(&paths.ingest),
-        read(&paths.audit),
+        said(segments(&paths.shepherd_log, |p| Log::at(p)?.read())),
+        said(read_or_empty(&paths.notify_log)),
+        runs,
+        said(read_or_empty(&paths.ingest)),
+        said(segments(&paths.audit, crate::audit::read_at)),
     );
     let (failed, bad) = failed_runs(&runs);
     if bad > 0 {
@@ -451,20 +465,25 @@ fn shepherd_verb(s: &str) -> &'static str {
     }
 }
 
+/// The year of an entry in `month`: the one nearest its heading's. The heading may be another machine's
+/// (each has its own segments), so a December entry may be under a January one as well as the reverse.
+fn entry_year(month: u32, head: Day) -> i32 {
+    let (y, m, _) = day::parts(head);
+    y + i32::from(month + 6 < m) - i32::from(month > m + 6)
+}
+
 /// `fleet-shepherd`'s `log.md`: `## YYYY-MM-DD HH:MM UTC <what>` headings give the year, and each
 /// entry is `- HH:MM UTC MM-DD: <text>`. An entry in another shape under a dated heading is a
 /// reject; prose and indented lines between entries belong to the entry above.
 pub fn parse_shepherd(text: &str) -> (Vec<Action>, Vec<Reject>) {
     const SHAPE: &str = "a log entry not in the shape - HH:MM UTC MM-DD: <text>";
-    let mut head: Option<NaiveDate> = None;
+    let mut head: Option<Day> = None;
     let (mut out, mut rejects, mut last) = (vec![], vec![], 0);
     for line in text.lines() {
         if let Some(h) = line.strip_prefix("## ") {
-            if let Some(d) = h.get(..10).and_then(|d| d.parse::<NaiveDate>().ok()) {
+            if let Some(d) = h.get(..10).and_then(day::parse) {
                 head = Some(d);
-                last = d
-                    .and_hms_opt(0, 0, 0)
-                    .map_or(last, |t| t.and_utc().timestamp());
+                last = day::between(day::EPOCH, d) * 86_400;
             }
             continue;
         }
@@ -487,15 +506,13 @@ pub fn parse_shepherd(text: &str) -> (Vec<Action>, Vec<Reject>) {
             reject(&mut rejects);
             continue;
         };
-        // An entry after New Year under a heading from December.
         let month: u32 = md.get(..2).and_then(|m| m.parse().ok()).unwrap_or(0);
-        let year = head.year() + i32::from(month < head.month());
-        let Ok(t) = NaiveDateTime::parse_from_str(&format!("{year}-{md} {hm}"), "%Y-%m-%d %H:%M")
-        else {
+        let year = entry_year(month, head);
+        let Some(t) = crate::fleet::ts(&format!("{year}-{md}T{hm}:00Z")) else {
             reject(&mut rejects);
             continue;
         };
-        last = t.and_utc().timestamp();
+        last = t;
         if is_counts(body) {
             continue;
         }
@@ -583,7 +600,7 @@ pub fn parse_notify(text: &str) -> (Vec<Action>, Vec<Reject>) {
             let mut f = l.splitn(5, '\t');
             let (ts, prio, title, msg) = (f.next()?, f.next()?, f.next()?, f.next()?);
             let reference = f.next().filter(|r| !r.is_empty()).map(str::to_string);
-            let at = DateTime::parse_from_rfc3339(ts).ok()?.timestamp();
+            let at = crate::fleet::ts(ts)?;
             let (head, target) = match title.split_once(": ") {
                 Some((h, t)) => (h, Some(t)),
                 None => (title, None),
@@ -689,11 +706,7 @@ fn source_of(i: &Item) -> String {
 
 /// Queue items queued and finished, from agent-queue's own item headers.
 pub fn from_queue(items: &[Item]) -> Vec<Action> {
-    let at = |t: &Option<String>| {
-        t.as_deref()
-            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-            .map(|t| t.timestamp())
-    };
+    let at = |t: &Option<String>| t.as_deref().and_then(crate::fleet::ts);
     let mut out = vec![];
     for i in items {
         if let Some(t) = at(&i.filed) {
@@ -812,13 +825,10 @@ const DIGEST_TEXT: usize = 160;
 /// The briefing's digest: one line per actor with its verb counts, most first, then each
 /// escalation, tripped watch and failed run, oldest first, as `- HH:MM <actor> <verb>: <text>`.
 pub fn digest(g: &Gathered) -> String {
-    digest_in(g, &chrono::Local)
+    digest_in(g, &TimeZone::system())
 }
 
-pub fn digest_in<Tz: TimeZone>(g: &Gathered, tz: &Tz) -> String
-where
-    Tz::Offset: std::fmt::Display,
-{
+pub fn digest_in(g: &Gathered, tz: &TimeZone) -> String {
     let mut out = String::new();
     if g.counts.is_empty() {
         out.push_str("nothing recorded\n");
@@ -835,11 +845,7 @@ where
         .rev()
         .filter(|a| HEADLINE.contains(&a.verb.as_str()))
     {
-        let hm = tz
-            .timestamp_opt(a.at, 0)
-            .single()
-            .map(|t| t.format("%H:%M").to_string())
-            .unwrap_or_default();
+        let hm = crate::text::zone_text(a.at, tz, "%H:%M");
         let full = a.text.full();
         let mut text: String = full.chars().take(DIGEST_TEXT).collect();
         if text.len() < full.len() {

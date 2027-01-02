@@ -283,7 +283,7 @@ fn systems() -> String {
 /// `chain` is the chain section's lines, counted here when none: `kpi --check` hands over the pass's own
 /// chain count, or nothing when it could not count, and that is its answer (ar-7464).
 pub(super) fn counts(t: i64, cache: &Cache, chain: Option<String>) -> String {
-    std::thread::scope(|s| {
+    crate::stream::scope(|s| {
         let sections = [
             s.spawn(move || proof(t)),
             s.spawn(asks),

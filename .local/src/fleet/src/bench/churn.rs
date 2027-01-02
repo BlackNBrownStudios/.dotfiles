@@ -332,13 +332,13 @@ mod tests {
         let log = [
             // An item session's line, which inbox-triage files: one follow-up (ar-10530).
             ev(r##"{TS,"action":"added","from":"outbox","to":"","lane":"","text":"#agent #p:agent-runtime #from/ar-7 fix(x): one","key":"fix x one","by":"ar-7","session_id":"aaaa"}"##),
-            ev(r##"{TS,"action":"filed","from":"outbox","to":"agent-runtime","lane":"agent","id":"ar-1","text":"#agent #p:agent-runtime #from/ar-7 fix(x): one","by":"inbox-triage"}"##),
+            ev(r##"{TS,"action":"filed","from":"outbox","to":"agent-runtime","lane":"agent","id":"ar-1","text":"#agent #p:agent-runtime #from/ar-7 fix(x): one","key":"fix x one","by":"inbox-triage"}"##),
             // A hand session triaging a runner's line: none, though its writer is 8-hex.
             ev(r##"{TS,"action":"added","from":"outbox","to":"","lane":"","text":"#agent #p:agent-runtime #from/fleet-bench fix(x): two","key":"fix x two","by":"fleet-bench"}"##),
-            ev(r##"{TS,"action":"filed","from":"outbox","to":"agent-runtime","lane":"agent","id":"ar-2","text":"#agent #p:agent-runtime #from/fleet-bench fix(x): two","by":"c4f3ea78","session_id":"c4f3ea78-0"}"##),
+            ev(r##"{TS,"action":"filed","from":"outbox","to":"agent-runtime","lane":"agent","id":"ar-2","text":"#agent #p:agent-runtime #from/fleet-bench fix(x): two","key":"fix x two","by":"c4f3ea78","session_id":"c4f3ea78-0"}"##),
             // A session's plan phase, filed with its origin: none.
             ev(r##"{TS,"action":"added","from":"outbox","to":"","lane":"","text":"#agent #p:agent-runtime #from/ar-7 #origin/plan P2 three","key":"p2 three","by":"ar-7","session_id":"aaaa"}"##),
-            ev(r##"{TS,"action":"filed","from":"outbox","to":"agent-runtime","lane":"agent","id":"ar-3","origin":"plan","text":"#agent #p:agent-runtime #from/ar-7 #origin/plan P2 three","by":"inbox-triage"}"##),
+            ev(r##"{TS,"action":"filed","from":"outbox","to":"agent-runtime","lane":"agent","id":"ar-3","origin":"plan","text":"#agent #p:agent-runtime #from/ar-7 #origin/plan P2 three","key":"p2 three","by":"inbox-triage"}"##),
             // An agent-queue step still in the outbox: none; a session's line still there: one.
             ev(r##"{TS,"action":"added","from":"outbox","to":"","lane":"","text":"#agent #p:agent-runtime #from/ar-7 #origin/agent-queue check(x): four","key":"check x four","by":"ar-7","session_id":"aaaa"}"##),
             ev(r##"{TS,"action":"added","from":"outbox","to":"","lane":"","text":"#agent #p:agent-runtime #from/ar-8 fix(x): five","key":"fix x five","by":"ar-8","session_id":"bbbb"}"##),

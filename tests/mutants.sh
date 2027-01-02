@@ -14,6 +14,7 @@
 # --shard K/N takes every N-th mutant from the K-th (cargo-mutants round-robin), so a sample of
 # 1/N is shard 0/N and N jobs cover the whole scope.
 #
+# report's first table is the catch rate per area, most missed breaks first. It never decides the exit.
 # report exits 1 when some function had every viable break missed: no test looks at it at all. With
 # --sampled (the run tried only some of the scope's breaks) it lists them and passes: an untried
 # break of the same function may have been caught.
@@ -38,6 +39,8 @@ summarize() {
   mapfile -t files < <(find "$@" -name outcomes.json -path '*mutants.out/*' | sort)
   [ "${#files[@]}" -gt 0 ] || { echo "No mutants ran: the scope changed no Rust function."; return 0; }
   jq -rs --arg runs "${#files[@]}" --argjson sampled "$sampled" '  # bounded: true or false
+    # An area is a top module of the fleet crate, and the whole crate elsewhere.
+    def area: if .file | startswith("fleet/src/") then "fleet/" + (.file | split("/")[2] | rtrimstr(".rs")) else .package end;
     [ .[].outcomes[] | select(.scenario | type == "object") | .scenario.Mutant + { summary } ] as $m
     | ($m | map(select(.summary != "Unviable"))) as $v
     | ($v | group_by([.package, .file, (.function.function_name // "-"), (.function.span.start.line // 0)])
@@ -46,10 +49,18 @@ summarize() {
                 missed: map(select(.summary == "MissedMutant") | .replacement) })
         | map(select(.missed | length > 0))) as $gaps
     | ($gaps | map(select((.missed | length) == .tried))) as $blind
+    | ($v | group_by(area) | map({ area: (.[0] | area), tried: length,
+                                   caught: map(select(.summary != "MissedMutant")) | length })) as $areas
     | "## Break-the-code check",
       "",
       "\($m | length) breaks over \($runs) run(s): \($v | map(select(.summary == "CaughtMutant")) | length) caught, \($v | map(select(.summary == "MissedMutant")) | length) missed, \($v | map(select(.summary == "Timeout")) | length) timed out (counted caught), \($m | length - ($v | length)) did not build.",
       "",
+      (if ($areas | length) == 0 then empty else
+        "| Area | Caught of tried | Rate |",
+        "| --- | --- | --- |",
+        ($areas | sort_by(.caught - .tried, .area)[]
+          | "| \(.area) | \(.caught) of \(.tried) | \(.caught * 100 / .tried | floor)% |"),
+        "" end),
       (if ($gaps | length) == 0 then "No break went unnoticed." else
         "\($blind | length) function(s) with no break noticed\(if $sampled then " of those tried (a sample, so not red)" else " (red)" end), \($gaps | length - ($blind | length)) with some:",
         "",

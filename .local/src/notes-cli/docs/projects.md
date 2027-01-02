@@ -43,7 +43,7 @@ current/<name>/
 
 ### improvements.md
 
-`notes improve <project> [--why <why>] -- "<text>"` appends one line; a repeat adds nothing. It refuses with exit 3 what the intake gate admits as health work (QUEUE.md "Admission"); `--check` asks without writing. A line becomes work with `ptask <name> --owner agent add`. A line leaves only through `notes improve <name> --close "<text>" --proof <pr:owner/repo#N | row:<id> | commit:<sha> | note:<why stale>>`, which removes the one matching line. Past 100 lines a write closes the oldest line without a human `#want/` tag with `note:evicted at cap`; when `--check` would refuse that line (board work or a plan file), it goes to the outbox as an `#agent` follow-up first and closes with `note:to the outbox at cap, board work (<why>)`.
+`notes improve <project> [--why <why>] -- "<text>"` appends one line; a repeat adds nothing. It refuses with exit 3 what the intake gate admits as health work (QUEUE.md "Admission"); `--check` asks without writing. A line becomes work with `ptask <name> --owner agent add`. A line leaves only through `notes improve <name> --close "<text>" --proof <pr:owner/repo#N | row:<id> | commit:<sha> | note:<why stale>>`, which removes the one matching line. Past 100 lines a write closes the oldest line with `note:evicted at cap`; when `--check` would refuse that line (board work or a plan file), it goes to the outbox as an `#agent` follow-up first and closes with `note:to the outbox at cap, board work (<why>)`.
 
 ### The Docs list
 
@@ -87,7 +87,7 @@ After creating, staging, releasing or archiving a project, moving rows between p
 | fill in a missing shape file | `notes --profile <p> projects --new <name>` |
 | check every project's shape | `notes doctor --projects` (missing files, required registry facts, loose root notes, a row open twice) |
 | set its stage | `projects --stage <name> --set draft\|dev\|alpha\|beta\|prod`; a move up runs `project-stage-check` first. `projects --stages` prints the ladder; `projects --front-page <dir>` the file the tags live on |
-| put it on focus | `projects --prio <name> --set focus\|normal [--hours H]` (default 4, at most 24, writes `Focus until:`); focus runs its release windows as sprints and ranks nothing |
+| put it on focus | `projects --prio <name> --set focus\|normal [--hours H]` (default 4, writes `Focus until:`); focus runs its release windows as sprints and ranks nothing |
 | promise a version by a day | `projects --target <name> --set 'v2.1.0 2026-12-15'`, `--set none`, bare to print. Only the human sets one |
 | show it under another group | `projects --group <name> --set <profile>\|tooling` |
 | move it to another profile | `notes projects --move <name> --to-profile <dest>`: same lifecycle dir and lane; refuses before writing on a clash; links are counted, not rewritten |

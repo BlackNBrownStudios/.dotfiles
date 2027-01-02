@@ -273,11 +273,12 @@ preview() {
     printf '%s  %s\n\n' "$layer${where:+ ($where)}" "$key"
     case "$layer" in
         tmux)
-            # The noted rows carry no command; ask tmux for the bind itself.
+            # The noted rows carry no command; take it from the bind rows, which read on every tmux.
             [ "$where" = prefix ] && key="${key#Prefix }"
             [ "$where" = root ] || [ "$where" = prefix ] || key="${key#"$where: "}"
             if [ -z "$cmd" ] && sock="$(tmux_socket)"; then
-                tmux -S "$sock" list-keys -T "$where" -- "$key" 2>/dev/null
+                tmux_bind_rows "$sock" | T="$where" K="$key" awk -F'\t' '$1 == ENVIRON["T"] && $3 == ENVIRON["K"]' |
+                    tmux_bind_lines plain | cut -f3-
             else
                 printf '%s\n' "$cmd"
             fi ;;

@@ -1,6 +1,10 @@
 //! The built `hub releases page` and `versions` over a release-state snapshot and a runs ledger of
 //! their own: what each prints and how each exits.
 #![cfg(target_os = "linux")]
+#![allow(
+    clippy::unwrap_used,
+    reason = "a failed unwrap in a test helper fails the test that called it"
+)]
 
 use std::process::{Command, Output};
 
@@ -14,9 +18,9 @@ impl Sandbox {
     fn new() -> Sandbox {
         let root = Scratch::new("hub-releases");
         // Inside the ledger's window, which ends now.
-        let now = chrono::Utc::now().timestamp();
+        let now = agent_core::now();
         let at = now - 86400;
-        let iso = |t: i64| chrono::DateTime::from_timestamp(t, 0).unwrap().to_rfc3339();
+        let iso = |t: i64| fleet_base::clock::utc_iso(t);
         let show = serde_json::json!({
             "generated_epoch": now,
             "rows": [{"project": "game", "id": "game-beta", "channel": "beta", "status": "ok",

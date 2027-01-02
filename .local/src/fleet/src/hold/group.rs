@@ -250,15 +250,14 @@ fn ask_peers(peers: &[String], how: &str) -> Vec<Option<String>> {
 
 /// Push this machine's holds now, so the machines asked next can pull them.
 fn sync() -> bool {
-    let pushed = fleet_base::status(
+    let pushed = fleet_base::succeeds(
         Command::new("store-sync")
             .arg("--now")
             .env("AGENT_STORE_HOOK", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
-    )
-    .is_ok_and(|s| s.success());
+    );
     if !pushed {
         eprintln!("agent-hold: the change is written here but store-sync did not push it (store-sync --now says why)");
     }
@@ -267,20 +266,19 @@ fn sync() -> bool {
 
 /// Bring the other machines' holds and answers here; false when origin's tip could not be read.
 pub(super) fn store_fresh() -> bool {
-    fleet_base::status(
+    fleet_base::succeeds(
         Command::new("timeout")
             .args([GROUP_SYNC_SECS, "store-sync", "fresh"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
     )
-    .is_ok_and(|s| s.success())
 }
 
 /// Start what a dispatch or runners hold kept back, the answers given while held (`ask-resume --all`).
 pub(super) fn resume_answers() -> bool {
-    let resumed = fleet_base::status(Command::new("ask-resume").arg("--all").stdin(Stdio::null()))
-        .is_ok_and(|s| s.success());
+    let resumed =
+        fleet_base::succeeds(Command::new("ask-resume").arg("--all").stdin(Stdio::null()));
     if !resumed {
         eprintln!("agent-hold: the release stands, but an answer given while held did not resume (above); ask-resume --all tries it again");
     }

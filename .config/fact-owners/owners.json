@@ -156,9 +156,9 @@
     },
     {
       "fact": "`buckets`: Which buckets are finished (work done, ready to wind down) or in progress",
-      "writer": "`.local/src/fleet/src/sessions/tick.rs:state_doc` (the document `.local/src/fleet/src/sessions/driver/write.rs:replace` renames into place, from conf.rs BUCKET_FINISHED and BUCKET_IN_PROGRESS; Rust reads it through agent-core Vocab)",
+      "writer": "`.local/src/fleet/src/sessions/tick.rs:state_doc` (the document `.local/src/fleet/src/sessions/driver/write.rs:replace` renames into place, from conf.rs BUCKET_FINISHED and BUCKET_IN_PROGRESS; Rust reads it through agent-core Vocab); one session's bucket is computed in `.local/src/fleet/src/sessions/tail/mod.rs:bucket_step` from `.local/src/fleet/src/sessions/bucket.rs:bucket_facts`",
       "home": "state.json `vocab` (`finished`, `in_progress`)",
-      "copy": "`bucket == \"(DONE|LANDED)\"|\"STALLED\" . \"DONE\"|IN\\(\"DONE\",\"LANDED\"` (a second finished set: the one hub-core carried that left LANDED out, in either spelling, or the shepherd's own `IN(...)` lists, which now read `vocab.finished`)",
+      "copy": "`bucket == \"(DONE|LANDED)\"|\"STALLED\" . \"DONE\"|IN\\(\"DONE\",\"LANDED\"|bucket_(facts|step)\\(` (a second finished set: the one hub-core carried that left LANDED out, in either spelling, or the shepherd's own `IN(...)` lists, which now read `vocab.finished`; or a view that computes a session's bucket again in place of reading the document)",
       "lock": "-",
       "pinned": "`the_finished_set_comes_from_the_document`, `a_live_landed_row_is_done_today_not_running`, `a_live_landed_session_counts_as_done_not_working`",
       "debt": "-"
@@ -264,7 +264,7 @@
     },
     {
       "fact": "A repo's default branch: the remote's HEAD, else its develop, main or master; the branch name, or the ref, which keeps the remote a HEAD points at (home-config's origin/HEAD is forgejo/master)",
-      "writer": "`.local/src/agent-core/src/merge_proof.rs:merge_proof_ref` (and `merge_proof_branch`; bash and Python ask agent-core merge-proof ref or branch, fleet core_cli/merge_proof.rs; release-state, fleet-sessions, fleet-bench, fleet-assess, agent-core project timeline, wp_base, wt, checkout-guard.py and stop-session-changes.py call them, and so do agent-queue handoff, dotfiles-deploy unsettled, project-stage-check, .githooks/post-checkout, the 10-git-workflow stop check and the private regen-lab-feed.sh (which keeps a non-origin HEAD's remote and falls back to main only for a repo with no answer); fleet's git.rs default_base, claude-acct cancel-ci and notes-cli's repo doc export read it in process), held by the fixture tests/fixtures/merge-proof-refs.tsv",
+      "writer": "`.local/src/agent-core/src/merge_proof.rs:merge_proof_ref` (and `merge_proof_branch`; bash and Python ask agent-core merge-proof ref or branch, fleet core_cli/merge_proof.rs; release-state, fleet-sessions, fleet-bench, fleet-assess, agent-core project timeline, worker_panel.rs, wt, checkout-guard.py and stop-session-changes.py call them, and so do agent-queue handoff, dotfiles-deploy unsettled, project-stage-check, .githooks/post-checkout, the 10-git-workflow stop check and the private regen-lab-feed.sh (which keeps a non-origin HEAD's remote and falls back to main only for a repo with no answer); fleet's git.rs default_base, claude-acct cancel-ci and notes-cli's repo doc export read it in process), held by the fixture tests/fixtures/merge-proof-refs.tsv",
       "home": "`origin/HEAD` (else the remote's develop, main or master)",
       "copy": "`symbolic-ref[^|]*/HEAD|origin/HEAD .. echo origin/|for [a-z_]+ in (origin/)?(develop|main|master)( (origin/)?(develop|main|master))+;` (a second resolver: a read of a HEAD symref, origin/HEAD with a guessed fallback, or a loop over guessed names: wt's `main master develop` reverses the owner's order and fleet-hosts drops develop)",
       "lock": "-",
@@ -273,11 +273,11 @@
     },
     {
       "fact": "The Needs you count and its kind split: every badge, card, phone line and widget that says what waits on the human (read from the asks: a dead asker's item shows once, on its ask's row; an audit ask is left out, since it does not wait on the human)",
-      "writer": "`.local/src/hub-core/src/home.rs:waiting` (also `split`; agent-web, the phone head row, the widget card, the briefing and the bar's board chip read them)",
+      "writer": "`.local/src/hub-core/src/home.rs:waiting` (also `split`; agent-web, the phone head row, the widget card, the briefing and the bar's board chip read them; the Board's Human chip lists the same rows through `.local/src/hub-core/src/tasks/needs.rs:rows`)",
       "home": "`Home.needs`, the rows Needs you lists",
       "copy": "`matches!\\([a-z_]+\\.kind, *Kind::[A-Za-z]+ *[|]|\\.filter\\([|][a-z_]+[|] *[a-z_]+\\.need *==|\\.filter\\([|][a-z_]+[|] *[a-z_]+\\.kind *== *\\*?[a-z_]+\\)` (a count over a subset of kinds, or a second kind split by `need` or by `kind == k`: phone.rs's own `waiting` and `of`, deleted in #2845; the lock reads Rust only)",
       "lock": "-",
-      "pinned": "`the_waiting_count_is_what_needs_you_lists_and_links_home`, `needs_you_lists_only_what_the_human_owns_and_ranks_from_one`, `an_audit_ask_lists_nothing`, `a_dead_askers_item_a_trainee_run_ran_after_shows_once_on_the_ask`",
+      "pinned": "`the_waiting_count_is_what_needs_you_lists_and_links_home`, `the_human_chip_counts_and_lists_home_s_needs_you_and_no_other_chip_does`, `needs_you_lists_only_what_the_human_owns_and_ranks_from_one`, `an_audit_ask_lists_nothing`, `a_dead_askers_item_a_trainee_run_ran_after_shows_once_on_the_ask`",
       "debt": "-"
     },
     {
@@ -362,7 +362,7 @@
       "debt": "-"
     },
     {
-      "fact": "`pr-state`: Whether a PR is open, merged or closed: `agent-core forge view` honors an adopted `host/owner/repo#N` ref, else resolves the bare ref through checkout remotes or the project map. Landing checks an adopted host against `fleet-forge` canonical before reading it. Lists come from the PR store (`schedules-sync prs`, `pr_store`). Live `gh pr list` readers: `agent-core forge branch-prs` (sees new PRs), agent-land `dead_required` (check names absent from the store), and `pr-viewer` (`fleet/src/pr_viewer`, live review/check picker)",
+      "fact": "`pr-state`: Whether a PR is open, merged or closed: `agent-core forge view` honors an adopted `host/owner/repo#N` ref, else resolves the bare ref through checkout remotes or the project map. Landing checks an adopted host against `fleet-forge` canonical before reading it. Lists come from the PR store (`schedules-sync prs`, `pr_store`); a queue item's bare Forgejo ref is read under its `host/` key (`map_store_key`). Live `gh pr list` readers: `agent-core forge branch-prs` (sees new PRs), `agent-core forge open` (the reap's snap: mergeable and the check rollup, absent from the store), agent-land `dead_required` (check names absent from the store), and `pr-viewer` (`fleet/src/pr_viewer`, live review/check picker)",
       "writer": "`.local/src/fleet/src/forge_pr/view.rs:view`",
       "home": "the forge named by `project-map forges`",
       "copy": "`^[[:space:]]*([^#e[:space:]]|e[^c]|ec[^h])[^#]*gh pr (view|list)[^;|]*(--json [^ ]*(state|merged|mergeCommit)|--state (merged|closed|all))` (a PR's state read from gh alone)",

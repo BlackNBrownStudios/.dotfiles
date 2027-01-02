@@ -15,12 +15,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use chrono::{Local, TimeZone};
+use fleet_base::clock::{self, local_clock};
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::burn::Account;
-use crate::capacity::clock;
 use crate::costs::Call;
 use crate::display::{Notes, Role, Shown, When};
 use crate::fleet::runner::Watch;
@@ -181,10 +180,7 @@ pub struct Inputs {
 
 /// The local date `days` before the one holding `t`, `YYYY-MM-DD`.
 pub fn date_before(t: i64, days: i64) -> String {
-    Local
-        .timestamp_opt(t - days * 86_400, 0)
-        .single()
-        .map_or_else(String::new, |d| d.format("%Y-%m-%d").to_string())
+    clock::local_day(t - days * 86_400)
 }
 
 /// Up to `n` names, then "and N more".
@@ -427,7 +423,7 @@ fn watch_lines(i: &Inputs) -> (Level, Vec<String>, Vec<String>) {
         parts.push(format!(
             "{} since {}",
             plural(new.len(), "new trip", "new trips"),
-            clock(i.since)
+            local_clock(i.since)
         ));
         details.extend(new.iter().map(|w| {
             let what = if w.state == "ERROR" {
@@ -437,7 +433,7 @@ fn watch_lines(i: &Inputs) -> (Level, Vec<String>, Vec<String>) {
             };
             let at = w
                 .since
-                .map_or_else(String::new, |s| format!(" at {}", clock(s)));
+                .map_or_else(String::new, |s| format!(" at {}", local_clock(s)));
             format!("{} {what}{at}", w.watch)
         }));
     }
@@ -582,6 +578,11 @@ fn budget_stops(state: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The local clock a run ended at, empty while it has none.
+fn ended_at(j: &Job) -> String {
+    j.finished.map(local_clock).unwrap_or_default()
+}
+
 fn workers(i: &Inputs) -> Area {
     let Some(runs) = &i.runs else {
         return Area {
@@ -603,7 +604,7 @@ fn workers(i: &Inputs) -> Area {
         .collect();
     let not_ok = last.values().filter(|j| j.ok != Some(true)).count();
     let mut line = if last.is_empty() {
-        format!("no runner ran since {}", clock(i.since))
+        format!("no runner ran since {}", local_clock(i.since))
     } else {
         format!("{} of {} ok", last.len() - not_ok, last.len())
     };
@@ -616,7 +617,7 @@ fn workers(i: &Inputs) -> Area {
         level = Level::Bad;
         let named: Vec<String> = failed
             .iter()
-            .map(|j| format!("{} {}", j.job, j.finished.map(clock).unwrap_or_default()))
+            .map(|j| format!("{} {}", j.job, ended_at(j)))
             .collect();
         line += &format!(". Failed: {}", names(&named, 3));
     }
@@ -632,14 +633,11 @@ fn workers(i: &Inputs) -> Area {
         name: "Workers overnight",
         level,
         line: Shown::note(&line),
-        details: notes(failed.iter().map(|j| {
-            format!(
-                "{} ended {} at {}",
-                j.job,
-                j.result,
-                j.finished.map(clock).unwrap_or_default()
-            )
-        })),
+        details: notes(
+            failed
+                .iter()
+                .map(|j| format!("{} ended {} at {}", j.job, j.result, ended_at(j))),
+        ),
         link: if failed.is_empty() {
             "#sessions/runners"
         } else {
@@ -780,7 +778,7 @@ fn delivery(i: &Inputs) -> Area {
             let mut s = format!(
                 "{} done since {}",
                 plural(ok, "queue item", "queue items"),
-                clock(i.since)
+                local_clock(i.since)
             );
             if !failed.is_empty() {
                 level = level.max(Level::Warn);
@@ -828,7 +826,7 @@ fn costs(i: &Inputs) -> Area {
     }
     if let Some(calls) = &i.calls {
         let r: f64 = spent_in(calls);
-        parts.push(format!("runners {} since {}", usd(r), clock(i.since)));
+        parts.push(format!("runners {} since {}", usd(r), local_clock(i.since)));
     }
     // Each dollar-capped source as the Burn rows read it; the windowed ones are the Burn section's.
     match &i.sources {
@@ -1061,6 +1059,7 @@ impl crate::table::Row for NightRow {
     const COLUMNS: &'static [&'static str] = &["area", "state", "what", "fix", "details"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
+    const KEY: &'static [&'static str] = &["area", "what"];
     const LEAD: &'static str = "area";
     const GLANCE: &'static [&'static str] = &["state", "what", "fix"];
     const STATUS: &'static str = "state";
@@ -1380,10 +1379,12 @@ fn finished_runs(since: i64, errors: &mut Vec<String>) -> Vec<Job> {
 /// The agentctl calls made since `since`, None and an error line when the log is unread.
 fn read_calls(since: i64, errors: &mut Vec<String>) -> Option<Vec<Call>> {
     let calls_path = crate::fleet::Paths::from_env().calls;
-    std::fs::read_to_string(&calls_path)
-        .map(|t| crate::costs::calls(&t, since))
-        .map_err(|e| errors.push(format!("{}: {e}", calls_path.display())))
-        .ok()
+    let (text, unread) = crate::fleet::calls_since(&calls_path, since);
+    if let Some(why) = unread {
+        errors.push(why);
+        return None;
+    }
+    Some(crate::costs::calls(&text, since))
 }
 
 /// The day-log records of the `AVG_DAYS + 1` days before today, oldest first.

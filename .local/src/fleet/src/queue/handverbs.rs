@@ -1,4 +1,4 @@
-//! The verbs that hand an item on (once lib/move.sh's), native: `claim` (a session recorded, an own claim's start),
+//! The verbs that hand an item on: `claim` (a session recorded, an own claim's start),
 //! `requeue` (back to the queue behind a held resource) and `handoff` (to a fresh session, or to review on
 //! an awaited PR). Each moves through moveverbs.rs's move under the exclusive lock and reports the move once
 //! the lock is gone, as move does. The caller's tmux session, window and host come from the glue
@@ -22,7 +22,7 @@ const REQUEUE_USAGE: &str = "usage: agent-queue requeue <slug> --hold <resource>
 const HANDOFF_USAGE: &str = "usage: agent-queue handoff <slug> --note <file> [--dir <checkout>] [--await <owner>/<repo>#<N>]";
 const HANDOFF_START_USAGE: &str = "usage: agent-queue handoff-start <session id>";
 /// AGENT_HANDOFF_MAX unset: the handoffs one item may make before its run finishes where it is.
-const HANDOFF_MAX: u64 = 2; // mechanism: the bash body's default, AGENT_HANDOFF_MAX overrides it
+const HANDOFF_MAX: u64 = 2; // limit(cost): each handoff buys one more session start; past it the run goes on where it is
 
 /// requeue's tags: `hold/<res>` added once (a hold on `res` in either spelling counts), and with a class,
 /// every desk: class replaced by that one (one class per item).
@@ -158,7 +158,7 @@ fn claim_locked(
         println!("{slug}: {sid} already claimed");
     } else {
         add_session(&f, sid)?;
-        event(s, "item-claimed", &f, "", sid);
+        event("item-claimed", &f, "", sid);
         println!("{slug}: claimed by {sid}");
     }
     if !own {
@@ -228,7 +228,8 @@ fn area_held(s: &Setting, f: &Path, slug: &str) -> Result<(), i32> {
 }
 
 /// `agent-queue requeue <slug> --hold <resource> [--class <class>]`: put an active item back in the queue,
-/// held on an agent-hold resource: the item gains `hold/<resource>` and waits in queued/ (hold_for), and
+/// held on an agent-hold resource: the item gains `hold/<resource>` and returns to its row when the
+/// shared held-row selection allows it, otherwise waits in queued/ (hold_for), and
 /// dispatch starts it once the resource frees. For a session that finds a resource it needs held by another
 /// (`agent-hold claim` said busy). A wait on the human is no requeue (ar-7309): a run posts its ask
 /// (`agent-ask post --task <slug>`) and stops, and fleet-dispatch reap puts the item on its board row behind
@@ -271,7 +272,12 @@ pub fn requeue(args: &[String]) -> i32 {
                 if let Some((m, mv)) = moved {
                     report(s, &m, &mv, &ends);
                 }
-                println!("{slug}: requeued behind hold/{res}: it waits in the queue, and dispatch starts it once that clears");
+                let place = match super::heldrows::return_held(s, slug, &res) {
+                    Ok(true) => "on its board row",
+                    Ok(false) => "in the queue",
+                    Err(rc) => return rc,
+                };
+                println!("{slug}: requeued behind hold/{res}: it waits {place}, and dispatch starts it once that clears");
                 0
             }
             Err(rc) => rc,
@@ -326,7 +332,7 @@ fn requeue_locked(
     let want = requeue_tags(&tags, res, cls);
     if want != tags {
         write(&f, &[pair("tags", &want)], &[])?;
-        item_set(s, &f, &format!("tags={want}"));
+        item_set(&f, &format!("tags={want}"));
     }
     let run = store::field(&f, "lane_run");
     write(&f, &[], &["lane_run"])?;
@@ -351,7 +357,7 @@ fn requeue_locked(
             }
             let drop: &[&str] = if tags.is_empty() { &["tags"] } else { &[] };
             write(&f, &pairs, drop)?;
-            item_set(s, &f, &format!("tags={tags}"));
+            item_set(&f, &format!("tags={tags}"));
             Err(1)
         }
     }
@@ -578,19 +584,12 @@ fn handoff_locked(
     };
     let mv = move_locked(s, &m, ends)?.ok_or(1)?;
     let n = n + 1;
-    handoff_stamps(s, &mv.dest, h, &sv, n, max)?;
+    handoff_stamps(&mv.dest, h, &sv, n, max)?;
     Ok((m, mv, n))
 }
 
 /// The handed-off item's stamps: the note, the count, the salvage head or its drop, and an --await's PR.
-fn handoff_stamps(
-    s: &Setting,
-    f: &Path,
-    h: &Handoff,
-    sv: &str,
-    n: u64,
-    max: u64,
-) -> Result<(), i32> {
+fn handoff_stamps(f: &Path, h: &Handoff, sv: &str, n: u64, max: u64) -> Result<(), i32> {
     let mut pairs = vec![pair("handoff", &h.note), pair("handoffs", &n.to_string())];
     let mut drop = Vec::new();
     // An older salvage: (a lost run's) is not this head: the next start begins from the trunk or the PR instead.
@@ -624,7 +623,7 @@ fn handoff_stamps(
     } else {
         format!(", from {sv}")
     };
-    item_set(s, f, &format!("handoff {n} of {max}: {}{from}", h.note));
+    item_set(f, &format!("handoff {n} of {max}: {}{from}", h.note));
     Ok(())
 }
 

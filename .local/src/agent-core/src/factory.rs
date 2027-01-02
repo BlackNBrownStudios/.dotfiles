@@ -411,6 +411,22 @@ impl Factory {
     pub fn next(&self, name: &str, f: &Facts) -> Option<&Route> {
         self.stages.get(name)?.to.iter().find(|r| r.when.holds(f))
     }
+
+    /// The stage the first `entry` rule that holds on `f` starts an item at; None when none holds.
+    pub fn entry_stage(&self, f: &Facts) -> Option<&str> {
+        let rule = self.entry.iter().find(|r| r.when.holds(f))?;
+        Some(&rule.stage)
+    }
+
+    /// The worker stage `name` runs on.
+    pub fn worker(&self, name: &str) -> Result<&Worker, String> {
+        let stage = self.stages.get(name);
+        let stage = stage.ok_or_else(|| format!("unknown stage {name}"))?;
+        let worker = stage.worker.as_ref();
+        let worker = worker.ok_or_else(|| format!("stage {name} has no worker"))?;
+        let found = self.workers.get(worker);
+        found.ok_or_else(|| format!("stage {name} names no worker {worker}"))
+    }
 }
 
 /// One project's definition with where each value came from.
@@ -472,6 +488,51 @@ pub fn load(dir: &Path, project: Option<&str>) -> Result<Effective, String> {
         value,
         set_by,
     })
+}
+
+impl Effective {
+    /// The definition's version: see [`hash`].
+    pub fn hash(&self) -> String {
+        hash(&self.value)
+    }
+}
+
+/// The version of a merged definition: the first 12 hex digits of the SHA-256 of its JSON with every
+/// object's keys sorted, so the same definition hashes the same whatever order its files list keys in.
+/// A queue item carries the hash of the definition it started on (`factory:`), and fleet-bench splits
+/// its figures by it (`fleet-bench models --by factory`).
+pub fn hash(v: &Value) -> String {
+    fn canon(v: &Value, out: &mut String) {
+        match v {
+            Value::Object(m) => {
+                let keys: BTreeSet<&String> = m.keys().collect();
+                out.push('{');
+                for (i, k) in keys.into_iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&Value::from(k.as_str()).to_string());
+                    out.push(':');
+                    canon(&m[k], out);
+                }
+                out.push('}');
+            }
+            Value::Array(a) => {
+                out.push('[');
+                for (i, x) in a.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    canon(x, out);
+                }
+                out.push(']');
+            }
+            _ => out.push_str(&v.to_string()),
+        }
+    }
+    let mut s = String::new();
+    canon(v, &mut s);
+    crate::sha256::hex(s.as_bytes())[..12].to_string()
 }
 
 /// The leaves on which `b` differs from `a`: path, `a`'s value, `b`'s.
@@ -643,6 +704,12 @@ fn worker(w: &Worker, names: &Names) -> Result<(), String> {
     }
     if w.model.is_empty() {
         return Err("its model is empty".into());
+    }
+    if w.model == AUTO && ![AUTO, "claude"].contains(&w.harness.as_str()) {
+        return Err(format!(
+            "harness {:?} needs a model: auto picks a Claude one",
+            w.harness
+        ));
     }
     if !EFFORTS.contains(&w.effort.as_str()) {
         return Err(format!("effort {:?} is not one of {EFFORTS:?}", w.effort));

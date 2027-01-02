@@ -834,7 +834,12 @@ fn triage_pass(pass: &mut Pass) {
         },
     );
     if !r.ok() {
-        let last = r.out.lines().last().unwrap_or("");
+        // the pass's own timing line (ar-13231) ends every real pass, so the failure named is the last line before it
+        let last = r
+            .out
+            .lines()
+            .rfind(|l| !l.starts_with("fleet-bench: triage: timing "))
+            .unwrap_or("");
         pass.run.triage_failed = last.chars().take(TRIAGE_WHY).collect();
     }
     for line in triage_lines(&r.out) {

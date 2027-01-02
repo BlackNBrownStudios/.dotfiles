@@ -15,7 +15,7 @@ setup() {
   cat > "$SANDBOX/bin/say" <<EOF
 #!/usr/bin/env bash
 echo "\$AGENTCTL_NAME" >> "\$ORDER"
-[ "\$1" = - ] || "$REPO_ROOT/.local/bin/agent-core" proof runner-outcome "\$1" "\${2:-}"
+[ "\$1" = - ] || agent-core proof runner-outcome "\$1" "\${2:-}"
 exit "\${3:-0}"
 EOF
   chmod +x "$SANDBOX/bin/say"

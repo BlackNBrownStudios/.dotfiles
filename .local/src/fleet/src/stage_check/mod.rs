@@ -19,6 +19,7 @@ pub use helpers::context_budget;
 pub(crate) use systems::builds as systems_build;
 
 use agent_core::forge::remote::git;
+use agent_core::scratch::RunDir;
 use fleet_base::json::Value;
 use project_map::Registry;
 use std::path::{Path, PathBuf};
@@ -36,7 +37,7 @@ type R<T> = Result<T, i32>;
 
 /// Say `msg` as this tool's error and give exit 2.
 fn die(msg: &str) -> i32 {
-    crate::die("project-stage-check", msg)
+    crate::die("project-stage-check", 2, msg)
 }
 
 fn usage(code: i32) -> i32 {
@@ -164,7 +165,7 @@ fn run(args: &[String]) -> R<i32> {
     c.check_dir = if !c.mirror && !c.root.is_empty() && Path::new(&c.root).is_dir() {
         c.root.clone()
     } else {
-        scratch.path()
+        scratch.path()?
     };
     if c.a.list {
         return systems::list(&c);
@@ -183,33 +184,24 @@ pub(crate) fn systems_doc() -> String {
 
 /// The empty dir a predicate runs from when the project has no folder here, made on first use and
 /// removed when the run ends.
-struct Scratch(std::cell::RefCell<Option<PathBuf>>);
+struct Scratch(std::cell::RefCell<Option<RunDir>>);
 
 impl Scratch {
     fn new() -> Self {
         Scratch(std::cell::RefCell::new(None))
     }
 
-    fn path(&self) -> String {
+    fn path(&self) -> R<String> {
         let mut slot = self.0.borrow_mut();
-        let p = slot.get_or_insert_with(|| {
-            let p = std::env::temp_dir().join(format!(
-                "project-stage-check.{}.{}",
-                std::process::id(),
-                fleet_base::clock::now_f64().to_bits()
-            ));
-            let _ = std::fs::create_dir_all(&p);
-            p
-        });
-        p.to_string_lossy().into_owned()
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        if let Some(p) = self.0.get_mut() {
-            let _ = std::fs::remove_dir(p);
+        if slot.is_none() {
+            *slot = Some(
+                RunDir::new("project-stage-check")
+                    .map_err(|e| die(&format!("cannot make a scratch dir: {e}")))?,
+            );
         }
+        Ok(slot
+            .as_ref()
+            .map_or_else(String::new, |p| p.to_string_lossy().into_owned()))
     }
 }
 

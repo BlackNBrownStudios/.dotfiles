@@ -118,14 +118,14 @@ bats_require_minimum_version 1.5.0
   assert_failure 2
 }
 
-# ask_row <id> <status> <created epoch> <answered epoch|""> <answered_by> <closed epoch|""> [TZ] [closed_reason] [answer_note] [judge_level] [kind] [audit_of]: one agent-ask list --all line
+# ask_row <id> <status> <created epoch> <answered epoch|""> <answered_by> <closed epoch|""> [TZ] [closed_reason] [answer_note] [judge_level] [kind] [audit_of] [batch_taken]: one agent-ask list --all line
 ask_row() {
   local st; st() { [ -n "$1" ] && TZ="${2:-UTC}" date -d "@$1" +%Y-%m-%dT%H:%M:%S%z; }
-  printf '%s\tgame\tdefault\t%s\t%s\tq?\ta|b\t\t%s\t\ta\t%s\ts\t%s\t%s\t\t\t%s\t\t\t\t\t\t%s\t\t\t\t\t\t\t\t\t%s\t%s\n' \
-    "$1" "$2" "${11:-choice}" "$(st "$4" "$7")" "$(st "$3" "$7")" "$(st "$6" "$7")" "${8:-}" "$5" "${9:-}" "${12:-}" "${10:-}" >> "$ASKSALL"
+  printf '%s\tgame\tdefault\t%s\t%s\tq?\ta|b\t\t%s\t\ta\t%s\ts\t%s\t%s\t\t\t%s\t\t\t\t\t\t%s\t\t\t\t\t\t\t\t\t%s\t%s\t%s\n' \
+    "$1" "$2" "${11:-choice}" "$(st "$4" "$7")" "$(st "$3" "$7")" "$(st "$6" "$7")" "${8:-}" "$5" "${9:-}" "${12:-}" "${10:-}" "${13:-}" >> "$ASKSALL"
 }
 
-@test "kpi: ask load counts the human's touches, in-session replies too, on asks the daily batch does not carry; improve names the one past its threshold" {
+@test "kpi: ask load counts the human's touches, in-session replies too, on asks not taken in a daily batch sitting; improve names the one past its threshold" {
   kpi_setup
   printf '%s\n' human_answered_per_day_max=0.2 >> "$KPI_THRESHOLDS"
   local d=86400
@@ -141,18 +141,20 @@ ask_row() {
   ask_row c1 cancelled $((T0 - 5*d)) "" "" "$T0"
   ask_row o1 answered $((T0 - 20*d)) $((T0 - 20*d + 1800)) human ""     # 28d window only
   ask_row p1 pending $((T0 - 6*d)) "" "" ""                             # still open, no touch
-  # negative control: a non-critical ask the daily batch carries is not a touch, answered in or out of its chat
-  ask_row b1 answered $((T0 - 2*d)) $((T0 - 2*d + 300)) human "" UTC "" "" repo
+  # an ask the daily batch carries that the human answered alone is a touch, relayed, in its chat or by name (ar-13062)
   ask_row b3 cancelled $((T0 - 2*d)) "" "" $((T0 - d)) UTC "replied in session" "" self
-  ask_row b4 cancelled $((T0 - 2*d)) "" "" $((T0 - d)) UTC "replied in session" "" repo approval   # a levelled approval rides the batch too (ar-9620)
-  ask_row b5 answered $((T0 - 2*d)) $((T0 - 2*d + 300)) human "" UTC "" "" fleet approval   # and is answered by name in the batch sitting
+  ask_row b4 cancelled $((T0 - 2*d)) "" "" $((T0 - d)) UTC "replied in session" "" repo approval
+  ask_row b5 answered $((T0 - 2*d)) $((T0 - 2*d + 300)) human "" UTC "" "" fleet approval
+  ask_row b6 answered $((T0 - 2*d)) $((T0 - d)) human "" UTC "" "relayed in session s1: go" repo
+  # negative control: a pick taken in the batch sitting (agent-ask batch --take stamps batch_taken) is not a touch
+  ask_row b1 answered $((T0 - 2*d)) $((T0 - 2*d + 300)) human "" UTC "" "" repo choice "" "$(date -u -d "@$((T0 - 2*d + 300))" +%FT%TZ)"
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c '[.human_answered_per_day["7d"], .human_answered_per_day["28d"], .human_answered_per_day.status]' <<<"$output"
   # the pending ask, the cancelled one and the judge's answer are not in either number
-  assert_output '[1.1,0.3,"past"]'
+  assert_output '[1.7,0.5,"past"]'
   run "$SUBJECT" kpi
-  assert_line '| human_answered_per_day | 1.1 | 0.3 | max 0.2 | past |'
+  assert_line '| human_answered_per_day | 1.7 | 0.5 | max 0.2 | past |'
   run "$SUBJECT_TRIAGE" improve --json
   assert_success
   assert_equal "$(jq -r .kpi <<<"$output")" human_answered_per_day
@@ -639,7 +641,12 @@ STUB
   assert_success
   run jq -c '.sandboxed_lane_pct | [.["7d"], .["28d"]]' <<<"$output"
   assert_output '[50,66.7]'
-  : > "$BENCH_CALLS"
+  # the same once the log has rotated
+  gzip -c "$BENCH_CALLS" > "$BENCH_CALLS.1.gz"; : > "$BENCH_CALLS"
+  run "$SUBJECT" kpi --json
+  run jq -c '.sandboxed_lane_pct | [.["7d"], .["28d"]]' <<<"$output"
+  assert_output '[50,66.7]'
+  rm "$BENCH_CALLS.1.gz"
   run "$SUBJECT" kpi
   assert_line '| sandboxed_lane_pct | - | - | - | - |'
 }
@@ -676,7 +683,7 @@ churn_fixture() {
     ev done c1 "$(day 10)" s1 '{}'
     # an item session's outbox line that inbox-triage files is that session's follow-up, never triage's (ar-10530)
     ev added "" "$(day 1)" ar-7 '{"from": "outbox", "to": "", "lane": "", "session_id": "aaaa-0", "key": "fix x one", "text": "#agent #p:agent-runtime #from/ar-7 fix(x): one"}'
-    ev filed a5 "$(day 1)" inbox-triage '{"from": "outbox", "to": "agent-runtime", "text": "#agent #p:agent-runtime #from/ar-7 fix(x): one"}'
+    ev filed a5 "$(day 1)" inbox-triage '{"from": "outbox", "to": "agent-runtime", "text": "#agent #p:agent-runtime #from/ar-7 fix(x): one", "key": "fix x one"}'
   } > "$BENCH_INGEST"
   { for n in 1 1 1 1 2 2 10 0 0 0 0 0; do day $n; done; } > "$SANDBOX/merges"
   run "$SUBJECT" kpi --json
@@ -693,6 +700,16 @@ churn_fixture() {
   run "$SUBJECT" kpi --check '^churn_'
   assert_failure 1
   assert_output 'churn_filed_per_closed 3 (max 1)'
+  echo churn_reopens_per_day_max=0.1 >> "$KPI_THRESHOLDS"
+  run "$SUBJECT" kpi --check '^churn_reopens'
+  assert_failure 1
+  assert_output 'churn_reopens_per_day 0.143 (max 0.1)'
+  # improve never picks a churn row: with two of them past it names the one other KPI past its threshold
+  printf '%s\n' buzzes_per_day_max=15 >> "$KPI_THRESHOLDS"
+  echo '{"buzzes_per_day":{"7d":15.1,"28d":15.1},"date":"2026-11-05"}' > "$COMMSKPI"
+  run "$SUBJECT_TRIAGE" improve --json
+  assert_success
+  assert_equal "$(jq -r .kpi <<<"$output")" buzzes_per_day
   # the trend carries the columns, dated like the other rows
   run "$SUBJECT" kpi --trend 2 --json
   run jq -sc 'map(.churn_filed_per_closed)' <<<"$output"
@@ -763,27 +780,27 @@ churn_fixture() {
   assert_line 'churn: filed exceeded closed 3 days running'
 }
 
-@test "churn: an outbox line triage files counts once under its row id, one dropped from the outbox never arrived, and a keyless line keys on its folded text (ar-8981)" {
+@test "churn: an outbox line triage files counts once under its row id, one dropped from the outbox never arrived, and a keyless line is skipped (ar-8981)" {
   churn_fixture
   : > "$SANDBOX/merges"
   out() { jq -cn --arg day "$1" --arg text "$2" --argjson x "${3:-null}" \
     '{ts: "\($day)T10:00:00-08:00", action: "added", from: "outbox", to: "", lane: "", text: $text, by: "ar-1", stage: "intake"} + ($x // {})'; }
   {
-    # triage files the line: its `filed` logs the row id and no key, so it joins the add by the folded text
+    # triage files the line: its `filed` logs the row id and the same key, so it joins the add
     out "$(day 2)" "#agent #p:agent-runtime fix(x): filed by triage #size/s" '{"key": "fix x filed by triage"}'
-    jq -cn --arg day "$(day 1)" '{ts: "\($day)T09:00:00-08:00", action: "filed", from: "outbox", to: "agent-runtime", lane: "agent", id: "ar-50", text: "#agent #p:agent-runtime fix(x): filed by triage #size/s", by: "inbox-triage"}'
+    jq -cn --arg day "$(day 1)" '{ts: "\($day)T09:00:00-08:00", action: "filed", from: "outbox", to: "agent-runtime", lane: "agent", id: "ar-50", text: "#agent #p:agent-runtime fix(x): filed by triage #size/s", key: "fix x filed by triage", by: "inbox-triage"}'
     ev done ar-50 "$(day 1)" s1 '{"pr": "o/r#1"}'
     # triage turns a line away: an outbox `dropped` with no id
     out "$(day 2)" "#agent #p:agent-runtime fix(x): turned away" '{"key": "fix x turned away"}'
     jq -cn --arg day "$(day 1)" '{ts: "\($day)T09:00:00-08:00", action: "dropped", from: "outbox", to: "", lane: "", text: "#agent #p:agent-runtime fix(x): turned away", key: "fix x turned away", by: "inbox-triage"}'
-    # two lines with an empty key are two lines
-    out "$(day 3)" "#agent #p:agent-runtime fix(x): first keyless" '{"key": ""}'
-    out "$(day 3)" "#agent #p:agent-runtime fix(x): second keyless"
+    # a keyed line counts, and one with no key is no line
+    out "$(day 3)" "#agent #p:agent-runtime fix(x): still waiting" '{"key": "fix x still waiting"}'
+    out "$(day 3)" "#agent #p:agent-runtime fix(x): keyless"
   } > "$BENCH_INGEST"
   run "$SUBJECT" churn --days 3 --json
   assert_success
   run jq -sc '.[:3] | map([.filed, .closed, .dropped])' <<<"$output"
-  assert_output '[[2,0,0],[0,0,0],[1,1,0]]'
+  assert_output '[[1,0,0],[0,0,0],[1,1,0]]'
 }
 
 @test "kpi: pool_busy_share is the busy share of the idle_pool pools over 7d and 28d from VictoriaMetrics; no knob reads none" {

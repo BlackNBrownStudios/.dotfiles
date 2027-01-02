@@ -67,6 +67,9 @@ const HEADER: [&str; 15] = [
     "ID", "VERSION", "SIZE", "TIER", "SINCE",
 ];
 
+/// What a key that writes or opens a row says on a Needs you row, which is on no sheet.
+const NEED: &str = "this waits on you: answer it on Home";
+
 #[derive(Debug, Default)]
 pub struct TaskView {
     /// The search, chip and sort over the rows, and the selection, an index into `shown`.
@@ -141,6 +144,7 @@ impl TaskView {
         let why = match self.selected(f) {
             _ if self.running.is_some() => "a write is still running",
             None => "no row selected",
+            Some(r) if r.need.is_some() => NEED,
             Some(r) if r.wire.state == "done" => "a closed row: o opens it on its sheet",
             Some(r) => {
                 self.said = None;
@@ -307,6 +311,10 @@ impl TaskView {
             }
             KeyCode::Char('o') => {
                 return match self.selected(f) {
+                    Some(r) if r.need.is_some() => {
+                        self.said = Some(Err(NEED.into()));
+                        Ask::Done
+                    }
                     Some(r) => Ask::Open(r.wire.sheet.clone(), r.wire.line),
                     None => Ask::Done,
                 };
@@ -323,8 +331,10 @@ impl TaskView {
         };
         match k.code {
             KeyCode::Enter => {
-                let p = self.prompt.take().unwrap();
-                return self.submit(p);
+                return match self.prompt.take() {
+                    Some(p) => self.submit(p),
+                    None => Ask::Pass,
+                };
             }
             KeyCode::Esc => self.prompt = None,
             KeyCode::Backspace => {
@@ -504,6 +514,7 @@ fn row(r: &Row, section: String, view: &View, p: Palette) -> Vec<Cell> {
 pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>, Option<usize>) {
     let all = scoped(f, v);
     let rows = v.table.view.apply(&all);
+    let chips = f.needs.chips(v.table.view.states(&all));
     let mut out = vec![
         clip_line(
             heading(
@@ -514,11 +525,7 @@ pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>
                 },
                 format!(
                     "  {}",
-                    tasks::count::words(
-                        &v.table.view.state,
-                        &v.table.view.states(&all),
-                        rows.len()
-                    )
+                    tasks::count::words(&v.table.view.state, &chips, rows.len())
                 ) + &f
                     .agent_tiers(scope(v))
                     .map_or(String::new(), |t| format!("; {t}")),
@@ -526,7 +533,7 @@ pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>
             ),
             w,
         ),
-        clip_line(Line::from(v.table.status(&all, p)), w),
+        clip_line(Line::from(v.table.status_over::<Row>(&chips, p)), w),
         status_line(v, p, w),
     ];
     if v.project.is_none() && !f.focus.is_empty() {
@@ -642,13 +649,20 @@ pub fn preview(r: &Row, p: Palette, w: usize) -> Vec<Line<'static>> {
     if !when.is_empty() {
         out.extend(field("about", &when, "  "));
     }
+    if let Some(at) = sheet_line(r) {
+        out.extend(field("sheet", &[at], ""));
+    }
+    out
+}
+
+/// The sheet and line a write on `r` lands on; none for a Needs you row, which is on no sheet.
+fn sheet_line(r: &Row) -> Option<String> {
     let home = hub_core::plans::home();
     let sheet = match r.wire.sheet.strip_prefix(&home) {
         Some(rest) if !home.is_empty() => format!("~{rest}"),
         _ => r.wire.sheet.clone(),
     };
-    out.extend(field("sheet", &[format!("{sheet}:{}", r.wire.line)], ""));
-    out
+    r.need.is_none().then(|| format!("{sheet}:{}", r.wire.line))
 }
 
 fn status_line(v: &TaskView, p: Palette, w: usize) -> Line<'static> {
@@ -921,6 +935,42 @@ pub(crate) mod tests {
         };
         assert_eq!(label, "start in personal/garden");
         assert_eq!(tasks::argv(&w).unwrap()[7], "- [ ] water the beds");
+    }
+
+    #[test]
+    fn a_home_read_whole_with_nothing_waiting_shows_human_0() {
+        let (mut f, v) = (fixture(), every_owner());
+        assert!(!text(&f, &v, 200).contains("human 0"), "Home not read");
+        f.needs.whole = true;
+        assert!(
+            text(&f, &v, 200).contains("human 0"),
+            "{}",
+            text(&f, &v, 200)
+        );
+    }
+
+    #[test]
+    fn a_needs_you_row_takes_no_write_and_opens_no_sheet() {
+        let mut f = fixture();
+        f.needs.rows = vec![Row {
+            need: Some(tasks::needs::Waits {
+                key: "ask:a1".into(),
+                words: hub_core::display::Shown::note("Question"),
+                link: hub_core::links::Link::to(hub_core::links::Kind::Ask, "a1"),
+            }),
+            ..sheet_row("personal", Some("garden"), "human", "high", "which hose")
+        }];
+        let mut v = TaskView::default();
+        v.table.view.state = tasks::needs::ON_YOU.into();
+        for c in ['s', 'o'] {
+            v.said = None;
+            assert_eq!(v.key(key(c), Some(&f), 10), Ask::Done, "{c}");
+            assert!(
+                matches!(&v.said, Some(Err(e)) if e == NEED),
+                "{c}: {:?}",
+                v.said
+            );
+        }
     }
 
     #[test]

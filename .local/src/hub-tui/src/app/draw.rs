@@ -913,17 +913,13 @@ impl App {
             l.push(Line::styled("  Reading the work...", self.p.dim()));
             return l;
         };
-        // An epoch second is always in chrono's range, so the default never shows.
-        let today = chrono::DateTime::from_timestamp(self.now(), 0)
-            .unwrap_or_default()
-            .with_timezone(&chrono::Local)
-            .date_naive();
+        let today = hub_core::text::local_date(self.now());
         let cap = if self.log.work {
             WORK_FOCUSED_ROWS
         } else {
             hub_core::layout::FOLD_ROWS
         };
-        let day = today.format("%Y-%m-%d").to_string();
+        let day = today.to_string();
         let window = hub_core::worklog::Window::parse(asked, today);
         l.extend(logtab::work(
             g,
@@ -991,7 +987,7 @@ impl App {
                     let base = l.len();
                     let grid = boards::merges_by_hour(
                         b.rec.as_ref().unwrap_or(&serde_json::Value::Null),
-                        &chrono::Local,
+                        &jiff::tz::TimeZone::system(),
                     );
                     let (lines, secs) = d.page(&hub_core::day::day(b.rec.as_ref(), &grid, now));
                     at.extend(secs.into_iter().skip(1).map(|(_, s)| ("", s + base)));

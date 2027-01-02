@@ -4,26 +4,26 @@
 
 use super::*;
 
-/// The runner that files the one row for a test red on several branches at once
-/// (`AGENTCTL_NAME=shepherd`, its conf's NAME; fleet `shepherd/shared.rs`): the one writer whose
-/// CI or test row the gate admits ([`Writer::files_shared_red`]).
-pub(in crate::project_tasks) const SHARED_RED_FILER: &str = "shepherd";
-
 impl Writer {
-    /// Whether `row` is shepherd's one row for a test red on several branches at once
-    /// ([`crate::gate::shared_red`]), which the gate and its kind check admit: only from that
-    /// runner's own shell ([`SHARED_RED_FILER`]), so no session can claim it by its title.
-    pub(in crate::project_tasks) fn files_shared_red(&self, row: &str) -> bool {
+    /// Whether `row` is this runner's own row ([`crate::gate::runner_row`]), which the gate and its
+    /// kind check admit: only from that runner's own shell, so no session can claim it by its title.
+    pub(in crate::project_tasks) fn files_runner_row(&self, row: &str) -> bool {
         self.runner
-            && self.name.as_deref() == Some(SHARED_RED_FILER)
-            && admission::exempt(admission::GATE_SHARED_RED)
-            && crate::gate::shared_red(row)
+            && self
+                .name
+                .as_deref()
+                .is_some_and(|n| crate::gate::runner_row::admits(n, row))
+    }
+
+    /// Whether a session, queue item or runner writes: what the human sheet's door holds.
+    pub(crate) fn is_automated(&self) -> bool {
+        self.automated
     }
 }
 
 /// The refusal of a row `writer` files itself while triage is off: the kind check first, then the
 /// evidence gate; a plan phase's pass and a verify gap lift both. Dispatch's verify row and
-/// shepherd's shared-red row are their runners' alone and skip both.
+/// a runner's own row (`gate/runner_row.rs`) are their runners' alone and skip both.
 pub(super) fn self_filed_refusal(
     p: &Profile,
     canon: &str,
@@ -31,7 +31,7 @@ pub(super) fn self_filed_refusal(
     want: Option<&str>,
     writer: &Writer,
 ) -> Result<Option<String>> {
-    if !writer.gated() || writer.verifies_epic(row) || writer.files_shared_red(row) {
+    if !writer.gated() || writer.verifies_epic(row) || writer.files_runner_row(row) {
         return Ok(None);
     }
     let why = match crate::gate::kind_refusal(canon, row, want) {

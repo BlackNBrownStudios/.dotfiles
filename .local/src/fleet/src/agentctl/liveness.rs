@@ -48,16 +48,16 @@ pub(crate) const BAD_STREAK: i64 = 2;
 const SKIP_STREAK: i64 = 3;
 // mechanism: how long after a fire the stop hook's lease_skip still names it, moved from agentctl unchanged
 const LEASE_SKIP_S: i64 = 300;
-// mechanism: every start skipped this long is a fault whatever skipped it (2 days, ar-11646), moved from skips.sh unchanged
+// mechanism: every start skipped this long is a fault whatever skipped it (2 days, ar-11646)
 const SKIP_AGE_S: i64 = 172800;
-// mechanism: a FAILED with no schedule and no autostart goes to a board row after this (ar-11940), moved from skips.sh unchanged
+// mechanism: a FAILED with no schedule and no autostart goes to a board row after this (ar-11940)
 const UNSCHEDULED_FAIL_S: i64 = 86400;
 const HANDOFF_BOARD: &str = "agent-runtime";
-// mechanism: passes in a row a fault stands before it prints (ar-7120), moved from skips.sh unchanged
+// mechanism: passes in a row a fault stands before it prints (ar-7120)
 const FAULT_STREAK: i64 = 2;
-// mechanism: a run this soon after the last counted pass is that pass again (the watch runs every 15 minutes), moved from skips.sh unchanged
+// mechanism: a run this soon after the last counted pass is that pass again (the watch runs every 15 minutes)
 const PASS_GAP_S: i64 = 600;
-// mechanism: a count older than this is no longer in a row, moved from skips.sh unchanged
+// mechanism: a count older than this is no longer in a row
 const PASS_STALE_S: i64 = 2700;
 // mechanism: an unfired timer armed this recently is waiting on its first fire (the longest cadence is weekly), moved from agentctl unchanged
 const ARMED_WAIT_S: i64 = 8 * 86400;
@@ -699,13 +699,12 @@ pub(crate) fn catch_up(env: &Env) -> i32 {
             continue;
         }
         let unit = unit::service(&n);
-        let ok = fleet_base::status(Command::new("systemctl").args([
+        let ok = fleet_base::succeeds(Command::new("systemctl").args([
             "--user",
             "start",
             "--no-block",
             &unit,
-        ]))
-        .is_ok_and(|s| s.success());
+        ]));
         if ok {
             println!("catch-up: started {n}, its last start skipped by {d}");
             started += 1;
