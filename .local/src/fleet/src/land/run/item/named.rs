@@ -164,7 +164,7 @@ fn a_sweep_items_landing_keeps_the_line_of_another_open_item() {
         assert_eq!(got, Ok(()));
         body.contains("Item: pair-work")
     };
-    for state in ["queued", "running", "review"] {
+    for state in crate::queue::store::ACTIVE {
         let it = format!(r#"{{"state":"{state}"}}"#);
         assert!(kept(stamped("auto:adopt", (0, &it))), "{state}");
     }

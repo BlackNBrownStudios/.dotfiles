@@ -412,7 +412,7 @@ impl Land {
         }
         let it = json::parse(show.out.trim()).filter(|_| show.rc == 0);
         Ok(it
-            .filter(|it| merged || it.str_at("state") != "done")
+            .filter(|it| merged || crate::queue::store::ACTIVE.contains(&it.str_at("state")))
             .map(|_| named))
     }
 
