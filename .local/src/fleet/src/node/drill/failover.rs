@@ -319,19 +319,14 @@ fn check_record(d: &Drill, c: &Ctx) -> Result<(), i32> {
         &Opt::quiet(),
     );
     let ips = addrs(if ipr.ok() { &ipr.out } else { "" });
-    // The credential agent-web-record patches the record with, so a worker reads it through its scoped kubeconfig.
-    // Unreadable, kubectl's own default ($KUBECONFIG, else ~/.kube/config) is fleet_kubeconfig's.
-    let scoped = crate::var_or(
-        "FLEET_KUBECONFIG_SCOPED",
-        &c.under_home(".config/schedules-sync/kubeconfig"),
-    );
-    let env = [("KUBECONFIG", scoped.as_str())];
+    // The credential agent-web-record patches the record with: the one kubeconfig reader's.
+    let kcfg = crate::kubeconfig::path(&c.home);
+    let env = [("KUBECONFIG", kcfg.as_str())];
     let get = "kubectl --context home-k3s --request-timeout=10s -n agents get endpoints agents -o";
     let mut words: Vec<&str> = get.split(' ').collect();
     words.push("jsonpath={.subsets[*].addresses[*].ip}");
-    let set = usize::from(std::fs::File::open(&scoped).is_ok());
     let o = Opt {
-        env: &env[..set],
+        env: &env,
         ..Opt::quiet()
     };
     let rec = sh(&words, &o).out.trim_end_matches('\n').to_string();

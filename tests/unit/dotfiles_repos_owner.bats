@@ -12,8 +12,6 @@ setup() {
   # The rescue for a broken host, run before the stow (or on a phone or Windows host with no clone yet), or zsh, or naming a remote host's clone: none can source the lib.
   ALLOW=(
     .local/bin/fleet-bootstrap
-    .local/bin/termux-bins
-    .local/bin/termux-fleet-onboard
     .local/bin/work-deploy
     .local/src/fzf/dev.sh
     .local/src/installation_scripts/bootstrap.sh
