@@ -136,9 +136,14 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .merged] | join("|")')" "review|$OID"
   # It ended with the item still in review: one try per merge, then a hold on an ask, never a close without its steps (ar-11665).
+  # Its `pr:` names a second PR: the hold's command names the one it awaits, not both, which no shell could run (ar-5591).
+  agent-queue set fix-crash 'pr=o/game#11 o/game#12' >/dev/null
   rm "$NOTES_FIXTURE/land-unit.active"
   run cmd_reap
   assert_success
+  run cat "$FLEET_DISPATCH_DIR/stuck/fix-crash"
+  assert_output --partial 'run agent-land 12 --repo o/game --item fix-crash to record them'
+  agent-queue set fix-crash pr=o/game#12 >/dev/null
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
   run grep -c 'queue item fix-crash held, not closed: PR o/game#12 merged and agent-land never recorded its merge' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
@@ -160,29 +165,6 @@ load 'fleet_dispatch_reap_pr'
   assert_output 1
   # The hold keeps its clock through the try, so the human is still asked at DISPATCH_ORPHAN_HOURS.
   assert_equal "$(head -n1 "$FLEET_DISPATCH_DIR/stuck/fix-crash" | cut -d' ' -f1)" "$hour"
-}
-
-# ar-5591: an item of two PRs was held under a command naming both (`--repo <repo>#908 <repo>`), which no shell could run.
-@test "reap: a merged item of two PRs is held under the agent-land command of the PR it awaits" {
-  pr_item OPEN
-  run cmd_reap
-  agent-queue set fix-crash 'pr=o/game#11 o/game#12' end_reason=handoff >/dev/null
-  sed -i 's/^agent: claude$/agent: claude\nawaiting: o\/game#12/' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md
-  stub systemctl '[ -e "$NOTES_FIXTURE/land-unit.active" ]'
-  stub journalctl 'echo "agent-land: could not record"'
-  echo 0 > "$NOTES_FIXTURE/land-unit.rc"
-  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
-  # The headless agent-land starts, ends without recording the merge, and the item is held.
-  run cmd_reap
-  assert_success
-  run cmd_reap
-  assert_success
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr] | join("|")')" "review|o/game#11 o/game#12"
-  run cat "$FLEET_DISPATCH_DIR/stuck/fix-crash"
-  assert_output --partial 'run agent-land 12 --repo o/game --item fix-crash to record them'
-  run grep -c 'queue item fix-crash held, not closed: PR o/game#12 merged and agent-land never recorded its merge' "$FLEET_DISPATCH_JOURNAL"
-  assert_output 1
 }
 
 # ar-11665: a PR got its one headless agent-land at its head; that try failed,
