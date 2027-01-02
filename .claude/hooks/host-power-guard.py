@@ -54,7 +54,7 @@ def here(head, argv, env, cwd):
     return None
 
 
-def on_host(host):
+def remote_power(host):
     """The check for what ssh or fleet-host-run sends to host."""
     def check(head, argv, env, cwd):
         hit = power_action(head, argv)
@@ -76,7 +76,7 @@ def reason_for(data):
     if cmd is None:
         return None
     FORGE = FORGE or hooklib.load("forge-guard")
-    return FORGE.reason(cmd, hooklib.cwd_of(data), here, remote=on_host)
+    return FORGE.reason(cmd, hooklib.cwd_of(data), here, remote=remote_power)
 
 
 decide = reason_for  # the name walker-guards.py calls on every guard

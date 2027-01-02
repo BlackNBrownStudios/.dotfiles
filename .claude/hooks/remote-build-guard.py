@@ -71,7 +71,7 @@ def workers():
     return {n for r in rows for n in (r["name"], r["dest"].split("@")[-1])}
 
 
-def walk(inner, argv, cwd, check, remote):
+def walk_started(inner, argv, cwd, check, remote):
     """check over the command inner that argv starts, which reads argv's stdin."""
     return FORGE.reason(shlex.join(inner), cwd, check, remote=remote, stdin=argv.stdin)
 
@@ -145,7 +145,7 @@ def ci_verb(head, argv, cwd):
 def ci_under_build_run(head, argv, env, cwd):
     """ci_verb for argv, or for the command `agent-core build run` starts."""
     inner = under_build(head, argv)
-    return walk(inner, argv, cwd, ci_under_build_run, hooklib.local_only) if inner else ci_verb(head, argv, cwd)
+    return walk_started(inner, argv, cwd, ci_under_build_run, hooklib.local_only) if inner else ci_verb(head, argv, cwd)
 
 
 def slice_cap_gib():
@@ -168,14 +168,14 @@ def ssh_only(head, argv, env, cwd):
     # A build run here caps only the ssh client, never the remote build: `build-run ssh hp-victus "cargo test"` ran
     # uncapped in an ssh login and the kernel OOM-killed its rustc at 4.8 GiB (2026-12-29 23:02, hc-2448).
     inner = under_build(head, argv)
-    return walk(inner, argv, cwd, ssh_only, on_host) if inner else None
+    return walk_started(inner, argv, cwd, ssh_only, build_on) if inner else None
 
 
-def on_host(host):
+def build_on(host):
     """The check for what ssh or fleet-host-run sends to host."""
     def remote_build(head, argv, env, cwd):
         if inner := under_build(head, argv, True):
-            return walk(inner, argv, cwd, remote_build, on_host)
+            return walk_started(inner, argv, cwd, remote_build, build_on)
         ci = ci_under_build_run(head, argv, env, cwd)
         what = ci or build_verb(head, argv)
         if not what:
@@ -192,9 +192,9 @@ def on_host(host):
 
 
 def session_build(head, argv, env, cwd):
-    """The deny reason for one simple command a session runs here, or None; on_host reads what it sends elsewhere."""
+    """The deny reason for one simple command a session runs here, or None; build_on reads what it sends elsewhere."""
     if inner := under_build(head, argv, True):
-        return walk(inner, argv, cwd, session_build, on_host)
+        return walk_started(inner, argv, cwd, session_build, build_on)
     # An unreadable cd (a variable) or a directory the command itself makes: the session's own checkout stands in.
     ci = ci_under_build_run(head, argv, env, cwd if cwd and os.path.isdir(cwd) else SESSION_CWD)
     if ci:
@@ -218,7 +218,7 @@ def decide(data):
         return None
     FORGE = FORGE or hooklib.load("forge-guard")
     SESSION_CWD = hooklib.cwd_of(data)
-    return FORGE.reason(cmd, SESSION_CWD, session_build, remote=on_host)
+    return FORGE.reason(cmd, SESSION_CWD, session_build, remote=build_on)
 
 
 if __name__ == "__main__":
