@@ -465,15 +465,8 @@ fn ui_text(args: Vec<String>) -> i32 {
     if args != ["--json"] {
         die(USAGE);
     }
-    let (state, queue, board, infra) = hub_core::home::gather(false);
+    let (home, board) = home_now(false);
     let now = chrono::Utc::now().timestamp();
-    let home = hub_core::home::build(
-        Some(&state),
-        Some(&queue),
-        Some(&board),
-        infra.as_ref(),
-        hub_core::jobs::now(),
-    );
     let since = now - hub_core::briefing::DEFAULT_WINDOW_SECS;
     let briefing = hub_core::briefing::build(&hub_core::briefing::gather(since, now));
     let pages = [
@@ -512,14 +505,7 @@ fn needs(args: Vec<String>) -> i32 {
         ["--due"] => return needs_due(),
         _ => die(USAGE),
     }
-    let (state, queue, board, infra) = hub_core::home::gather(true);
-    let home = hub_core::home::build(
-        Some(&state),
-        Some(&queue),
-        Some(&board),
-        infra.as_ref(),
-        hub_core::jobs::now(),
-    );
+    let (home, _) = home_now(true);
     // `figures` are the Needs you card's whole numbers (`widget_doc::figures` names them the
     // same). They are counted over what was read, so a failed read leaves them in
     // and lists itself in `errors`: a reader that must not show a clean 0 checks that.
@@ -536,6 +522,19 @@ fn needs(args: Vec<String>) -> i32 {
     });
     println!("{out}");
     0
+}
+
+/// Home as it reads now, and the board feed it read; `with_infra` adds the slow Prometheus read.
+fn home_now(with_infra: bool) -> (hub_core::home::Home, Result<hub_core::tasks::Feed, String>) {
+    let (state, queue, board, infra) = hub_core::home::gather(with_infra);
+    let home = hub_core::home::build(
+        Some(&state),
+        Some(&queue),
+        Some(&board),
+        infra.as_ref(),
+        hub_core::jobs::now(),
+    );
+    (home, board)
 }
 
 /// `hub needs --page`: decide, send, and stamp a complete pass.

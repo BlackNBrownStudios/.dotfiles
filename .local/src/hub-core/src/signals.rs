@@ -408,6 +408,26 @@ mod tests {
         }
     }
 
+    /// A stale, unparsed or missing idle epics file is no answer (`join` names it unreadable),
+    /// never an empty list.
+    #[test]
+    fn the_idle_epics_file_answers_only_while_it_is_fresh_and_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("epic-idle.json");
+        let now = 1_000_000;
+        let holds = json!([{"ask": "a2", "epic": "e1", "idle_h": 30}]);
+        let read_at = |at: i64| {
+            std::fs::write(&f, json!({"at": at, "holds": holds}).to_string()).unwrap();
+            epic_holds(&f, now)
+        };
+        assert_eq!(read_at(now - EPIC_IDLE_STALE_SECS), Some(holds.clone()));
+        assert_eq!(read_at(now - EPIC_IDLE_STALE_SECS - 1), None);
+        std::fs::write(&f, "{\"at\":").unwrap();
+        assert_eq!(epic_holds(&f, now), None);
+        std::fs::remove_file(&f).unwrap();
+        assert_eq!(epic_holds(&f, now), None);
+    }
+
     #[test]
     fn join_reads_each_source_and_names_the_ones_it_could_not() {
         let dir = std::env::temp_dir().join(format!("hub-core-signals-{}", std::process::id()));
@@ -460,11 +480,8 @@ mod tests {
             epic_idle: dir.join("epic-idle.json"),
             janitor_topic: Some("http://ntfy.test/janitor/json".into()),
         };
-        let idle_at = |at: i64| {
-            let doc = json!({"at": at, "holds": [{"ask": "a2", "epic": "e1", "idle_h": 30}]});
-            std::fs::write(&p.epic_idle, doc.to_string()).unwrap();
-        };
-        idle_at(now - EPIC_IDLE_STALE_SECS);
+        let idle = json!({"at": now, "holds": [{"ask": "a2"}]}).to_string();
+        std::fs::write(&p.epic_idle, idle).unwrap();
         let mut s = json!({"unreadable": []});
         join(&mut s, &p, &Ntfy(Ok(format!("{posted}\n"))), now);
         assert!(s.get("mail").is_none(), "{s}");
@@ -476,22 +493,6 @@ mod tests {
         assert_eq!(s["holds"][0]["held"], "held 8d by human");
         assert_eq!(s["epic_holds"][0]["ask"], "a2");
         assert_eq!(s["unreadable"], json!([]));
-
-        // A stale, unparsed or missing idle epics file is unreadable, never an empty list.
-        let quiet = Ntfy(Ok(String::new()));
-        let idle_unread = || {
-            let mut s = json!({"unreadable": []});
-            join(&mut s, &p, &quiet, now);
-            assert_eq!(s["epic_holds"], json!([]));
-            assert_eq!(s["unreadable"], json!(["epic-idle"]));
-        };
-        idle_at(now - EPIC_IDLE_STALE_SECS - 1);
-        idle_unread();
-        std::fs::write(&p.epic_idle, "{\"at\":").unwrap();
-        idle_unread();
-        std::fs::remove_file(&p.epic_idle).unwrap();
-        idle_unread();
-        idle_at(now);
 
         // A missing surface dir is no unreadable source either: nothing reads it.
         std::fs::remove_dir_all(comms.join("surface")).unwrap();
