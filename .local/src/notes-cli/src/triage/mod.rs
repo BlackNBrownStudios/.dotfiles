@@ -652,4 +652,244 @@ mod tests {
         assert_eq!(g[0].0, "a");
         assert_eq!(by_line(g[1].1.clone())[0]["line"], 2);
     }
+
+    /// A case's name, the flags it sets, and how its refusal starts (empty: allowed).
+    type Misuse = (&'static str, fn(&mut Args), &'static str);
+
+    #[test]
+    fn a_mode_takes_only_the_flags_that_go_with_it() {
+        const H: &str = "0123456789";
+        let alone = "--report, --change and apply go alone";
+        let cases: &[Misuse] = &[
+            ("a plain sweep", |_| {}, ""),
+            (
+                "one project's dry run",
+                |a| (a.dry_run, a.project) = (true, Some("p".into())),
+                "",
+            ),
+            ("link", |a| a.link = true, ""),
+            (
+                "priority",
+                |a| {
+                    (a.priority, a.dry_run, a.reasons, a.retag) =
+                        (true, true, true, Some("high".into()))
+                },
+                "",
+            ),
+            ("watch", |a| a.watch = true, ""),
+            ("answer", |a| a.answer = Some("a-1".into()), ""),
+            (
+                "report",
+                |a| (a.report, a.json, a.project) = (true, true, Some("p".into())),
+                "",
+            ),
+            ("change", |a| a.change = vec![H.into(), "{}".into()], ""),
+            (
+                "apply one answer",
+                |a| (a.verb, a.only) = (Some("apply".into()), vec![H.into()]),
+                "",
+            ),
+            (
+                "retag a word",
+                |a| (a.priority, a.retag) = (true, Some("soon".into())),
+                "--retag takes",
+            ),
+            (
+                "only a short hash",
+                |a| (a.verb, a.only) = (Some("apply".into()), vec![H.into(), "01".into()]),
+                "--only takes",
+            ),
+            (
+                "only an upper-case hash",
+                |a| (a.verb, a.only) = (Some("apply".into()), vec!["ABCDEF0123".into()]),
+                "--only takes",
+            ),
+            (
+                "change no hash",
+                |a| a.change = vec!["x".into(), "{}".into()],
+                "--change takes",
+            ),
+            (
+                "priority and link",
+                |a| (a.priority, a.link) = (true, true),
+                "--link goes without",
+            ),
+            (
+                "retag alone",
+                |a| a.retag = Some("high".into()),
+                "--retag goes with",
+            ),
+            ("reasons alone", |a| a.reasons = true, "--reasons goes with"),
+            (
+                "report and priority",
+                |a| (a.report, a.priority) = (true, true),
+                "--report goes without",
+            ),
+            (
+                "report and link",
+                |a| (a.report, a.link) = (true, true),
+                "--report goes without",
+            ),
+            (
+                "only without apply",
+                |a| a.only = vec![H.into()],
+                "--only goes with",
+            ),
+            ("json alone", |a| a.json = true, "--json goes with"),
+            (
+                "report and change",
+                |a| (a.report, a.change) = (true, vec![H.into(), "{}".into()]),
+                alone,
+            ),
+            (
+                "report and apply",
+                |a| (a.report, a.verb) = (true, Some("apply".into())),
+                alone,
+            ),
+            (
+                "change and apply",
+                |a| (a.verb, a.change) = (Some("apply".into()), vec![H.into(), "{}".into()]),
+                alone,
+            ),
+            (
+                "apply and priority",
+                |a| (a.verb, a.priority) = (Some("apply".into()), true),
+                alone,
+            ),
+            (
+                "apply and watch",
+                |a| (a.verb, a.watch) = (Some("apply".into()), true),
+                alone,
+            ),
+            (
+                "a dry change",
+                |a| (a.dry_run, a.change) = (true, vec![H.into(), "{}".into()]),
+                alone,
+            ),
+            (
+                "report and answer",
+                |a| (a.report, a.answer) = (true, Some("a-1".into())),
+                alone,
+            ),
+            (
+                "priority and watch",
+                |a| (a.priority, a.watch) = (true, true),
+                "--priority and --link go without",
+            ),
+            (
+                "link and answer",
+                |a| (a.link, a.answer) = (true, Some("a-1".into())),
+                "--priority and --link go without",
+            ),
+            (
+                "a dry watch",
+                |a| (a.watch, a.dry_run) = (true, true),
+                "--watch takes no",
+            ),
+            (
+                "one project's watch",
+                |a| (a.watch, a.project) = (true, Some("p".into())),
+                "--watch takes no",
+            ),
+        ];
+        for (name, set, want) in cases {
+            let mut a = Args::default();
+            set(&mut a);
+            match misuse(&a) {
+                None => assert_eq!(*want, "", "{name} was allowed"),
+                Some(e) => assert!(!want.is_empty() && e.starts_with(want), "{name}: {e}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_commands_last_word_is_its_errors_last_line_else_its_outputs() {
+        let last = |out: &str, err: &str| {
+            let (out, err) = (out.to_string(), err.to_string());
+            Out { code: 1, out, err }.last()
+        };
+        assert_eq!(last("o\n", "a\nb\n  \n"), "b");
+        assert_eq!(last("x\no\n\n", " \n"), "o");
+        assert_eq!(last("", ""), "");
+    }
+
+    #[test]
+    fn a_failure_outranks_a_budget_stop_in_the_exit() {
+        let mut p = Pass::default();
+        assert_eq!((p.verdict(false), p.verdict(true)), (0, 1));
+        p.budget_stop = true;
+        assert_eq!(
+            (p.verdict(false), p.verdict(true)),
+            (fleet_base::EX_TEMPFAIL, 1)
+        );
+    }
+
+    #[test]
+    fn a_verdicts_reasons_are_each_named_once() {
+        let mut p = Pass::default();
+        for w in ["a", "", "b", "a"] {
+            p.why(w);
+        }
+        assert_eq!(p.whys, ["a", "b"]);
+        p.read_failed("the cache");
+        assert_eq!(
+            (p.whys.last().unwrap().as_str(), p.failed),
+            ("the cache did not read", 1)
+        );
+    }
+
+    /// The batch sizes `walk` hands out over six rows at four a call, and what it returns; `call`
+    /// is each batch's exit by its size. A capped call halves the next batch, as the model call does.
+    fn walked(name: &str, call: fn(usize, usize) -> i32) -> (Vec<usize>, (bool, bool)) {
+        let dir = std::env::temp_dir().join(format!("triage-walk-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut p = Pass {
+            max: 4,
+            ..Default::default()
+        };
+        p.env.state_dir = dir.clone();
+        let rows: Vec<Value> = (1..=6).map(|n| json!({"n": n})).collect();
+        let mut sizes = Vec::new();
+        let end = p.walk(&rows, |p, b| {
+            sizes.push(b.len());
+            let rc = call(sizes.len(), b.len());
+            if rc == capped() {
+                fleet::budget::batch_note(&p.env, NAME, true, b.len() as i64);
+            }
+            if rc == 0 {
+                Ok(())
+            } else {
+                Err(rc)
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        (sizes, end)
+    }
+
+    #[test]
+    fn a_walk_asks_every_row_and_retries_a_capped_batch_smaller() {
+        assert_eq!(walked("ok", |_, _| 0), (vec![4, 2], (false, false)));
+        let big = |_, n| if n > 2 { capped() } else { 0 };
+        assert_eq!(walked("cap", big), (vec![4, 2, 2, 2], (false, false)));
+        // a row that caps alone is a failure, and the rows after it are still asked
+        let all = walked("alone", |_, _| capped());
+        assert_eq!(all, (vec![4, 2, 1, 1, 1, 1, 1, 1], (true, false)));
+    }
+
+    #[test]
+    fn a_walk_goes_on_past_a_failed_batch_and_stops_at_the_budget() {
+        let first_fails = |call, _| i32::from(call == 1);
+        assert_eq!(walked("fail", first_fails), (vec![4, 2], (true, false)));
+        let stop = |_, _| fleet_base::EX_TEMPFAIL;
+        assert_eq!(walked("stop", stop), (vec![4], (false, true)));
+        let fails_then_stops = |call, _| {
+            if call == 1 {
+                1
+            } else {
+                fleet_base::EX_TEMPFAIL
+            }
+        };
+        let both = walked("both", fails_then_stops);
+        assert_eq!(both, (vec![4, 2], (true, true)));
+    }
 }

@@ -737,4 +737,185 @@ mod tests {
             &[]
         ));
     }
+
+    fn dry() -> Pass {
+        Pass {
+            dry: true,
+            ..Default::default()
+        }
+    }
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("triage-sweep-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// An outbox line as `notes outbox list --json` prints it; no project when `p` is empty.
+    fn out(p: &str, text: &str) -> Value {
+        let p = (!p.is_empty()).then_some(p);
+        json!({"raw": format!("- [ ] {text}"), "text": text, "project": p, "typed": true})
+    }
+
+    fn seen(texts: &[&str]) -> Seen {
+        Seen {
+            seen: texts.iter().map(|t| format!("outbox\t{t}")).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_sessions_line_and_a_plan_line_are_marked_and_a_board_key_is_neither() {
+        let mark = |text: &str| {
+            let mut l = [Line {
+                text: text.into(),
+                ..Default::default()
+            }];
+            mark_lines(&mut l);
+            (l[0].session, l[0].plan)
+        };
+        assert_eq!(mark("a nicer menu"), (false, false));
+        assert_eq!(mark("#from/s1 a nicer menu"), (true, false));
+        assert_eq!(mark("#from/s1 check(alert): disk full"), (false, false));
+        assert_eq!(mark("a nicer menu #Plan"), (false, true));
+        assert_eq!(mark("a nicer menu #planned"), (false, false));
+    }
+
+    #[test]
+    fn a_line_waits_on_its_ask_while_that_is_its_newest_record() {
+        let dir = temp("asked");
+        let ev = |action: &str, from: &str, text: &str| {
+            let e =
+                json!({"ts": "2026-12-01T00:00:00Z", "action": action, "from": from, "text": text});
+            format!("{e}\n")
+        };
+        let events = [
+            ev("asked", "outbox", "waiting"),
+            ev("asked", "outbox", "answered"),
+            ev("left", "outbox", "answered"),
+            ev("left", "outbox", "asked again"),
+            ev("asked", "outbox", "asked again"),
+            ev("asked", "p", "an inbox line"),
+        ];
+        std::fs::write(dir.join("ingest.jsonl"), events.concat()).unwrap();
+        let mut p = dry();
+        p.record = dir.join("ingest.jsonl");
+        p.deferred.insert("over the cap".into());
+        let want = ["waiting", "asked again", "over the cap"].map(String::from);
+        assert_eq!(p.asked_texts(), HashSet::from(want));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_model_gets_the_outbox_lines_nothing_else_settles() {
+        let mut p = dry();
+        p.board_v = json!({"rows": [{"id": "ar-1", "project": "p", "owner": "agent"}]});
+        let ob = [
+            out("", "new"),
+            out("gone", "its tag missed"),
+            out("p", "tagged"),
+            out("", "asked"),
+            out("", "ar-1: yes"),
+            out("", "ar-1: seen"),
+        ];
+        let mut s = seen(&["ar-1: seen"]);
+        let near = ["q", "p", "q"].map(String::from).to_vec();
+        s.near.insert("new".into(), near);
+        let (missed, asked) = (
+            ["- [ ] its tag missed".to_string()],
+            HashSet::from(["asked".to_string()]),
+        );
+        let mut all = Vec::new();
+        assert!(p.outbox_lines(&ob, &s, &missed, &asked, &mut all));
+        let got: Vec<_> = all
+            .iter()
+            .map(|l| (l.text.as_str(), l.hint.as_str(), l.near.join(","), l.typed))
+            .collect();
+        let want = [
+            ("new", "", "p,q".to_string(), false),
+            ("its tag missed", "gone", String::new(), false),
+        ];
+        assert_eq!(got, want);
+        // the answer to a row's id joined that row, with no model
+        assert_eq!((p.routed, p.filed), (1, 1));
+    }
+
+    #[test]
+    fn a_tagged_line_moves_unless_it_waits_or_is_another_projects() {
+        let ob = [out("p", "a"), out("q", "b"), out("p", "seen"), out("", "c")];
+        let moved = |only: &str| {
+            let mut p = dry();
+            p.only = only.into();
+            assert!(p.move_tagged(&ob, &seen(&["seen"]), &mut Vec::new()));
+            p.routed
+        };
+        assert_eq!((moved(""), moved("p"), moved("z")), (2, 1, 0));
+    }
+
+    #[test]
+    fn a_copy_of_a_queue_items_story_leaves_the_outbox() {
+        let verify = |id: &str| {
+            format!("#agent #from/fleet-dispatch check(epics): verify {id} the menu opens #of/{id} #owner/agent")
+        };
+        let ob = [
+            out("p", &verify("sc-1")),
+            out("q", &verify("sc-2")),
+            out("p", &verify("sc-3")),
+            out("p", "a nicer menu"),
+        ];
+        let left = |only: &str| {
+            let (mut p, mut ob) = (dry(), ob.to_vec());
+            p.only = only.into();
+            assert!(p.drop_item_copies(&mut ob, &seen(&[&verify("sc-3")])));
+            (p.dropped, ob)
+        };
+        assert_eq!(left(""), (2, ob[2..].to_vec()));
+        assert_eq!(left("p"), (1, ob[1..].to_vec()));
+    }
+
+    #[test]
+    fn a_new_sweep_keeps_the_runs_settings_and_clears_the_last_ones_state() {
+        let mut p = Pass {
+            dry: true,
+            apply: true,
+            max: 7,
+            vague_days: 9,
+            only: "p".into(),
+            only_hashes: vec!["h".into()],
+            record: "r".into(),
+            failed: 1,
+            kept: 2,
+            over: true,
+            budget_stop: true,
+            whys: vec!["w".into()],
+            ..Default::default()
+        };
+        p.reset();
+        assert!(p.dry && p.apply && !p.over && !p.budget_stop && p.whys.is_empty());
+        assert_eq!((p.max, p.vague_days, p.failed, p.kept), (7, 9, 0, 0));
+        assert_eq!((p.only.as_str(), p.only_hashes.len()), ("p", 1));
+        assert_eq!(p.record, std::path::Path::new("r"));
+    }
+
+    #[test]
+    fn a_left_line_is_asked_again_after_the_newest_of_the_binary_and_its_prompt() {
+        let dir = temp("since");
+        let (exe, prompt) = (dir.join("exe"), dir.join("route.md"));
+        for (f, s) in [(&exe, 100), (&prompt, 200)] {
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(s);
+            std::fs::File::create(f).unwrap().set_modified(at).unwrap();
+        }
+        let mut p = dry();
+        (p.exe, p.prompts) = (exe, dir.clone());
+        assert_eq!(p.router_since(), 200);
+        std::fs::remove_file(&prompt).unwrap();
+        assert_eq!(p.router_since(), 100);
+        p.flag = dir.join("flag");
+        assert_eq!(p.flag_state(), "");
+        std::fs::write(&p.flag, "3").unwrap();
+        assert_eq!(p.flag_state(), "3");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(p.router_since(), 0);
+    }
 }

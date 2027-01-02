@@ -276,4 +276,39 @@ mod tests {
         assert_eq!(jstr(v.get("d")), "3");
         assert_eq!(jstr(v.get("e")), "");
     }
+
+    #[test]
+    fn each_row_takes_its_first_valid_answer() {
+        let lines = [
+            r#"{"n": 2, "a": "first"}"#,
+            "chatter",
+            r#"{"n": 2, "a": "second"}"#,
+            r#"{"n": 0}"#,
+            r#"{"n": 3}"#,
+            r#"{"n": 1}"#,
+        ]
+        .map(String::from);
+        let got = answered(&lines, 2);
+        let rows: Vec<usize> = got.iter().map(|(i, _)| *i).collect();
+        assert_eq!((rows, &got[0].1["a"]), (vec![1, 0], &"first".into()));
+    }
+
+    #[test]
+    fn a_numbered_row_counts_from_one_and_is_cut() {
+        assert_eq!(numbered(0, "s-1", "(x) ", "words"), "1. [s-1] (x) words");
+        assert_eq!(numbered(0, "s-1", "", &"x".repeat(400)).len(), 300);
+    }
+
+    #[test]
+    fn a_failed_call_is_reported_by_its_first_written_line() {
+        for (out, err, want) in [
+            ("\n  \nno login\nmore", "stderr", "no login"),
+            ("", "\nboom\n", "boom"),
+            ("", "", "no output"),
+        ] {
+            let mut p = Pass::default();
+            assert_eq!(p.call_failed("route", out, err), 1);
+            assert_eq!(p.whys, [format!("model call failed: {want}")]);
+        }
+    }
 }

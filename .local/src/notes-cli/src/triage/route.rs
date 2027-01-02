@@ -100,8 +100,49 @@ struct Route<'a> {
 }
 
 impl Route<'_> {
+    /// `lines` on `board`, none of them answered yet.
+    fn new(lines: &[Line], board: Value) -> Route<'_> {
+        Route {
+            lines,
+            epics: epics_open(&board),
+            board,
+            done: vec![false; lines.len()],
+            n: 0,
+            line_id: HashMap::new(),
+            line_dest: HashMap::new(),
+            line_left: HashMap::new(),
+            left_why: BTreeMap::new(),
+            filed_board: None,
+        }
+    }
+
     fn line(&self) -> &Line {
         &self.lines[self.n - 1]
+    }
+
+    /// The projects the nearest outbox lines filed above and below line `n` went to, `a,b`; a line
+    /// asked again keeps what its first sweep named.
+    fn near(&self, n: usize) -> String {
+        let named = &self.lines[n - 1].near;
+        if !named.is_empty() {
+            return named.join(",");
+        }
+        let dest = |m: usize| {
+            (self.lines[m - 1].from == "outbox")
+                .then(|| self.line_dest.get(&m))
+                .flatten()
+                .filter(|d| !d.is_empty())
+        };
+        let up = (1..n).rev().find_map(dest);
+        let down = (n + 1..=self.lines.len())
+            .find_map(dest)
+            .filter(|d| Some(*d) != up);
+        let both: Vec<&str> = [up, down]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        both.join(",")
     }
 }
 
@@ -294,19 +335,7 @@ impl Pass {
                 Err(rc) => return rc,
             },
         };
-        let board = self.board_v.clone();
-        let mut r = Route {
-            lines,
-            epics: epics_open(&board),
-            board,
-            done: vec![false; lines.len()],
-            n: 0,
-            line_id: HashMap::new(),
-            line_dest: HashMap::new(),
-            line_left: HashMap::new(),
-            left_why: BTreeMap::new(),
-            filed_board: None,
-        };
+        let mut r = Route::new(lines, self.board_v.clone());
         let mut answers: Vec<Answer> = out.iter().filter_map(|l| Answer::parse(l)).collect();
         // A repeat of a line above sorts after every other answer, so the row it joins is filed first.
         answers.sort_by_key(|a| a.of.unwrap_or(0));
@@ -320,36 +349,8 @@ impl Pass {
                 self.route_one(&mut r, a);
             }
         }
-        // A left outbox line names the projects of the nearest outbox lines filed above and below
-        // it; one asked again keeps what its first sweep named.
-        let near_of = |n: usize, up: bool| {
-            let mut ms: Box<dyn Iterator<Item = usize>> = if up {
-                Box::new((1..n).rev())
-            } else {
-                Box::new(n + 1..=lines.len())
-            };
-            ms.find_map(|m| {
-                (lines[m - 1].from == "outbox")
-                    .then(|| r.line_dest.get(&m).cloned())
-                    .flatten()
-                    .filter(|d| !d.is_empty())
-            })
-            .unwrap_or_default()
-        };
         for (&n, why) in &r.left_why {
-            let mut near = lines[n - 1].near.join(",");
-            if near.is_empty() {
-                let (up, down) = (near_of(n, true), near_of(n, false));
-                near = up.clone();
-                if !down.is_empty() && down != up {
-                    near = if near.is_empty() {
-                        down
-                    } else {
-                        format!("{near},{down}")
-                    };
-                }
-            }
-            self.left_near("outbox", &lines[n - 1].text, why, &near);
+            self.left_near("outbox", &lines[n - 1].text, why, &r.near(n));
         }
         // A line with no answer is not recorded: the next sweep asks again.
         self.kept += r.done.iter().filter(|d| !**d).count() as u32;
@@ -420,25 +421,26 @@ impl Pass {
         (own, how)
     }
 
-    /// An ask verdict: an outbox line of no session asks the human which project, among at most
-    /// three on the board in the model's order.
+    /// The projects an ask offers: at most three on the board, in the model's order.
+    fn ask_projects(&self, a: &Answer) -> Vec<String> {
+        let mut cv: Vec<String> = Vec::new();
+        let named = a.projects.iter().flat_map(|p| p.split(','));
+        for p in named.map(|p| clean(p, 60)) {
+            if cv.len() < 3 && !p.is_empty() && !cv.contains(&p) && self.on_board(&p) {
+                cv.push(p);
+            }
+        }
+        cv
+    }
+
+    /// An ask verdict: an outbox line of no session asks the human which project it is for.
     fn ask_verdict(&mut self, r: &Route, a: &Answer, why: &str) {
         let (from, text) = (r.line().from.clone(), r.line().text.clone());
         if from != "outbox" || is_session(&text) {
             self.left(&from, &text, or(why, "skipped"));
             return;
         }
-        let mut cv: Vec<String> = Vec::new();
-        for p in a
-            .projects
-            .iter()
-            .flat_map(|p| p.split(','))
-            .map(|p| clean(p, 60))
-        {
-            if cv.len() < 3 && !p.is_empty() && !cv.contains(&p) && self.on_board(&p) {
-                cv.push(p);
-            }
-        }
+        let cv = self.ask_projects(a);
         let ctx = clean(&ask_context(r.lines, r.n, &text), 600);
         self.ask_project(&text, why, &ctx, &cv);
     }
@@ -1450,5 +1452,490 @@ mod tests {
             routed_args("", "g", "c"),
             vec!["--detail", "goal: g", "--detail", "check: c"]
         );
+    }
+
+    /// A dry pass (it writes nothing, and counts what it would do) on projects p, q, r and s.
+    fn dry(rows: Value) -> Pass {
+        let projects: Vec<Value> = ["p", "q", "r", "s"]
+            .iter()
+            .map(|p| json!({"project": p, "profile": "x"}))
+            .collect();
+        Pass {
+            dry: true,
+            board_v: json!({"projects": projects, "rows": rows}),
+            ..Default::default()
+        }
+    }
+
+    /// The pass's route at line `n`.
+    fn at<'a>(p: &Pass, lines: &'a [Line], n: usize) -> Route<'a> {
+        let mut r = Route::new(lines, p.board_v.clone());
+        r.n = n;
+        r
+    }
+
+    fn says(v: Value) -> Answer {
+        Answer::parse(&v.to_string()).unwrap()
+    }
+
+    /// An open agent row of p, its `was:` line from session s1.
+    fn open_row() -> Value {
+        json!([{"id": "p-1", "project": "p", "owner": "agent", "state": "open", "type": "fix",
+                "text": "fix(a): one", "details": ["goal: x", "was: fix(a): one #from/s1"]}])
+    }
+
+    #[test]
+    fn a_repeat_joins_the_row_its_line_filed_whichever_answer_came_first() {
+        let lines = [line("p", "fix(a): b"), line("p", "fix(a): b again")];
+        let mut p = dry(json!([]));
+        let given = vec![
+            r#"{"n": 2, "action": "dup", "line": 1}"#.to_string(),
+            r#"{"n": 1, "action": "file", "rows": ["fix(a): b"]}"#.to_string(),
+        ];
+        assert_eq!(p.route(&lines, Some(given)), 0);
+        assert_eq!((p.filed, p.kept), (2, 0));
+    }
+
+    #[test]
+    fn only_the_first_answer_to_a_real_line_counts_and_the_rest_wait() {
+        let mut lines = [line("p", "a"), line("p", "b"), line("p", "c")];
+        lines[1].raw.clear();
+        let mut p = dry(json!([]));
+        let file = |n: usize| json!({"n": n, "action": "file", "rows": ["fix(a): b"]}).to_string();
+        let given = [0, 1, 1, 2, 4].map(file).to_vec();
+        assert_eq!(p.route(&lines, Some(given)), 0);
+        assert_eq!((p.filed, p.kept), (1, 2), "lines 2 and 3 are asked again");
+    }
+
+    #[test]
+    fn a_left_line_names_the_projects_its_nearest_neighbours_went_to() {
+        let mut lines: Vec<Line> = ["a", "b", "c", "d", "e"]
+            .map(|t| line("outbox", t))
+            .to_vec();
+        lines[3].from = "s".into();
+        let p = dry(json!([]));
+        let near = |lines: &[Line], dests: &[(usize, &str)]| {
+            let mut r = at(&p, lines, 3);
+            r.line_dest = dests.iter().map(|(n, d)| (*n, d.to_string())).collect();
+            r.near(3)
+        };
+        assert_eq!(
+            near(&lines, &[(1, "r"), (2, "p"), (4, "s"), (5, "q")]),
+            "p,q"
+        );
+        assert_eq!(near(&lines, &[(1, "r"), (2, ""), (5, "r")]), "r");
+        assert_eq!(near(&lines, &[(5, "q")]), "q");
+        assert_eq!(near(&lines, &[(3, "p"), (4, "s")]), "");
+        lines[2].near = vec!["x".into(), "y".into()];
+        assert_eq!(near(&lines, &[(2, "p")]), "x,y", "the first sweep's stand");
+    }
+
+    #[test]
+    fn a_lines_own_words_pick_its_project_only_for_an_outbox_line_filed_on_the_board() {
+        let mut p = dry(json!([]));
+        let mut of = |from: &str, own: &str, action: &str, why: &str| {
+            let a = says(json!({"n": 1, "action": action, "project": "p", "own": own}));
+            p.verdict_dest(from, 1, &a, why)
+        };
+        let own = ("q".to_string(), "own words: q; model: w".to_string());
+        assert_eq!(of("outbox", "q", "file", "w"), own);
+        assert_eq!(
+            of("outbox", "q", "file", "").1,
+            "own words: q; model: no why"
+        );
+        let model = ("p".to_string(), "model: w".to_string());
+        assert_eq!(
+            of("p", "q", "file", "w"),
+            model,
+            "an inbox line has a project"
+        );
+        assert_eq!(
+            of("outbox", "q", "dup", "w"),
+            model,
+            "a dup goes to its row"
+        );
+        assert_eq!(of("outbox", "nope", "file", "w"), model, "no such project");
+        assert_eq!(of("outbox", "", "file", "w"), model);
+        assert_eq!(
+            of("outbox", "p", "file", ""),
+            ("p".into(), "model: no why".into())
+        );
+    }
+
+    #[test]
+    fn an_ask_offers_three_board_projects_once_each_in_the_models_order() {
+        let p = dry(json!([]));
+        let a = says(json!({"n": 1, "projects": ["s,nope", "q", " ", "s", "p", "r"]}));
+        assert_eq!(p.ask_projects(&a), ["s", "q", "p"]);
+    }
+
+    #[test]
+    fn only_a_persons_outbox_line_is_asked_about() {
+        let asks = |l: Line| {
+            let (mut p, lines) = (dry(json!([])), [l]);
+            let given = json!({"n": 1, "action": "ask", "projects": ["p"]}).to_string();
+            p.route(&lines, Some(vec![given]));
+            (p.asked, p.kept)
+        };
+        assert_eq!(asks(line("outbox", "look")), (1, 0));
+        assert_eq!(asks(line("p", "look")), (0, 1));
+        assert_eq!(asks(line("outbox", "look #from/s1")), (0, 1));
+    }
+
+    #[test]
+    fn a_dup_takes_its_project_and_lane_from_the_open_row_not_the_model() {
+        let lines = [line("outbox", "a")];
+        let mut p = dry(open_row());
+        let mut dup = |id: &str| {
+            let mut r = at(&p, &lines, 1);
+            let mut a =
+                says(json!({"n": 1, "action": "dup", "id": id, "project": "q", "lane": "human"}));
+            let args = p.dup_args(&mut r, &mut a);
+            (args, a.dest, r.left_why.remove(&1))
+        };
+        let (args, dest, _) = dup("p-1");
+        assert_eq!(args.unwrap(), ["--dup", "p-1", "--owner", "agent"]);
+        assert_eq!(dest, "p");
+        let (args, dest, _) = dup("p-9");
+        assert_eq!(args.unwrap(), ["--dup", "p-9", "--owner", "human"]);
+        assert_eq!(dest, "", "no such row, so no project to file on");
+        let (args, _, left) = dup("");
+        assert_eq!((args, left.as_deref()), (None, Some("dup of no row")));
+    }
+
+    #[test]
+    fn a_repeat_of_a_line_that_filed_no_row_is_left_with_that_lines_reason() {
+        let lines = [line("outbox", "a"), line("outbox", "b")];
+        let mut p = dry(json!([]));
+        let mut r = at(&p, &lines, 2);
+        let mut a = says(json!({"n": 2, "action": "dup", "line": 1}));
+        assert_eq!(p.dup_args(&mut r, &mut a), None);
+        assert_eq!(r.left_why[&2], "dup of line 1, which filed no row");
+        r.line_left.insert(1, "paused: p: shut".into());
+        assert_eq!(p.dup_args(&mut r, &mut a), None);
+        assert_eq!(r.left_why[&2], "paused: p: shut");
+        r.line_id.insert(1, "p-7".into());
+        r.line_dest.insert(1, "p".into());
+        assert_eq!(p.dup_args(&mut r, &mut a).unwrap(), ["--dup", "p-7"]);
+        assert_eq!(a.dest, "p");
+    }
+
+    #[test]
+    fn a_filed_line_is_a_want_unless_a_session_wrote_it() {
+        let lines = [
+            line("outbox", "b"),
+            line("p", "b"),
+            line("outbox", "b #from/s1"),
+        ];
+        let mut p = dry(json!([]));
+        let a = says(
+            json!({"n": 1, "action": "file", "project": "p", "lane": "agent", "rows": ["fix(a): b #of/p-99", ""]}),
+        );
+        let mut args = |n: usize| {
+            let (args, rows) = p.file_args(&mut at(&p, &lines, n), &a, "w").unwrap();
+            assert_eq!(rows, ["fix(a): b"], "no such epic, and no empty row");
+            args
+        };
+        assert_eq!(args(1), ["--owner", "agent", "--want", "outbox"]);
+        assert_eq!(args(2), ["--owner", "agent", "--want", "human"]);
+        assert_eq!(args(3), ["--owner", "agent"]);
+    }
+
+    #[test]
+    fn work_that_needs_a_plan_waits_in_its_projects_inbox() {
+        let filed = |text: &str, v: Value| {
+            let lines = [line("outbox", text)];
+            let mut p = dry(json!([]));
+            let mut r = at(&p, &lines, 1);
+            let got = p.file_args(&mut r, &says(v), "w").is_some();
+            (got, r.line_dest.remove(&1), r.left_why.remove(&1))
+        };
+        let row = "fix(a): b";
+        let planned = (false, Some("p".to_string()), None);
+        let on_p = |plan: bool, row: &str| json!({"n": 1, "action": "file", "project": "p", "plan": plan, "rows": [row]});
+        assert_eq!(filed("b", on_p(false, row)), (true, None, None));
+        assert_eq!(filed("b", on_p(true, row)), planned);
+        assert_eq!(filed("b #plan", on_p(false, row)), planned);
+        assert_eq!(filed("b", on_p(false, "fix(a): b #plan")), planned);
+        let nowhere = json!({"n": 1, "action": "file", "plan": true});
+        assert_eq!(
+            filed("b", nowhere),
+            (false, None, Some("no project".into()))
+        );
+        let no_row = json!({"n": 1, "action": "file", "project": "p", "rows": [""]});
+        assert_eq!(filed("b", no_row), (false, None, Some("no row".into())));
+    }
+
+    #[test]
+    fn a_dup_of_the_row_a_line_hangs_on_files_as_its_own_row() {
+        let board = json!({"rows": open_row()});
+        let own = |text: &str, lane: &str, dest: &str, extra: Value| {
+            let mut v =
+                json!({"n": 1, "action": "dup", "id": "p-1", "lane": lane, "rows": ["fix(a): c"]});
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            let got = dry(json!([])).own_link_dup(1, &says(v), text, &board, dest);
+            got.map(|(d, l, rows)| {
+                assert_eq!(rows, ["fix(a): c"]);
+                format!("{d} {l}")
+            })
+        };
+        let none = || json!({});
+        let of = |text: &str, lane: &str, dest: &str| own(text, lane, dest, none());
+        assert_eq!(
+            of("c #of/p-1", "", "").as_deref(),
+            Some("p agent"),
+            "the parent's lane"
+        );
+        assert_eq!(
+            of("c #of/p-1", "human", "q").as_deref(),
+            Some("q human"),
+            "the verdict's"
+        );
+        assert_eq!(
+            of("c #after/p-1", "", "").as_deref(),
+            Some("p human"),
+            "a person's wait"
+        );
+        assert_eq!(
+            of("c #after/p-1 #agent", "", "").as_deref(),
+            Some("p agent")
+        );
+        assert_eq!(
+            of("c #after/p-1 #from/s9", "", "").as_deref(),
+            Some("p agent")
+        );
+        assert_eq!(of("c", "", ""), None, "no link: the dup stands");
+        let text = "c #of/p-1";
+        assert_eq!(own(text, "", "", json!({"action": "file"})), None);
+        assert_eq!(own(text, "", "", json!({"line": 1})), None);
+        assert_eq!(
+            own("c #of/p-9", "", "", json!({"id": "p-9"})),
+            None,
+            "no open row"
+        );
+    }
+
+    #[test]
+    fn two_lines_of_one_session_in_other_words_are_two_rows() {
+        let lines = [
+            line("p", "fix(a): one #from/s1"),
+            line("p", "fix(b): two #from/s1"),
+            line("p", "fix(a): One #from/s1 #high"),
+            line("p", "fix(b): two #from/s2"),
+            line("p", "fix(b): two"),
+        ];
+        let p = dry(open_row());
+        let sibling = |n: usize, v: Value| {
+            let mut r = at(&p, &lines, n);
+            r.line_dest.insert(1, "q".into());
+            p.sibling_dup(&r, &says(v), &lines[n - 1].text)
+        };
+        let of = || json!({"n": 1, "action": "dup", "line": 1});
+        let id = || json!({"n": 1, "action": "dup", "id": "p-1"});
+        for (say, dest) in [(of(), "q"), (id(), "p")] {
+            assert_eq!(sibling(2, say.clone()).as_deref(), Some(dest));
+            assert_eq!(sibling(3, say.clone()), None, "the same words sent again");
+            assert_eq!(sibling(4, say.clone()), None, "another session's");
+            assert_eq!(sibling(5, say), None, "no session's");
+        }
+        assert_eq!(
+            sibling(2, json!({"n": 1, "action": "file", "id": "p-1"})),
+            None
+        );
+        assert_eq!(
+            sibling(2, json!({"n": 1, "action": "dup", "id": "p-9"})),
+            None
+        );
+    }
+
+    #[test]
+    fn a_blocker_the_model_would_pass_over_is_filed_for_an_agent() {
+        let p = json!([{"id": "p-9", "project": "p", "state": "open", "tags": ["outbox/s1"]}]);
+        let mut p = dry(p);
+        let lines = [line("outbox", "fix(a): b #from/s1")];
+        let mut of = |action: &str, dest: &str| {
+            let r = at(&p, &lines, 1);
+            p.file_instead(&r, &says(json!({"n": 1, "action": action})), dest, "w")
+        };
+        let filed = |dest: &str| {
+            let how = "blocks row p-9, filed as its #after gate; w".to_string();
+            let rows = vec!["fix(a): b #from/s1".to_string()];
+            Some((dest.to_string(), "agent".to_string(), rows, how))
+        };
+        assert_eq!(of("skip", ""), filed("p"));
+        assert_eq!(of("improvement", "q"), filed("q"));
+        assert_eq!(of("file", "p"), None);
+    }
+
+    #[test]
+    fn a_filed_line_records_its_row_and_project_and_one_with_no_project_is_left() {
+        let lines = [line("outbox", "b"), line("p", "c")];
+        let land = |n: usize, action: &str, dest: &str| {
+            let mut p = dry(json!([]));
+            let mut r = at(&p, &lines, n);
+            let a = says(json!({"n": n, "action": action, "project": dest}));
+            p.land_verdict(&mut r, &a, Vec::new(), vec!["fix(a): b".into()], "w");
+            let id = r.line_id.contains_key(&n);
+            (
+                p.routed,
+                p.filed,
+                id,
+                r.line_dest.remove(&n),
+                r.left_why.len(),
+            )
+        };
+        let to = |d: &str| Some(d.to_string());
+        assert_eq!(land(1, "file", "q"), (1, 1, true, to("q"), 0));
+        assert_eq!(land(1, "file", ""), (0, 0, false, None, 1));
+        assert_eq!(land(2, "file", "q"), (0, 1, true, to("q"), 0));
+        assert_eq!(land(2, "dup", ""), (0, 1, false, to("p"), 0));
+    }
+
+    #[test]
+    fn a_refused_row_waits_in_its_inbox_named_by_why_the_board_refused_it() {
+        let refused = |words: &str| {
+            let mut p = dry(json!([]));
+            p.gate_why = words.into();
+            assert_eq!(p.gate_refused("p", "- b", "b", "p"), 2);
+            assert_eq!(p.kept, 1);
+            p.left_why
+        };
+        let shut = "Error: x\np is paused for intake";
+        assert_eq!(refused(shut), "paused: p: p is paused for intake");
+        assert_eq!(refused("no room"), "the board refused it: no room");
+        assert_eq!(refused(""), "the board refused it: exit 6");
+    }
+
+    #[test]
+    fn a_passed_over_line_is_left_unless_a_session_wrote_it_or_it_is_vague() {
+        let skip = |from: &str, text: &str, v: Value| {
+            let (mut p, lines) = (dry(json!([])), [line(from, text)]);
+            p.route(&lines, Some(vec![v.to_string()]));
+            (p.kept, p.dropped, p.vague)
+        };
+        let say = |class: &str| json!({"n": 1, "action": "skip", "class": class, "why": "w"});
+        assert_eq!(skip("outbox", "b", say("")), (1, 0, vec![]));
+        assert_eq!(skip("p", "b", say("")), (1, 0, vec![]));
+        assert_eq!(skip("p", "b #from/s1", say("vague")), (0, 1, vec![]));
+        let held: Vec<(String, String, String)> = vec![("p".into(), "b".into(), "w".into())];
+        assert_eq!(skip("p", "b", say("vague")), (0, 0, held));
+        let unknown = json!({"n": 1, "action": "dance"});
+        assert_eq!(skip("outbox", "b", unknown), (1, 0, vec![]));
+    }
+
+    #[test]
+    fn a_kept_idea_names_the_project_it_went_to() {
+        let lines = [line("outbox", "b")];
+        let mut p = dry(json!([]));
+        let mut idea = |dest: &str| {
+            let mut r = at(&p, &lines, 1);
+            p.route_one(
+                &mut r,
+                says(json!({"n": 1, "action": "idea", "project": dest})),
+            );
+            r.line_dest.remove(&1)
+        };
+        assert_eq!(idea("q").as_deref(), Some("q"));
+        assert_eq!(idea("nope"), None);
+    }
+
+    /// An epic proposal's verdict: its project, and the pass's filed, dropped and failed counts.
+    fn proposal(from: &str, v: Value, left: &str) -> (Option<String>, [u32; 3]) {
+        let lines = [line(from, "epic(menu): one outcome #from/s1")];
+        let mut p = dry(
+            json!([{"id": "q-1", "project": "q", "type": "epic", "state": "open", "text": "epic(menu): x"}]),
+        );
+        let mut r = at(&p, &lines, 1);
+        let a = says(v);
+        let (dest, why) = (a.dest.clone(), a.why.clone());
+        let got = p.apply_proposal(&mut r, &a, &dest, &why, "w");
+        assert_eq!(r.left_why.get(&1).map_or("", String::as_str), left);
+        (got, [p.filed, p.dropped, p.failed])
+    }
+
+    #[test]
+    fn a_proposed_epic_joins_only_an_open_epic() {
+        let dup = |id: &str| json!({"n": 1, "action": "dup", "id": id, "project": "p"});
+        let joined = (Some("q".to_string()), [1, 0, 0]);
+        assert_eq!(proposal("outbox", dup("q-1"), ""), joined);
+        assert_eq!(proposal("p", dup("q-1"), ""), joined);
+        let none = (None, [0, 0, 0]);
+        let why = "dup of q-9, which is no open epic";
+        assert_eq!(proposal("outbox", dup("q-9"), why), none);
+        let why = "dup of no row, which is no open epic";
+        assert_eq!(proposal("outbox", dup(""), why), none);
+    }
+
+    #[test]
+    fn a_proposed_epic_is_filed_on_its_project_in_the_models_words_or_its_own() {
+        let file = |dest: &str, rows: &[&str]| json!({"n": 1, "action": "file", "project": dest, "rows": rows});
+        let on = |p: &str| (Some(p.to_string()), [1, 0, 0]);
+        assert_eq!(proposal("outbox", file("q", &[]), ""), on("q"));
+        assert_eq!(proposal("p", file("", &[]), ""), on("p"));
+        assert_eq!(proposal("p", file("q", &["fix(a): b"]), ""), on("q"));
+        let none = (None, [0, 0, 0]);
+        assert_eq!(proposal("outbox", file("", &[]), "no project"), none);
+        let bad = file("q", &["#new epic(Bad System): x"]);
+        assert_eq!(
+            proposal("p", bad, ""),
+            (None, [0, 0, 1]),
+            "its own words, refused"
+        );
+    }
+
+    #[test]
+    fn a_proposed_epic_is_passed_over_only_with_a_why() {
+        let skip = |why: &str| json!({"n": 1, "action": "skip", "project": "q", "why": why});
+        assert_eq!(
+            proposal("outbox", skip("w"), ""),
+            (Some("q".into()), [0, 1, 0])
+        );
+        let no_why = "skip of an epic proposal with no why";
+        assert_eq!(proposal("outbox", skip(""), no_why), (None, [0, 0, 0]));
+        let ask = json!({"n": 1, "action": "ask"});
+        assert_eq!(proposal("outbox", ask, "skipped"), (None, [0, 0, 0]));
+    }
+
+    #[test]
+    fn the_prompt_shows_each_projects_eight_newest_open_rows() {
+        let row = |n: usize| json!({"id": format!("p-{n}"), "project": "p", "owner": "agent", "state": "open", "since": format!("2026-12-0{n}"), "text": "x".repeat(200)});
+        let mut rows: Vec<Value> = (1..=9).map(row).collect();
+        rows.push(
+            json!({"id": "a-1", "project": "a", "owner": null, "state": "open", "text": "t"}),
+        );
+        rows.push(json!({"id": "a-2", "project": "a", "state": "done"}));
+        rows.push(json!({"id": "", "project": "a", "state": "open"}));
+        rows.push(json!({"id": "z-1", "state": "open"}));
+        let shown = newest_rows(&json!({"rows": rows}));
+        let lines: Vec<&str> = shown.lines().collect();
+        assert_eq!(lines[0], "a-1\ta\tnull\tt");
+        let ids: Vec<&str> = lines[1..].iter().map(|l| &l[..3]).collect();
+        assert_eq!(
+            ids,
+            ["p-9", "p-8", "p-7", "p-6", "p-5", "p-4", "p-3", "p-2"]
+        );
+        assert_eq!(lines[1].len(), 160);
+    }
+
+    #[test]
+    fn the_prompt_numbers_each_line_with_what_was_learned_of_it() {
+        let mut lines = [line("outbox", "a"), line("p", "b")];
+        lines[0].hint = "zz".into();
+        lines[0].near = vec!["p".into(), "q".into()];
+        lines[1].details = vec!["more".into()];
+        assert_eq!(
+            route_batch(&lines),
+            "1. [outbox] a (tagged #p:zz, which is no project; it may name one of the projects above) (asked before: the lines written beside it went to p and q)\n2. [p] b\n   more\n"
+        );
+        let b = json!({"projects": [{"project": "q", "profile": "y"}, {"project": "p", "profile": "x"}, {"project": "q", "profile": "y"}]});
+        assert_eq!(project_names(&b), "p (x), q (y)");
+    }
+
+    #[test]
+    fn a_models_answer_cannot_claim_a_person_chose_it() {
+        let block = [r#"{"n":1,"by":"human"}"#, "chatter", "[1]"];
+        assert_eq!(unclaimed(&block), [r#"{"n":1}"#]);
     }
 }
