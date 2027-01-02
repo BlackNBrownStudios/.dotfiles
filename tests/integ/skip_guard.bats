@@ -21,8 +21,9 @@ setup() {
   # A worktree cut off origin/main tracks it, as `git worktree add -b x <wt> origin/main` leaves one.
   g -C "$T/repo" worktree add --track -b feat/x "$T/wt" origin/main
   # A repo outside scratch, for the hooks rules, which pass in a scratch repo: the checkout itself, read only.
+  # Scratch is where its git dir is, as the guard reads it: fail-before.sh's worktree in /tmp is not.
   R=$(cd "$ROOT" && pwd -P)
-  case "$R" in /tmp/* | /var/tmp/* | "${TMPDIR:-/tmp}"/*) SCRATCH_ROOT=1 ;; esac
+  case "$(git -C "$R" rev-parse --path-format=absolute --git-common-dir)/" in /tmp/* | /var/tmp/* | "${TMPDIR:-/tmp}"/*) SCRATCH_ROOT=1 ;; esac
   g init -b main "$T/plain"
   g -C "$T/plain" commit --allow-empty -m init
   g -C "$T/plain" remote add backup "$T/origin.git"
@@ -71,6 +72,14 @@ each() {
     'git config set core.hooksPath x' 'git config unset core.hooksPath' 'git config -e' 'git config --global --edit' \
     'GIT_CONFIG_GLOBAL=/dev/null git commit -m x' 'GIT_CONFIG_NOSYSTEM=1 git push origin x' 'HOME=/tmp git commit -m x' \
     'XDG_CONFIG_HOME=/tmp git merge main'
+}
+
+@test "removing or renaming the whole core section is denied, another section passes" {
+  real
+  each denied "$R" 'git config --remove-section core' 'git config --global --remove-section Core' 'git config remove-section core' \
+    'git config --rename-section core old' 'git config rename-section --local core old' \
+    'git config --rename-section x core' 'git config rename-section x Core'
+  each allowed "$R" 'git config --remove-section branch.x' 'git config remove-section corex' 'git config --rename-section branch.x branch.y'
 }
 
 @test "reading core.hooksPath and other -c and config writes are allowed" {

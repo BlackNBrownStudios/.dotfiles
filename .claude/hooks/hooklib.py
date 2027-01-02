@@ -99,7 +99,8 @@ CONFIG_READ = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--
 
 def config_write(args):
     """What `git config <args>` writes, or None for a read: (key, "set" or "unset"), the key
-    lowercased as git reads it, or ("", "edit") when it opens an editor, which can write any key."""
+    lowercased as git reads it, ("<section>", "section") or ("<old> <new>", "section") when it
+    removes or renames a whole section, or ("", "edit") when it opens an editor, which can write any key."""
     words, kind, read, it = [], None, False, iter(args)
     for a in it:
         if a in ("-e", "--edit", "edit") and not words:
@@ -110,6 +111,8 @@ def config_write(args):
             kind = "unset"
         elif a in ("--add", "--replace-all"):
             kind = "set"
+        elif a in ("--remove-section", "--rename-section"):
+            kind = "section"
         elif a in CONFIG_READ:
             read = True
         elif not a.startswith("-"):
@@ -118,6 +121,10 @@ def config_write(args):
         kind, words = words[0], words[1:]
     elif words[:1] in (["get"], ["list"]):
         return None
+    elif words[:1] in (["remove-section"], ["rename-section"]):
+        kind, words = "section", words[1:]
+    if words and kind == "section":
+        return " ".join(words[:2]).lower(), kind
     if not words or (not kind and (read or len(words) < 2)):
         return None
     return words[0].lower(), kind or "set"

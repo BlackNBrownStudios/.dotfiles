@@ -8,8 +8,8 @@ is never used", the global "if on the default branch, branch first"):
 - `--no-verify` on a git command (commit, push, merge, ...) and `git commit -n`, also in a short
   flag cluster (`-nm msg`): they skip the committed pre-commit leak scan and the pre-push checks.
 - core.hooksPath moved: for one hooked command (`git -c core.hooksPath=...`, `--config-env`, a
-  GIT_CONFIG_PARAMETERS or GIT_CONFIG_KEY_<n> prefix) or written by `git config`, which points git
-  at a directory with no hooks. Reading it passes, and so does a one-command move on a read-only
+  GIT_CONFIG_PARAMETERS or GIT_CONFIG_KEY_<n> prefix) or written by `git config` (its whole section removed
+  or renamed, or another renamed to it, too), which points git at a directory with no hooks. Reading it passes, and so does a one-command move on a read-only
   verb (NO_HOOK: log, status, diff, fetch, stash...), which runs no hook, or to the repo's own
   `.githooks`, which still runs the committed hooks (ar-11899).
 - Neither rule applies to a command that writes only a scratch repo (hooklib.scratch_repo: a repo
@@ -284,7 +284,7 @@ def hook_skip(d, verb, args, opts, env):
     if verb in HOOKED and dropped:
         return HOOKSPATH_MSG.format(what="`%s=... git %s`" % (dropped[0], verb))
     w = hooklib.config_write(args) if verb == "config" else None
-    if w and (w[1] == "edit" or w[0] == KEY):
+    if w and (w[1] == "edit" or w[0] == KEY or (w[1] == "section" and KEY.split(".")[0] in w[0].split())):
         return HOOKSPATH_MSG.format(what="`git config %s`" % " ".join(args[:3]))
     if verb in HOOKED and skips_verify(verb, args):
         return VERIFY_MSG.format(what="`git %s`" % " ".join([verb] + args[:3]))
