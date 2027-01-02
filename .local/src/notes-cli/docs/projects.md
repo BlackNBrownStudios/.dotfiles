@@ -87,7 +87,7 @@ After creating, staging, releasing or archiving a project, moving rows between p
 | fill in a missing shape file | `notes --profile <p> projects --new <name>` |
 | check every project's shape | `notes doctor --projects` (missing files, required registry facts, loose root notes, a row open twice) |
 | set its stage | `projects --stage <name> --set draft\|dev\|alpha\|beta\|prod`; a move up runs `project-stage-check` first. `projects --stages` prints the ladder; `projects --front-page <dir>` the file the tags live on |
-| put it on focus | `projects --prio <name> --set focus\|normal [--hours H]` (default 4, at most 24, writes `Focus until:`); focus runs its release windows as sprints and ranks nothing |
+| put it on focus | `projects --prio <name> --set focus\|normal [--hours H]` (default 4, writes `Focus until:`); focus runs its release windows as sprints and ranks nothing |
 | promise a version by a day | `projects --target <name> --set 'v2.1.0 2026-12-15'`, `--set none`, bare to print. Only the human sets one |
 | show it under another group | `projects --group <name> --set <profile>\|tooling` |
 | move it to another profile | `notes projects --move <name> --to-profile <dest>`: same lifecycle dir and lane; refuses before writing on a clash; links are counted, not rewritten |

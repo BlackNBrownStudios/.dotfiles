@@ -204,7 +204,7 @@ LEADING_REDIRECT = re.compile(r"^\s*[|<>]")
 # match would miss `timeout 60 /usr/bin/codex exec`, codex-auth's own form, and an over-match only
 # asks for a lease line.
 TOOLS_CALL = re.compile(r"(?:^|[\s;|&(`{'\"!=])(?:[^\s;|&(`{'\"]*/)?(rbw|codex|sops)(?=$|[\s;|&)`}'\"])")
-# Sentinel's units read home-k3s with the fleet lanes' scoped kubeconfig (lib/fleet-kubeconfig.sh): its
+# Sentinel's units read home-k3s with the fleet lanes' scoped kubeconfig (`fleet-node kubeconfig`): its
 # account cannot exec into a pod, list every workload kind, or hand over a client certificate. With the
 # fleet lease on razer-laptop, binks-search-quota and pmp-mercury-preview-auth (`kubectl exec`),
 # home-k3s-kubeconfig-cert (`kubectl config view --raw`) and home-k3s-trivy-criticals (its helper lists
@@ -904,7 +904,7 @@ def tools_lease_errors(doc):
 # from a variable or inside a helper is not seen; such a helper carries TOOLS_HELPER_MARK, or the watch
 # writes `lease: tools` by hand.
 KUBE_CONTEXT = re.compile(r"(?:--(?:kube-)?context[\s=]+|\buse-context\s+)['\"]?([A-Za-z0-9._-]+)")
-# The context the fleet lanes' scoped kubeconfig carries on every peer (lib/fleet-kubeconfig.sh). Its
+# The context the fleet lanes' scoped kubeconfig carries on every peer (`fleet-node kubeconfig`). Its
 # read-only grants still cannot exec or read secrets, which this lint does not judge.
 FLEET_CONTEXTS = tuple(os.environ.get("SENTINEL_FLEET_CONTEXTS", "home-k3s").split())
 

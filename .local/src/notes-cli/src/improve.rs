@@ -471,7 +471,9 @@ fn kind_work(text: &str) -> bool {
 /// its admission row, so a line the gate refuses is always kept here (`gate::refusal`). Health work
 /// while `notes-gate-health` is on, a critical `#why/` reason while `notes-gate-why` is
 /// (`gate::evidenced`), or a verify gap while `notes-gate-verify-gap` is
-/// (`gate::verify_gap_of` on `text` or its session `line`, read before [`one_line`] drops `#from/`).
+/// (`gate::verify_gap_of` on `text` or its session `line`, read before [`one_line`] drops `#from/`),
+/// or a row held on an ask while `notes-gate-ask` is (`gate::waits_on_ask`): shelved, the answer
+/// releases nothing.
 /// A verify gap shelved leaves its epic landed with its verify spent. A line carrying the
 /// person's want (`gate::carried_want`, while `notes-gate-want` is on) is their ask, which the gate
 /// never refuses: shelved here it would sit unread though the human asked for it. CI, test, build,
@@ -489,6 +491,12 @@ fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Result<Option<&'st
         .any(|t| crate::gate::verify_gap_of(p, t, text))
     {
         return Ok(Some("a gap a verify pass found in its epic"));
+    }
+    // So does a row held on an ask.
+    for t in std::iter::once(text).chain(line) {
+        if crate::gate::waits_on_ask(t)? {
+            return Ok(Some("it waits on the answer to its #ask/"));
+        }
     }
     if kind_work(text) {
         return Ok(None);

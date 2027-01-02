@@ -13,9 +13,12 @@ pub(crate) const CAUSE: &str = "cause:";
 /// The marker key of the writer that filed a caused row: the one `ptask retire --origin` reads.
 pub(crate) const ORIGIN: &str = "origin:";
 
-/// The origin fleet-triage files a red's row under (`TRIAGE_WRITER` in its `lib/core.sh`).
+/// The origin fleet-triage files a red's row under (`WRITER` in fleet src/triage/mod.rs).
 /// fleet-triage's retire (fleet src/triage/retire.rs) closes the row once the red clears.
-const ORIGIN_RED: &str = "fleet-bench";
+pub(super) const ORIGIN_RED: &str = "fleet-bench";
+
+/// The program that files [`ORIGIN_RED`]'s rows, so it vouches for that name as well as its own.
+pub(super) const RED_TOOL: &str = "fleet-triage";
 
 /// The causes the retro files under the same origin: work to do once, no red, and its
 /// `retire` skips a started row, so these rows close with their last child.
@@ -34,7 +37,8 @@ const OWNED_ORIGINS: [(&str, &str); 6] = [
 ];
 
 /// The longest cause id taken: a hash, a unit or a watch name fits well inside it.
-const MAX_LEN: usize = 128; // mechanism: a marker-format bound, no operator choice
+// limit(size): one word in a row's marker; no work waits on it
+const MAX_LEN: usize = 128;
 
 /// A row's cause and the writer that keyed it.
 #[derive(Clone, Debug, PartialEq)]

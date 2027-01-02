@@ -101,7 +101,7 @@ const INBOX_PLAN: &str = "inbox-plan";
 ///
 /// A name is the process's, never the caller's word: `--origin <name>` counts only when it is
 /// the runner's own `AGENTCTL_NAME` (with no session in the environment) or the parent process
-/// runs a script of that basename, and `--origin plan` only when that parent is `agent-queue`
+/// runs a script of that basename (fleet-triage files as `fleet-bench`), and `--origin plan` only when that parent is `agent-queue`
 /// filing a plan's phase row (`AQ_ITEM_PLAN` set, its `file_story`). A vouched name sends no
 /// automated row past the outbox: it labels the `added` event, and passes a plan's phase and a
 /// story row by the evidence gate and the pause ([`Writer::gated`], [`Writer::held_by_pause`]).
@@ -235,6 +235,7 @@ impl Writer {
         let script = parent_script(parent);
         let vouched = |o: &str| match o {
             ORIGIN_PLAN => plan && script == Some(crate::ingest::ORIGIN_STORY),
+            cause::ORIGIN_RED if script == Some(cause::RED_TOOL) => true,
             _ => runner_name == Some(o) || script == Some(o),
         };
         let (name, refused) = match origin {

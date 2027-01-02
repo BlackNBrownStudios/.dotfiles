@@ -8,10 +8,13 @@ description = "Cross-platform tmux chooser for running Claude/AI agents (fzf + t
 name = "agent-panel"
 path = "src/main.rs"
 
+[lints]
+workspace = true
+
 [dependencies]
-clap = { version = "4", features = ["derive"] }
-serde_json = "1"
-anyhow = "1"
+clap.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
 agent-core = { path = "../agent-core" }
 
 [dev-dependencies]

@@ -5,7 +5,8 @@
 use super::active::session_held;
 use super::ahead::{ask_peer, restarted};
 use super::closers::{item_pr_state, settle_row as settled_row, tell};
-use super::headless::{headless_land as headless, left_to_dispatch, Held, Land};
+use super::headless::{land_merged, left_to_dispatch, Held, Land};
+use super::hostlive::on_host;
 use super::key_text;
 use super::kickcycle::remote_open;
 use super::kickpace::machine_why;
@@ -18,13 +19,13 @@ use super::pass::probe_hosts;
 use super::reap::{ask_read, reap_archive};
 use super::reapclose::{note_add as note_added, reap_move as moved};
 use super::redhold::red_hold;
-use super::startload::MERGE_UNRECORDED;
+use super::startload::{unrecorded, MERGE_UNRECORDED};
 use super::stuck::reap_stuck;
 use super::switch::{item_state, Pass};
 use super::sys;
 use super::takeover::item_with_branch_pr;
 use super::verbs::held_line;
-use crate::ask::sys::{run, Opt};
+use crate::ask::sys::Opt;
 use crate::dispatch_constants::{DISPATCH_ORPHAN_HOURS, PR_STATE_JSON};
 use crate::hosts;
 use crate::stage_hold::HOLD_BIN;
@@ -38,7 +39,9 @@ pub(super) const PARTIAL_LAND_TITLE: &str = "chore(land): ";
 pub(super) const PEER_AHEAD_TITLE: &str = "chore(review): the worker store holding this item";
 /// The queue states an item is live in (live_validate).
 pub(super) const LIVE_STATES: &[&str] = &["queued", "running", "review"];
-use super::settle::{host_lost, past_reap_grace, reap_seen};
+use super::settle::{
+    host_claude, host_lost, panel_lists, past_reap_grace, reap_confirm, reap_seen,
+};
 use super::settle_state::Settle;
 
 /// lib/settle.sh `open_asks`: the open asks, one TSV line each (a parked ask still holds its item and its session). Fails when agent-ask cannot be read.
@@ -229,11 +232,9 @@ pub(super) fn own_parked_pr(
     }
 }
 
-/// lib/adopt.sh `headless_land`: a green parked PR landed by agent-land in the transient user service fleet-land-<slug>, no
-/// lander session; false when a lander session takes it.
-pub(super) fn headless_land(pass: &mut Pass, slug: &str, it: &Value, pr: &str, head: &str) -> bool {
-    let (why, remote) = land_gate(pass, it);
-    match headless(slug, it, pr, head, &Held { why: &why, remote }) {
+/// Whether the landing took the PR, its start counted on the pass and said.
+fn taken(pass: &mut Pass, land: Land) -> bool {
+    match land {
         Land::Taken(said) => {
             let said = said.unwrap_or_default();
             land_started(pass, &said);
@@ -443,8 +444,8 @@ fn left_to_land(it: &Value) -> bool {
 /// lib/settle.sh `merged_handoff`: settle_item's merged item whose landing went to agent-land, not its session: handed off
 /// awaiting its PR's checks, or left to agent-land (left_to_land). agent-land's finish files its After deploy: and after-merge
 /// steps, then closes the item, so one read open here has none filed: a headless agent-land at the merge commit records it,
-/// and one that ended without that holds it on an ask (reap_stuck, titled MERGE_UNRECORDED, which a merged PR read each pass
-/// keeps). False for any other item, and for a PR headless_land never takes (Forgejo, a bare number, a forge it cannot read):
+/// and one that ended without that is started again hourly (land_merged) while the item is held stuck, then on an ask
+/// (reap_stuck, titled MERGE_UNRECORDED, which a merged PR read each pass keeps). False for any other item, and for a PR headless_land never takes (Forgejo, a bare number, a forge it cannot read):
 /// it closes as before.
 pub fn merged_handoff(
     pass: &mut Pass,
@@ -465,25 +466,59 @@ pub fn merged_handoff(
     if !matches!(sys::forge_pr(&["ref-forge", &apr, &dir], false).code, 1 | 2) {
         return false;
     }
-    if !headless_land(pass, slug, it, &apr, merge) {
-        let (repo, n) = sys::split_ref(pr);
+    let title = unrecorded(slug, pr);
+    let (why, remote) = land_gate(pass, it);
+    let held = Held { why: &why, remote };
+    let land = land_merged(slug, it, (&apr, merge), &held, &title);
+    if !taken(pass, land) {
         say_stuck(
             slug,
             it,
             &format!("reaped {sess}: queue item {slug} held, not closed: PR {pr} merged and {MERGE_UNRECORDED}"),
-            &format!("chore(land): PR {pr} merged and {MERGE_UNRECORDED}, so its After deploy: and .agent-land/after-merge steps are not filed; run agent-land {n} --repo {repo} --item {slug} to record them, or close the item"),
+            &title,
             true,
         );
     }
     true
 }
 
-/// lib/settle.sh `handoff_ended`: exit 0 for an item in review on this host whose run handed it off awaiting its PR's
+/// handoff_ended's witness for an item that ran on a peer host: its exit, or None when the run's own Claude is live there
+/// and its session is to be closed. The Claude is asked, not the tmux name, since lanes are recycled: a session of that name
+/// with that Claude gone is a later shell, left open once two reaps read it so (reap_confirm). Read by name alone, a
+/// handed-off PR sat a day with no owner (ar-11823). One the peer cannot answer for, or whose run is no Claude (codex: a
+/// peer's processes are not read), stays as it is.
+fn peer_ended(
+    pass: &mut Pass,
+    slug: &str,
+    host: &str,
+    held: &Value,
+) -> Result<Option<i32>, String> {
+    let sids = key_text(held, "sessions");
+    let Some(sid) = sids.split_whitespace().last() else {
+        return Ok(Some(1));
+    };
+    if !panel_lists(pass, &key_text(held, "agent")) {
+        return Ok(Some(1));
+    }
+    match host_claude(pass, host, sid) {
+        Ok(true) => Ok(None),
+        Ok(false) => {
+            reap_confirm(pass, slug, &format!("Claude is not running on {host}")).map(Some)
+        }
+        Err(_) => {
+            reap_seen(pass, slug)?;
+            Ok(Some(1))
+        }
+    }
+}
+
+/// lib/settle.sh `handoff_ended`: exit 0 for an item in review whose run handed it off awaiting its PR's
 /// checks: that run has ended whatever its pane does. Told to wind down, it may idle at its prompt for good, and reap_once
 /// leaves a live session parked on a PR to itself, so own_parked_pr never owned the PR (ar-7748). A session still open
 /// (`live` 0) is closed as its /wind-down would have, so the fix-ci or lander own_parked_pr starts is the PR's only agent;
 /// one that will not close leaves the item for the next pass. A session another item on this host records running, starting
-/// or started since is that item's: left open, and this item's own has ended. A peer host's item keeps host_lost's witness.
+/// or started since is that item's: left open, and this item's own has ended. A peer host's goes by
+/// peer_ended.
 #[allow(clippy::too_many_arguments, reason = "the bash's positional arguments")]
 pub(super) fn handoff_ended(
     pass: &mut Pass,
@@ -496,11 +531,12 @@ pub(super) fn handoff_ended(
     started: &str,
 ) -> Result<i32, String> {
     let held = super::switch::reap_item(pass, slug)?;
-    if state != "review" || !host.is_empty() || !awaits_checks(&held) {
+    if state != "review" || !awaits_checks(&held) {
         return Ok(1);
     }
     if live != "0" || sess.is_empty() {
-        return Ok(0);
+        // A peer's goes on to run_moved and host_item_gone, which know a renamed session from a gone one.
+        return Ok(verdict(host.is_empty()));
     }
     // Read again before closing, since the snapshot is minutes old: this item may have started again (ar-9667), or another
     // taken the session name (ar-11265). A failed read closes nothing.
@@ -522,13 +558,13 @@ pub(super) fn handoff_ended(
     ) {
         return Ok(0);
     }
-    if run(
-        &["tmux-close", "-L", server, "session", sess],
-        &Opt::silent(),
-    )
-    .code
-        != 0
-    {
+    if !host.is_empty() {
+        if let Some(rc) = peer_ended(pass, slug, host, &held)? {
+            return Ok(rc);
+        }
+    }
+    let close = ["tmux-close", "-L", server, "session", sess];
+    if on_host(host, &close, &Opt::silent()).code != 0 {
         return Ok(1);
     }
     sys::logline(&format!("closed {sess}: queue item {slug} was handed off to review awaiting its PR's checks, and its session never wound down"));

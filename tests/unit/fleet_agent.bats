@@ -501,7 +501,7 @@ crate_paths() {
   local fa="$BATS_TEST_DIRNAME/../../.github/workflows/fleet-agent.yml" p
   run fa_paths "$fa" pull_request
   set -f # the paths are literal globs
-  for p in containers/fleet-agent/** .local/src/installation_scripts/** .local/bin/claude-acct tests/fleet-agent-smoke.sh .github/workflows/fleet-agent.yml; do
+  for p in containers/fleet-agent/** .local/src/installation_scripts/** .local/bin/claude-acct tests/fleet-agent-smoke.sh tests/fleet-agy-smoke.py tests/fixtures/agy-tui/** .config/fleet-dispatch/run-types.json .github/workflows/fleet-agent.yml; do
     assert_line -- "$p"
   done
   # The tools the image only carries run on main's push, not on a PR.

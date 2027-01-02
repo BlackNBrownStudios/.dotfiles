@@ -1,5 +1,10 @@
 //! Day selection through the CLI, with each child's timezone isolated from the test process.
 
+#![allow(
+    clippy::unwrap_used,
+    reason = "a failed unwrap in a test helper fails the test that called it"
+)]
+
 use agent_core::scratch::Scratch;
 use jiff::{civil::Time, tz::Offset, SignedDuration, Timestamp};
 use std::{fs, process::Command};

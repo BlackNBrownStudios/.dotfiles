@@ -146,36 +146,40 @@ fn bound(name: &str) -> Result<Value, String> {
         .ok_or_else(|| format!("no {name} in {bars}"))
 }
 
-/// The runners hold in force that stopped the session sampler (the shepherd, a oneshot runner), as
-/// agent-hold check's `held: <resource> since <time> by ...` line; None when neither `runners` nor
+/// agent-hold check's `held: <resource> since <time> by ...` line while `res` is held for any caller. Only
+/// check's exit 1 is a hold, so a broken agent-hold never reads held.
+pub(super) fn hold_line(res: &str) -> Option<String> {
+    let cmd = io::words(&conf::get("BENCH_HOLD_CHECK_CMD"));
+    let (prog, args) = cmd.split_first()?;
+    let out = fleet_base::output(
+        Command::new(prog)
+            .args(args)
+            .args([res, "--no-caller"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .ok()?;
+    if out.status.code() != Some(1) {
+        return None;
+    }
+    let mark = format!("held: {res} since ");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find(|l| l.starts_with(&mark))
+        .map(str::to_string)
+}
+
+/// The runners hold in force that stopped the session sampler (the shepherd, a oneshot runner), as its
+/// [`hold_line`]; None when neither `runners` nor
 /// `runners.<host>` holds, a check could not run, or the hold began after the sampler had already gone
 /// stale (its `since` past the newest sample plus the gap cap): a sampler dead for another cause stays
 /// red. The two agentctl@.service and .local/lib/runners-hold.sh read, and as there only check's exit 1
 /// is a hold, so a broken agent-hold never reads held.
 fn runners_held(newest: f64, cap_s: f64) -> Option<String> {
-    let cmd = io::words(&conf::get("BENCH_HOLD_CHECK_CMD"));
-    let (prog, args) = cmd.split_first()?;
-    let holds = [
-        "runners".to_string(),
-        format!("runners.{}", crate::hosts::short_name()),
-    ];
+    let holds = crate::agentctl::unit::holds();
     let held = holds.iter().find_map(|r| {
-        let out = fleet_base::output(
-            Command::new(prog)
-                .args(args)
-                .args([r.as_str(), "--no-caller"])
-                .stdin(Stdio::null())
-                .stderr(Stdio::null()),
-        )
-        .ok()?;
-        if out.status.code() != Some(1) {
-            return None;
-        }
         let mark = format!("held: {r} since ");
-        let line = String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .find(|l| l.starts_with(&mark))?
-            .to_string();
+        let line = hold_line(r)?;
         let since = io::epoch(line[mark.len()..].split_whitespace().next()?)?;
         (since as f64 <= newest + cap_s).then_some(line)
     });

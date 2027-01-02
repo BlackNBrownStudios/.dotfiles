@@ -63,8 +63,9 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT_TRIAGE" improve file revert_rate 'fix(ci): retry flaky steps once'
   assert_success
   assert_output 'ar-92 claims revert_rate from 0.25'
+  # no --origin: notes refuses a vouched machine origin whose row names no cause (ar-12480)
   run grep ' add ' "$NLOG"
-  assert_output 'ptask agent-runtime --owner agent add fix(ci): retry flaky steps once #kpi/revert_rate #size/s --detail check: kpi revert_rate from 0.25 (max 0.1), read 14d after the PR lands; kpi-thresholds is not edited --why runtime-fault --origin fleet-bench'
+  assert_output 'ptask agent-runtime --owner agent add fix(ci): retry flaky steps once #kpi/revert_rate #size/s --detail check: kpi revert_rate from 0.25 (max 0.1), read 14d after the PR lands; kpi-thresholds is not edited --why runtime-fault'
   run jq -c 'del(.at)' "$FLEET_BENCH_DIR/effect.jsonl"
   assert_output '{"type":"claim","kpi":"revert_rate","subject":"ar-92","from":0.25,"bound":"max","threshold":0.1}'
   # a size the text already carries is kept

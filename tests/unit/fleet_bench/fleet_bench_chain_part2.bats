@@ -278,6 +278,24 @@ bats_require_minimum_version 1.5.0
   assert_failure 2
   assert_output 'unreadable: merged_open_rows could not be counted'
   restore
+  # an item still in review an hour after its one PR merged is counted with the rest and named, and its store unread is no count
+  item stuck review high human '{"row":"game:g-7","session":"lab:s7","pr":"o/r#77"}' >> "$SANDBOX/items.jsonl"
+  merged_at() { jq -cn --arg m "$(date -u -d "@$((T0 - $1))" +%FT%TZ)" '[{repo: "o/r", number: 77, merged_at: $m}]' > "$MERGED"; }
+  merged_at 3601
+  run "$SUBJECT" chain --kpi merged_open_rows
+  assert_line 'merged_open_rows: game:g-7 (item stuck)'
+  check 'merged_open_rows 1 (max 0)'
+  item stuck review high human '{"row":"game:g-7","session":"lab:s7","pr":"o/r#77"}' >> "$SANDBOX/items.jsonl"
+  # NEGATIVE CONTROL: one merged 10 minutes ago is a landing still running
+  merged_at 600
+  run "$SUBJECT" chain --check
+  assert_success
+  : > "$MERGED"
+  run "$SUBJECT" chain --check
+  assert_failure 2
+  assert_output 'unreadable: merged_open_rows could not be counted'
+  echo '[]' > "$MERGED"
+  restore
   # a running item no session owns
   item lost running high human '{"pr":"o/r#7"}' >> "$SANDBOX/items.jsonl"
   check 'ownerless_running 1 (max 0)'
