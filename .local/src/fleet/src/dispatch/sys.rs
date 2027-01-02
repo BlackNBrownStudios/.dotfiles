@@ -446,6 +446,16 @@ pub fn forge_pr(words: &[&str], loud: bool) -> Ran {
     r
 }
 
+/// forge_pr's `fetch` (the repo's fetch lock, a retry, killed after SECS) over this host's forge credentials: the
+/// reap runs headless, with no ssh-agent key. A failure's cause is on its stdout.
+pub fn forge_fetch(dir: &str, secs: &str, args: &[&str]) -> Ran {
+    let mut sys = crate::forge_pr::Sys::over(map_path());
+    sys.env = crate::forge_pr::creds_env(&sys);
+    let mut words = vec!["fetch", dir, secs];
+    words.extend_from_slice(args);
+    crate::forge_pr::call(&words, &sys)
+}
+
 /// forge_pr::pr_dir: the checkout a PR's repo has here, nothing for none.
 pub fn pr_dir(pr: &str, project: &str) -> String {
     let r = forge_pr(&["dir", pr, project], false);
