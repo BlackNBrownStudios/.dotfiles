@@ -404,13 +404,19 @@ broken_setup() {
   assert_equal "$(cat "$PUB/f")" v1
 }
 
-# ci_have <bin>...: `agent-core bins ci-place` for origin's main, in a build dir of its own; succeeds when CI's build was placed,
-# else prints the why. The key and the kept copy's dir are the verb's own.
+# ci_place <class> <state> <bin>...: `agent-core bins ci-place` for origin's main, in a build dir of its own. The key and the
+# kept copy's dir are the verb's own.
+ci_place() {
+  local class=$1 state=$2
+  shift 2
+  DOTFILES_AUTOPULL_BUILD_DIR="$SANDBOX/build" "$BATS_TEST_DIRNAME/../../.local/bin/agent-core" bins ci-place "$SANDBOX/pub-up" \
+    "$(git -C "$SANDBOX/pub-up" rev-parse HEAD)" "$class" "$state" "$SANDBOX/into" "$SANDBOX/stamp" k '' "$@"
+}
+
+# ci_have <bin>...: succeeds when ci_place put CI's build in place, else prints the why
 ci_have() {
-  local out act msg
-  export DOTFILES_AUTOPULL_BUILD_DIR="$SANDBOX/build"
-  out=$("$BATS_TEST_DIRNAME/../../.local/bin/agent-core" bins ci-place "$SANDBOX/pub-up" "$(git -C "$SANDBOX/pub-up" rev-parse HEAD)" staged '' "$SANDBOX/into" "$SANDBOX/stamp" k '' "$@")
-  IFS=$'\t' read -r act msg _ <<<"$out"
+  local act msg
+  IFS=$'\t' read -r act msg _ < <(ci_place staged '' "$@")
   [ "$act" = installed ] || { echo "${msg##*: }"; return 1; }
 }
 ci_key() { "$BATS_TEST_DIRNAME/../../.local/bin/agent-core" bins deploy-key "$SANDBOX/pub-up" HEAD; }
@@ -463,8 +469,7 @@ gh_refuses() {
   inputs
   setup_gh
   gh_refuses 'gh: API rate limit exceeded for installation ID 1 (HTTP 403)'
-  export DOTFILES_AUTOPULL_BUILD_DIR="$SANDBOX/build"
-  run "$BATS_TEST_DIRNAME/../../.local/bin/agent-core" bins ci-place "$SANDBOX/pub-up" "$(git -C "$SANDBOX/pub-up" rev-parse HEAD)" staged '' "$SANDBOX/into" "$SANDBOX/stamp" k '' agent-queue
+  run ci_place staged '' agent-queue
   assert_output --partial "gh could not list CI's builds, exit 75: API rate limit exceeded for installation ID 1 (HTTP 403)"
   assert [ ! -e "$SANDBOX/build/ci-gh-held" ]
 }
@@ -497,6 +502,47 @@ gh_refuses() {
   ci_built agent-queue
   run ci_have agent-queue
   assert_success
+}
+
+@test "a download its timeout kills leaves no partial zip, in TMPDIR or the build cache (ar-13492)" {
+  inputs
+  setup_gh
+  ci_built agent-queue
+  export TMPDIR="$SANDBOX/host-tmp" && mkdir -p "$TMPDIR"
+  # gh's own: the zip goes to TMPDIR, and a TERM ends gh before it removes it (`timeout` then exits 124)
+  cat >"$SANDBOX/bin/timeout" <<'STUB'
+#!/bin/bash
+shift
+[[ "$*" == 'gh run download '* ]] || exec "$@"
+echo partial >"$TMPDIR/gh-artifact.1.zip"
+cp "$TMPDIR/gh-artifact.1.zip" "$SANDBOX/zip-written"
+exit 124
+STUB
+  chmod +x "$SANDBOX/bin/timeout"
+  run ci_have agent-queue
+  assert_failure
+  assert_output --partial 'did not download'
+  assert [ -s "$SANDBOX/zip-written" ] # the download ran
+  assert_equal "$(ls "$SANDBOX/host-tmp")" ''
+  assert_equal "$(ls "$SANDBOX/build/ci")" ''
+}
+
+@test "an after crate asks CI again when an earlier crate of its round found no build, a staged one does not (ar-12463)" {
+  inputs
+  setup_gh
+  local act msg state
+  IFS=$'\t' read -r act msg state < <(ci_place staged '' agent-queue)
+  assert_equal "$act" cargo
+  assert_regex "$msg" 'CI has no build of it yet$'
+  ci_built agent-queue
+  : >"$NOTES_FIXTURE/calls.log"
+  run ci_place staged "$state" agent-queue
+  assert_output --regexp $'^cargo\t.*CI has no build of it yet'
+  run ! grep -q '^gh ' "$NOTES_FIXTURE/calls.log"
+  run ci_place after "$state" agent-queue
+  assert_output --regexp $'^installed\t'
+  run "$SANDBOX/into/agent-queue"
+  assert_output 'CI agent-queue'
 }
 
 @test "with DOTFILES_COMPILE=no a local file a restore would clear does not let the checkout move without CI's build" {
