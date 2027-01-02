@@ -15,8 +15,9 @@ mod history;
 mod list;
 mod promote;
 
+use agent_core::caller;
 use agent_core::settings::write::{self as w, Kept, NoRow, Row};
-use agent_core::settings::{self, Paths, Settings};
+use agent_core::settings::{self, Change, Paths, Settings};
 
 const SETTINGS_USAGE: &str = include_str!("usage.txt");
 const TOOL: &str = "settings";
@@ -130,7 +131,8 @@ impl Cx {
 
     /// Who runs this: agent-web for a run by the hub's audited routes (AGENT_AUDITED is the runner's
     /// pid, this tool's parent, the same test as audit_append in lib/audit.sh) that carries no agent
-    /// session (kblab uses that runner too, and leaves its caller's session ids on), else hand.
+    /// session (kblab uses that runner too, for the caller it finds), else hand. It names the writer
+    /// and grants nothing: `Settings::refusal` decides.
     pub(crate) fn actor() -> String {
         let audited =
             fleet_base::var("AGENT_AUDITED") == std::os::unix::process::parent_id().to_string();
@@ -151,17 +153,25 @@ impl Cx {
         }
     }
 
-    /// Nothing when BY may change KEY; else the refusal logged, by agent-web or else the agent
-    /// session it came from, and its words.
-    fn allowed(&self, s: &Settings, key: &str, v: &str, by: &str) -> Result<(), Stop> {
-        let Some(why) = s.refusal(key, by) else {
+    /// Nothing when this run may CHANGE KEY; else the refusal logged, by the agent session it came from, the caller's
+    /// kind when that is why (it is not the human; a locked key is refused to everyone), or BY, and its words.
+    fn allowed(
+        &self,
+        s: &Settings,
+        (key, change): (&str, Change),
+        v: &str,
+        by: &str,
+    ) -> Result<(), Stop> {
+        let Some(why) = s.refusal(key, change) else {
             return Ok(());
         };
-        let who = if by == "agent-web" {
-            by.to_string()
-        } else {
-            settings::agent_session().unwrap_or_else(|| by.to_string())
-        };
+        let who = settings::agent_session().unwrap_or_else(|| {
+            match caller::current().kind {
+                other if other != caller::Kind::Human && !s.locked(key) => other.as_str(),
+                _ => by,
+            }
+            .to_string()
+        });
         self.log("refused", key, v, "", "", &who);
         die(why)
     }
@@ -215,7 +225,7 @@ impl Cx {
         let [from, until, dur, ask] = set_flags(opts)?;
         let s = self.known(key)?;
         let mut by = Self::actor();
-        self.allowed(&s, key, value, &by)?;
+        self.allowed(&s, (key, Change::Set), value, &by)?;
         s.check(key, value).map_err(Stop::Die)?;
         if !ask.is_empty() {
             by.push_str(&format!(" (ask {ask})"));
@@ -318,7 +328,7 @@ impl Cx {
             })
         });
         if s.override_of(key).is_ok() || named {
-            self.allowed(&s, key, "", &by)?;
+            self.allowed(&s, (key, Change::End), "", &by)?;
         }
         self.drop_row(&s, key, from)?;
         let f = from.map_or_else(String::new, |f| f.to_string());

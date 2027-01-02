@@ -8,6 +8,7 @@ use super::{fail, item, Gate};
 use crate::land::body;
 use crate::land::plumb::lastline;
 use crate::land::pr::gh_text;
+use agent_core::settings::Settings;
 use agent_core::sheet_rows;
 use fleet_base::call::strs;
 use fleet_base::json::{self, Value};
@@ -109,6 +110,7 @@ pub fn deploy_cmd(c: &Ctx) -> Gate {
             ),
         );
     }
+    human_keys(&c.body, fleet_base::checkout::settings)?;
     let past = body::past_holds(&c.body, fleet_base::clock::now());
     if !past.is_empty() {
         // gate: al-deploy-cmd-gate
@@ -122,6 +124,48 @@ pub fn deploy_cmd(c: &Ctx) -> Gate {
     }
     println!("deploy-cmd: {n} After deploy: step(s), each a command, no hold past");
     Ok(())
+}
+
+/// No After deploy: step sets or promotes a `who: human` key, and each names its key as plain text: a `$k`, an
+/// expansion or an xargs hides which key it is (body::setting_changes). REGISTRY is read only for a body with such a
+/// call, and one that cannot be read fails the gate: the key could be the human's. A plain key REGISTRY has no row for
+/// passes, since the PR may add it; `Settings::refusal` still decides when the step runs.
+// gate: al-deploy-cmd-gate
+fn human_keys(body: &str, registry: impl FnOnce() -> Result<Settings, String>) -> Gate {
+    let calls = body::setting_changes(body);
+    if calls.is_empty() {
+        return Ok(());
+    }
+    let s = registry().or_else(|e| {
+        // gate: al-deploy-cmd-gate
+        fail("deploy-cmd", format!("an After deploy: step sets a setting, and whether the key is the human's cannot be read: {e}"))
+    })?;
+    let plain = |k: &String| {
+        k.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+    };
+    let bad: Vec<String> = calls
+        .iter()
+        .filter_map(|(step, words)| {
+            if let Some(key) = words.iter().find(|w| s.who_human(w)) {
+                return Some(format!("\"After deploy: {step}\" changes {key}, a who: human key"));
+            }
+            (!words.first().is_some_and(plain)).then(|| {
+                format!("\"After deploy: {step}\" does not write its key out right after set or promote, so it could be a who: human key")
+            })
+        })
+        .collect();
+    if bad.is_empty() {
+        return Ok(());
+    }
+    // gate: al-deploy-cmd-gate
+    fail(
+        "deploy-cmd",
+        format!(
+            "{}. Only the human sets or promotes a who: human key; a step may end one (`settings end <key>`). Write the key out, or for a who: human key drop the line and ask with kblab ask add --set '<key>=<value>|', then edit the PR body (gh pr edit <N> --body-file <file>; no new commit) and re-run agent-land",
+            bad.join("; ")
+        ),
+    )
 }
 
 /// The dotfiles repos whose docs skill-drift can score.
@@ -368,6 +412,7 @@ fn on_base(onto: &str, rev: &str) -> Gate<bool> {
 mod tests {
     use super::*;
     use crate::land::gate::Stop;
+    use agent_core::settings::Paths;
     use fleet_base::test_util::calls::Script;
 
     /// ar-12004: a prose After deploy: line went in as a session item that took a slot; the gate refuses it before the
@@ -394,6 +439,69 @@ mod tests {
         let ok = "After deploy: true\nAfter deploy: at:09:30 true\n```\nAfter deploy: confirm it\n```\nAfter deploy: <command>\n";
         assert_eq!(gate(ok), Ok(()));
         assert_eq!(gate("no steps\n"), Ok(()));
+    }
+
+    /// ar-13590: a step that sets a human key runs with no human, so the landing refuses it; an end of one passes.
+    #[test]
+    fn human_keys_refuses_a_set_or_promote_of_a_human_key_and_takes_an_end() {
+        let dir = fleet_base::test_util::Scratch::new("land-human-keys");
+        let registry = dir.join("settings.json");
+        std::fs::write(
+            &registry,
+            r#"{"window_max_days": 7, "confs": {}, "settings": [
+              {"key": "cap.HUMAN", "label": "Cap", "type": "int", "min": 0, "max": 9, "default": 3, "who": "human"},
+              {"key": "cap.ANY", "label": "Size", "type": "int", "min": 0, "max": 9, "default": 3, "who": "any"}
+            ]}"#,
+        )
+        .unwrap();
+        let gate = |step: &str| {
+            human_keys(&format!("The change.\n\nAfter deploy: {step}\n"), || {
+                Settings::load(Paths {
+                    registry: registry.clone(),
+                    overrides: dir.join("overrides"),
+                    repo: dir.to_path_buf(),
+                    now: 0,
+                })
+            })
+        };
+        for step in [
+            "settings set cap.HUMAN 5",
+            "kblab setting set cap.HUMAN value=5 --yes",
+            "settings promote cap.HUMAN",
+        ] {
+            match gate(step) {
+                Err(Stop::Fail("deploy-cmd", why)) => assert!(
+                    why.starts_with(&format!(
+                        "\"After deploy: {step}\" changes cap.HUMAN, a who: human key"
+                    )),
+                    "{why}"
+                ),
+                other => panic!("not a deploy-cmd failure: {other:?}"),
+            }
+        }
+        for step in [
+            "k=cap.HUMAN; settings set $k 5",
+            "settings set cap.{HUMAN,ANY} 5",
+            "settings promote $(echo cap.HUMAN)",
+            "echo cap.HUMAN 5 | xargs settings set",
+        ] {
+            assert!(
+                matches!(gate(step), Err(Stop::Fail("deploy-cmd", why)) if why.contains("does not write its key out")),
+                "{step}"
+            );
+        }
+        // NEGATIVE CONTROL: an end of it, a set of a who: any key, a value from the shell, and a key the PR adds, land
+        assert_eq!(gate("settings end cap.HUMAN"), Ok(()));
+        assert_eq!(gate("settings set cap.ANY 5"), Ok(()));
+        assert_eq!(gate("settings set cap.ANY $n"), Ok(()));
+        assert_eq!(gate("settings set cap.NEW 5"), Ok(()));
+        // A registry that cannot be read refuses a set, and is not read for a body with none.
+        let unread = |body: &str| human_keys(body, || Err("no registry".into()));
+        assert!(matches!(
+            unread("After deploy: settings set cap.ANY 5\n"),
+            Err(Stop::Fail("deploy-cmd", why)) if why.ends_with("cannot be read: no registry")
+        ));
+        assert_eq!(unread("After deploy: settings end cap.HUMAN\n"), Ok(()));
     }
 
     #[test]

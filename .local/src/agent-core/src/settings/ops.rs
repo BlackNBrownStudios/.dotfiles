@@ -1,6 +1,7 @@
 //! The rest of the settings layer's readers: the body of each `agent-core settings <verb>`.
 
 use super::{conf_line, num, Conf, Paths, Settings};
+use crate::caller::{self, Caller, Kind};
 use std::path::{Path, PathBuf};
 
 /// The env a session's harness sets in its shell, one place for every CLI: Claude Code, Codex,
@@ -17,14 +18,56 @@ pub const AGENT_ENV: &[&str] = &[
     "OPENCODE",
 ];
 
-/// `NAME=value` of the first AGENT_ENV variable set in this run; None for a hand run, or a unit's.
+/// The agent session this run is part of: the first AGENT_ENV variable set as `NAME=value`, else the
+/// agent CLI above it in the process tree, which a cleared environment does not hide. None for a hand
+/// run, or a unit's.
 pub fn agent_session() -> Option<String> {
-    AGENT_ENV.iter().find_map(|v| {
-        std::env::var(v)
-            .ok()
-            .filter(|x| !x.is_empty())
-            .map(|x| format!("{v}={x}"))
-    })
+    session_of(|v| std::env::var(v).ok(), &caller::current())
+}
+
+/// [`agent_session`] of the environment `var` reads and the caller `c` the process tree gives.
+fn session_of(var: impl Fn(&str) -> Option<String>, c: &Caller) -> Option<String> {
+    let named = |n: &str, v: &str| (!v.is_empty()).then(|| format!("{n}={v}"));
+    AGENT_ENV
+        .iter()
+        .find_map(|n| named(n, &var(n)?))
+        .or_else(|| {
+            c.claude.then(|| {
+                named("CLAUDE_CODE_SESSION_ID", &c.session)
+                    .or_else(|| named("AGENT_QUEUE_ITEM", &c.item))
+                    .unwrap_or_else(|| "an agent CLI started it".into())
+            })
+        })
+}
+
+/// What a caller does to a key: `end` only takes a value away, back to the default a PR gave it, while
+/// `set` and `promote` choose one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Set,
+    Promote,
+    End,
+}
+
+/// Why the caller `c`, whose agent session is `session`, may not make `change` to a who: human key; None
+/// when it may: the human any, and a run with no agent above it that is not the human's (a unit, a
+/// dispatched deploy step) an end alone.
+fn not_the_human(session: Option<String>, c: &Caller, change: Change) -> Option<String> {
+    match session {
+        Some(s) => Some(format!("this is an agent session ({s})")),
+        None if c.kind == Kind::Unknown => {
+            Some("the process tree does not show who runs this".into())
+        }
+        None if c.kind != Kind::Human && change != Change::End => Some(format!(
+            "this is an unattended run ({}), which may only end it",
+            if c.unit.is_empty() {
+                c.kind.as_str()
+            } else {
+                &c.unit
+            }
+        )),
+        None => None,
+    }
 }
 
 impl Paths {
@@ -127,24 +170,26 @@ impl Settings {
         &self.window_max_days
     }
 
-    /// Why ACTOR (agent-web or hand) may not set or end KEY; None when it may. A locked key is
-    /// refused to everyone, a who: human key to an agent session (settings.md, "Who may set a key").
-    pub fn refusal(&self, key: &str, actor: &str) -> Option<String> {
+    /// Why this process may not make `change` to KEY; None when it may. A locked key is refused to
+    /// everyone, a who: human key to an agent session and to a caller the process tree does not show, and
+    /// its set and promote to an unattended run too (settings.md, "Who may set a key"). agent-web passes
+    /// as any human does: it is a human unit with no agent above it.
+    pub fn refusal(&self, key: &str, change: Change) -> Option<String> {
         let r = self.row(key)?;
         // gate: settings-authority
         if self.locked(key) {
             return Some(self.locked_words(key));
         }
-        if r.who != "human" || actor == "agent-web" {
+        if r.who != "human" {
             return None;
         }
-        let session = agent_session()?;
+        let why = not_the_human(agent_session(), &caller::current(), change)?;
         let rule = if r.rule.is_empty() {
             "settings-who-human"
         } else {
             &r.rule
         };
-        Some(format!("{key} is who: human, and this is an agent session ({session}): the human sets it on agent-web's Settings page; ask with agent-ask post (rule {rule})"))
+        Some(format!("{key} is who: human, and {why}: the human sets it on agent-web's Settings page; ask with agent-ask post (rule {rule})"))
     }
 
     /// A registry row is NAME or under NAME.
@@ -348,6 +393,66 @@ pub fn text_if_there(file: &Path) -> Result<Option<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn caller(kind: &str, claude: bool, session: &str, item: &str) -> Caller {
+        serde_json::from_value(serde_json::json!({
+            "kind": kind, "claude": claude, "session": session, "item": item,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_agent_above_a_cleared_environment_is_an_agent_session() {
+        let none = |_: &str| None;
+        for (c, want) in [
+            (
+                caller("session", true, "s-1", "ar-1"),
+                "CLAUDE_CODE_SESSION_ID=s-1",
+            ),
+            (caller("session", true, "", "ar-1"), "AGENT_QUEUE_ITEM=ar-1"),
+            (caller("machine", true, "", ""), "an agent CLI started it"),
+            // The human's own interactive claude is an agent session here too.
+            (
+                caller("human", true, "s-2", ""),
+                "CLAUDE_CODE_SESSION_ID=s-2",
+            ),
+        ] {
+            let got = session_of(none, &c);
+            assert_eq!(got.as_deref(), Some(want));
+            for change in [Change::Set, Change::Promote, Change::End] {
+                let why = not_the_human(got.clone(), &c, change).unwrap();
+                assert!(why.contains(want), "{why}");
+            }
+        }
+        // With no agent above, the environment still names one; an empty variable does not.
+        let hand = caller("human", false, "", "");
+        let env = |v: &str| (v == "CLAUDECODE").then(|| "1".into());
+        assert_eq!(session_of(env, &hand).as_deref(), Some("CLAUDECODE=1"));
+        assert_eq!(session_of(|_| Some(String::new()), &hand), None);
+    }
+
+    #[test]
+    fn only_the_human_sets_a_human_key_and_an_unattended_run_ends_one() {
+        let why = |kind, change| {
+            let c = caller(kind, false, "", "");
+            not_the_human(session_of(|_| None, &c), &c, change)
+        };
+        for change in [Change::Set, Change::Promote] {
+            for kind in ["machine", "dispatch", "land", "session"] {
+                let no = why(kind, change).unwrap();
+                assert!(no.contains(&format!("unattended run ({kind})")), "{no}");
+            }
+            assert_eq!(why("human", change), None);
+        }
+        for change in [Change::Set, Change::Promote, Change::End] {
+            let no = why("unknown", change).unwrap();
+            assert!(no.contains("does not show who"), "{no}");
+        }
+        // NEGATIVE CONTROL: the human, and a deploy step's run, end one.
+        for kind in ["human", "machine", "dispatch"] {
+            assert_eq!(why(kind, Change::End), None, "{kind}");
+        }
+    }
 
     #[test]
     fn a_glob_takes_any_run_for_a_star() {

@@ -6,7 +6,7 @@
 use super::{die, Cx, Done, Stop};
 use agent_core::forge::remote::git_cmd;
 use agent_core::forge::remote::{forge_remote, state_dir, Hosts, NotForgejo};
-use agent_core::settings::{promote::edited, Settings};
+use agent_core::settings::{promote::edited, Change, Settings};
 use fleet_base::json::{self, Value};
 use fleet_base::succeeds;
 use std::path::{Path, PathBuf};
@@ -59,7 +59,7 @@ pub(super) fn run(cx: &Cx, args: &[&str]) -> Done {
     let s = cx.known(key)?;
     // a promote makes an override the default, so who may set the key may promote it; not logged as a
     // refused set or end, which it is not
-    if let Some(why) = s.refusal(key, &Cx::actor()) {
+    if let Some(why) = s.refusal(key, Change::Promote) {
         return die(why);
     }
     let val = standing(&cx.live()?, key);
