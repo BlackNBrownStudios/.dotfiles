@@ -265,25 +265,6 @@ fn repo_export_dead(root: &Path, target: &str) -> Option<bool> {
     Some(!(root.join(target).is_file() || root.join(format!("{target}.md")).is_file()))
 }
 
-/// Whether a `journal/refs/<date>/..` link names a file that `notes report archive` or `migrate`
-/// moved (the refs archive, the inbox): the scan skips `journal/`, so it cannot place the link,
-/// but `notes show` follows it (`resolve_link`: the same bases, and the same refusal of an
-/// absolute or `..` target), so it is not dead. A link to an unmoved live file is not covered.
-fn moved_on_disk(p: &Profile, target: &str) -> bool {
-    let t = Path::new(target);
-    if t.is_absolute()
-        || t.components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return false;
-    }
-    crate::report::moved_targets(p, target).iter().any(|m| {
-        [&p.root, &p.vault]
-            .iter()
-            .any(|base| base.join(format!("{m}.md")).is_file() || base.join(m).is_file())
-    })
-}
-
 pub fn scan(p: &Profile) -> Result<Scan> {
     let mut raw: Vec<(Kind, PathBuf, String)> = Vec::new();
     for (path, content) in collect(&p.zettel, false)? {
@@ -333,6 +314,7 @@ pub fn scan(p: &Profile) -> Result<Scan> {
         .collect();
     let mut backlinks: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut dead = Vec::new();
+    let roots = crate::show::roots(p);
     for (src, note) in notes.iter().enumerate() {
         for target in &note.links {
             match resolve(target, src, &rels, &notes) {
@@ -341,7 +323,8 @@ pub fn scan(p: &Profile) -> Result<Scan> {
                     .or_default()
                     .push(note.link.clone()),
                 None if repo_export_dead(&p.root, target) == Some(false) => {}
-                None if moved_on_disk(p, target) => {}
+                // A file the scan does not read (`_log/`, `lab/`, `journal/`) still opens.
+                None if crate::show::resolve_link(p, &roots, target).is_some() => {}
                 None => dead.push((note.link.clone(), target.clone())),
             }
         }
@@ -533,6 +516,29 @@ mod tests {
                 "knowledge/a".to_string(),
                 "journal/refs/2026-11-19/gone".to_string()
             )]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A file outside the scanned dirs (a `_log` day, a lab doc, a daily note) opens in
+    /// `notes show`, so a link to it is not dead; neither is one that names a file with its suffix.
+    #[test]
+    fn a_link_to_a_file_the_scan_does_not_read_is_not_dead() {
+        let root = vault("unscanned");
+        write(
+            &root,
+            "knowledge/a.md",
+            "[[knowledge/_log/2027/01/2027-01-01]] [[lab/p/docs/plan]] [[journal/daily/2027-01-01]] [[lab/p/board.svg]] [[lab/p/docs/gone]]\n",
+        );
+        write(&root, "knowledge/_log/2027/01/2027-01-01.md", "# l\n");
+        write(&root, "lab/p/docs/plan.md", "# p\n");
+        write(&root, "journal/daily/2027-01-01.md", "# d\n");
+        write(&root, "lab/p/board.svg", "<svg/>\n");
+        let s = scan(&crate::config::test_profile(root.to_str().unwrap())).unwrap();
+        // negative control: a lab doc that exists nowhere still counts
+        assert_eq!(
+            s.dead,
+            vec![("knowledge/a".to_string(), "lab/p/docs/gone".to_string())]
         );
         let _ = fs::remove_dir_all(&root);
     }
