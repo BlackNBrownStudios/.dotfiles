@@ -284,7 +284,7 @@ fn gc_idle(run: &Run, path: &str, reason: &str, dry: bool) -> Option<(String, St
             ));
         }
     }
-    state::await_exit(&pids);
+    crate::procs::await_exit(&pids);
     let (st, why) = state::state(run, path);
     let why = if why.is_empty() {
         why

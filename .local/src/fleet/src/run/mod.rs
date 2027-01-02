@@ -305,7 +305,7 @@ fn run(argv: &[String]) -> Result<i32, Exit> {
 /// claude's launch environment (`agent-core telemetry`), for a caller that does not hold it.
 fn launch_env(env: &mut CallEnv) {
     let dir = std::env::current_dir().unwrap_or_default();
-    let add = crate::core_cli::telemetry::headless(
+    let add = crate::telemetry::headless(
         &|k| env.var(k),
         &agent_core::session::home(),
         &dir.to_string_lossy(),

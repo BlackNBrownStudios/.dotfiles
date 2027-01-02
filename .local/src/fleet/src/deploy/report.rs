@@ -3,6 +3,7 @@
 
 use super::classify::State;
 use super::same_content;
+use crate::fs_path::present;
 use agent_core::paths::tilde;
 use std::path::{Path, PathBuf};
 
@@ -204,7 +205,7 @@ fn apply(s: &mut State) -> i32 {
 
 /// How many --drop paths did not leave $HOME: a typo, or a link no unfold of this run made.
 fn unused_drops(s: &State) -> usize {
-    let left = |d: &str| !super::present(format!("{}/{d}", s.home)) && s.tracked_anywhere(d);
+    let left = |d: &str| !present(format!("{}/{d}", s.home)) && s.tracked_anywhere(d);
     let unused: Vec<_> = s
         .drops
         .iter()

@@ -36,12 +36,12 @@
 
 use super::addcheck::reopened;
 use super::items::header_last;
-use super::owners::Item;
 use super::planscan;
 use super::rowparent;
 use super::setrows::{agent_lane, hint_head, items, ptask, split, takes_feed};
 use super::story::{self, last_line, Notes};
 use crate::plans;
+use crate::queue_item::Item;
 use fleet_base::call::{emit, Call};
 use fleet_base::json::{self, Value};
 use fleet_base::{clock, ere};

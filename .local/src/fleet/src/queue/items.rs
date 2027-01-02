@@ -53,6 +53,7 @@
 //! Exit: 0 done; 64 a call.
 
 use super::cli::QueueCall;
+use crate::queue_item::Item;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
@@ -614,14 +615,14 @@ fn weight_for(reg: Option<&Registry>, r: &Read1) -> String {
 /// JSON drops them from what it owns as `owner-check` does.
 fn awaits_of(r: &Read1, dir: &str, after: &str) -> String {
     let f = |k: &str| r.first(k).to_string();
-    let it = owners::Item {
+    let it = Item {
         state: "queued".into(),
         after: after.into(),
         title: f("title"),
         pr: f("pr"),
         open_pr: f("open_pr"),
         task: r.task.clone(),
-        ..owners::Item::default()
+        ..Item::default()
     };
     owners::awaits(Path::new(dir), &it).join(" ")
 }

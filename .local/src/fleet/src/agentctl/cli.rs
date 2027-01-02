@@ -3,6 +3,7 @@
 //! the status contract in `report`). kblab fronts these, and ar-10162 retires the name.
 
 use crate::agentctl::{self as ac, conf, control, list, liveness, reload, report, unit, Env};
+use crate::print_lines;
 use std::path::Path;
 
 /// `agentctl ARGS`: the verb the first word names; help for none.
@@ -36,18 +37,6 @@ pub fn main(args: &[String]) -> i32 {
         ["reload", rest @ ..] => reload::reload(&env, rest.first() == Some(&"--if-stale")),
         [verb, ..] => ac::die(&format!("unknown subcommand: {verb} (see 'agentctl help'; the action table's rows run as kblab <noun> <verb>, kblab help lists them)")),
     }
-}
-
-/// Print each line to stdout, stopping quietly on a closed pipe; exit 0.
-fn print_lines<I: IntoIterator<Item = String>>(lines: I) -> i32 {
-    use std::io::Write;
-    let mut out = std::io::stdout().lock();
-    for l in lines {
-        if writeln!(out, "{l}").is_err() {
-            break;
-        }
-    }
-    0
 }
 
 /// The read verbs: what a runner is, and whether it may start.

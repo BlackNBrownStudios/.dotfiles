@@ -19,6 +19,7 @@ use super::reopen::{colon, owners_free, CLOSE_DROPS, RETURN_DROPS};
 use super::setrows::{agent_lane, split};
 use super::setverbs::{exclusive, find, transition};
 use super::{hold, store, writers};
+use crate::queue_item::Item;
 use crate::requeue::REQUEUE_DROPS;
 use crate::store::set::{pair, Pair};
 use fleet_base::clock;
@@ -111,7 +112,7 @@ fn restore_fields(f: &Path, why: &str) -> (Vec<Pair>, Vec<&'static str>) {
 }
 
 /// Refused when another live item works the item's row: the work is under that item now.
-fn row_free(items: &[owners::Item], slug: &str, f: &Path) -> Result<(), i32> {
+fn row_free(items: &[Item], slug: &str, f: &Path) -> Result<(), i32> {
     let row = hold::item_row(&f.to_string_lossy());
     if row.is_empty() {
         return Ok(());

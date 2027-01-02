@@ -7,7 +7,7 @@
 
 use crate::links_rules::LEAD;
 use crate::plans;
-use crate::queue::owners::Item;
+use crate::queue_item::Item;
 use agent_core::names::basename;
 use fleet_base::clock::stamp_epoch;
 use fleet_base::ere::Ere;

@@ -32,7 +32,7 @@
 //! lines and exit codes are an interface every machine's copy shares.
 
 use super::store_churn;
-use crate::deploy::classify::strip_last;
+use crate::fs_path::strip_last;
 use crate::hosts;
 use agent_core::forge::remote::git_cmd;
 use std::path::{Path, PathBuf};
@@ -183,7 +183,7 @@ fn add_notes_line(o: &Opts, home: &str, out: &mut Vec<String>, rc: i32) -> i32 {
         nline = format!("notes store: {nline}");
     }
     out.push(nline);
-    crate::core_cli::print_lines(std::mem::take(out));
+    crate::print_lines(std::mem::take(out));
     if rc != 0 {
         rc
     } else {
@@ -216,7 +216,7 @@ pub fn cli(args: &[String]) -> i32 {
         (out, if red { 1 } else { rc })
     };
     if !(o.notes && !notes_skip) {
-        crate::core_cli::print_lines(out);
+        crate::print_lines(out);
         return rc;
     }
     add_notes_line(&o, &home, &mut out, rc)

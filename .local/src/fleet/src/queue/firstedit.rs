@@ -65,7 +65,7 @@ pub fn verb(_args: &[String]) -> i32 {
         .filter(|c| !c.is_empty())
         .map_or_else(|| crate::env_set("PWD").unwrap_or_default(), str::to_string);
     let reg = project_map::cached();
-    let project = Some(crate::core_cli::project::for_path(reg.as_deref(), &cwd))
+    let project = Some(crate::project::for_path(reg.as_deref(), &cwd))
         .filter(|p| !p.is_empty())
         .unwrap_or_else(|| "<project>".into());
     let out = hook_out("PreToolUse", &[("additionalContext", &message(&project))]);
