@@ -6,7 +6,7 @@
 
 `fleet-triage improve [--json] | file <kpi> <text> | claim <kpi> <ar-N|item:slug> | list [--json]`
 
-- Bare, it names the KPI furthest past its threshold (by its gap relative to the threshold) that no live claim owns, as `{kpi, value, threshold, bound, last}`, `last` the newest verdict on it; exit 1 when none is past. It never picks `board_days`, `board_open`, `systems_no_skill` or a churn row.
+- Bare, it names the KPI furthest past its threshold (by its gap relative to the threshold) that no live claim owns, as `{kpi, value, threshold, bound, last}`, `last` the newest verdict on it; exit 1 when none is past. It never picks `board_days`, `board_open`, `dry_room_h`, `systems_no_skill` or a churn row.
 - `file` adds the row `<text> #kpi/<kpi>` with a `check:` detail line (the KPI, its value now, read 14 days after the PR lands) and claims it; exit 3 when its twin is open.
 - `claim` records an existing row or queue item as the owner, writing nothing to the board. One row may claim each KPI its lever moves.
 - `list` prints the live claims with their age and the 20 newest verdicts. The shepherd's `improve:` due line reads `improve --json` instead.

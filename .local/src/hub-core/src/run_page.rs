@@ -36,8 +36,10 @@ pub const LIVE_TTL_SECS: i64 = 30;
 /// `Record::source` of jobs read live, which `run_detail::build` words as coverage `live`.
 pub const LIVE_SOURCE: &str = "live";
 /// The commits Changes lists; the rest are counted.
+// limit(size): one list's rows on the page
 pub const COMMITS_MAX: usize = 30;
 /// The failed tests Tests lists; the rest are counted.
+// limit(size): one list's rows on the page
 pub const FAILED_MAX: usize = 25;
 /// The most of a failure's text the page keeps per test.
 const MESSAGE_CHARS: usize = 240;

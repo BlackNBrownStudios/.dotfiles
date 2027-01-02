@@ -40,9 +40,6 @@ const REVIEW_FOR_SECS: u64 = 30; // mechanism: a backstop for a missed event; th
 // mechanism: a bound on how often a costly read reruns, no operator choice
 const REVIEW_EVERY: Duration = Duration::from_secs(20);
 
-/// The most text the page may save; the outbox holds asks waiting a sweep, not documents.
-const MAX_TEXT: usize = 64 * 1024;
-
 /// The outbox's routes: the doc and its save.
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new().route("/api/outbox", read(get).put(save))
@@ -140,12 +137,8 @@ pub struct Body {
 }
 
 pub async fn save(Json(b): Json<Body>) -> Response {
-    let Some(t) = cli::plain_text(&b.text, MAX_TEXT) else {
-        return bad(
-            StatusCode::BAD_REQUEST,
-            "the outbox takes plain lines, under 64 KB",
-        )
-        .into_response();
+    let Some(t) = cli::plain_text(&b.text) else {
+        return bad(StatusCode::BAD_REQUEST, "the outbox takes plain lines").into_response();
     };
     if !cli::is_base(&b.base) {
         return bad(

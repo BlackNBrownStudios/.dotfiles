@@ -1,6 +1,11 @@
 //! `notes projects --intake`: a paused project takes no new agent row but the person's own words,
 //! and one flip reopens it. Run as the real binary against a throwaway HOME.
 
+#![allow(
+    clippy::unwrap_used,
+    reason = "a failed unwrap in a test helper fails the test that called it"
+)]
+
 use agent_core::scratch::Scratch;
 use std::fs;
 use std::process::{Command, Output};

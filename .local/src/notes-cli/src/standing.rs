@@ -36,11 +36,12 @@ pub(crate) fn list(bin: &str, name: &str) -> Result<Vec<System>, String> {
     static MEMO: std::sync::OnceLock<std::sync::Mutex<Memo>> = std::sync::OnceLock::new();
     let key = (bin.to_string(), name.to_string());
     let memo = MEMO.get_or_init(Default::default);
-    if let Some(got) = memo.lock().unwrap().get(&key) {
+    let held = || memo.lock().expect("no holder of this lock panics");
+    if let Some(got) = held().get(&key) {
         return got.clone();
     }
     let got = read(bin, name);
-    memo.lock().unwrap().insert(key, got.clone());
+    held().insert(key, got.clone());
     got
 }
 

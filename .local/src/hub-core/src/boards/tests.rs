@@ -409,6 +409,7 @@ fn state_reads_asks_live_and_drops_the_snapshots_unreadable_flag() {
         confs: dir.clone(),
         agentctl: dir.clone(),
         holds: dir.join("holds"),
+        epic_idle: dir.join("epic-idle.json"),
         janitor_topic: Some("http://ntfy.test/janitor/json".into()),
     };
     let state = |f: &Path, r: &Fixed| state_with(f, r, &signals, 0, (vec![], vec![]));
@@ -424,7 +425,7 @@ fn state_reads_asks_live_and_drops_the_snapshots_unreadable_flag() {
     assert_eq!(s["asks"][0]["judge"], "take-recommend");
     assert_eq!(s["answered_asks"], json!([]));
     assert_eq!(s["parked"], json!([]));
-    assert_eq!(s["unreadable"], json!(["agent-queue"]));
+    assert_eq!(s["unreadable"], json!(["agent-queue", "epic-idle"]));
     let s = state(&f, &Fixed(None));
     assert_eq!(s["asks"], json!([]));
     assert_eq!(s["answered_asks"], json!([]));
@@ -451,6 +452,7 @@ fn state_splits_one_open_read_into_pending_and_parked() {
         confs: dir.clone(),
         agentctl: dir.clone(),
         holds: dir.join("holds"),
+        epic_idle: dir.join("epic-idle.json"),
         janitor_topic: Some("http://ntfy.test/janitor/json".into()),
     };
     let ruled = "R1\tbnb\t\tpending\tquestion\tWhich?\ta|b\t\t\t\ta\t\t\t\t\t\thuman\tjudge\t\t\t\ttaste\tonly you know\tin session: b\t\t";

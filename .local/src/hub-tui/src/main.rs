@@ -465,15 +465,8 @@ fn ui_text(args: Vec<String>) -> i32 {
     if args != ["--json"] {
         die(USAGE);
     }
-    let (state, queue, board, infra) = hub_core::home::gather(false);
+    let (home, board) = home_now(false);
     let now = agent_core::now();
-    let home = hub_core::home::build(
-        Some(&state),
-        Some(&queue),
-        Some(&board),
-        infra.as_ref(),
-        hub_core::jobs::now(),
-    );
     let since = now - hub_core::briefing::DEFAULT_WINDOW_SECS;
     let briefing = hub_core::briefing::build(&hub_core::briefing::gather(since, now));
     let pages = [
@@ -503,8 +496,8 @@ fn ui_text(args: Vec<String>) -> i32 {
     i32::from(!failed.is_empty())
 }
 
-/// `hub needs --json`: NEEDS YOU as Home ranks it. `--page`: the pager over it, with no
-/// Prometheus read (red-now rows never page). Exits 1 when the page could not be decided or sent.
+/// `hub needs --json`: NEEDS YOU as Home ranks it. `--page`: the pager over it, read from
+/// the state document, the queue's items and the board alone (`home::for_pager`). Exits 1 when the page could not be decided or sent.
 fn needs(args: Vec<String>) -> i32 {
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["--json"] => {}
@@ -512,7 +505,7 @@ fn needs(args: Vec<String>) -> i32 {
         ["--due"] => return needs_due(),
         _ => die(USAGE),
     }
-    let home = home_now(true);
+    let (home, _) = home_now(true);
     // `figures` are the Needs you card's whole numbers (`widget_doc::figures` names them the
     // same). They are counted over what was read, so a failed read leaves them in
     // and lists itself in `errors`: a reader that must not show a clean 0 checks that.
@@ -531,16 +524,17 @@ fn needs(args: Vec<String>) -> i32 {
     0
 }
 
-/// Home as it reads now; `with_infra` adds the slow Prometheus read the pager never needs.
-fn home_now(with_infra: bool) -> hub_core::home::Home {
+/// Home as it reads now, and the board feed it read; `with_infra` adds the slow Prometheus read.
+fn home_now(with_infra: bool) -> (hub_core::home::Home, Result<hub_core::tasks::Feed, String>) {
     let (state, queue, board, infra) = hub_core::home::gather(with_infra);
-    hub_core::home::build(
+    let home = hub_core::home::build(
         Some(&state),
         Some(&queue),
         Some(&board),
         infra.as_ref(),
         hub_core::jobs::now(),
-    )
+    );
+    (home, board)
 }
 
 /// `hub needs --page`: decide, send, and stamp a complete pass.
@@ -555,14 +549,10 @@ fn needs_page() -> i32 {
     let now = agent_core::now();
     // Fingerprint before the read: a change during the build is due again on the next pass.
     let fp = hub_core::pager::current_fingerprint(&paths);
-    let home = home_now(false);
-    let out = hub_core::pager::run(
-        &home.needs,
-        home.errors.is_empty(),
-        now,
-        &paths,
-        &hub_core::session_actions::System,
-    );
+    let system = hub_core::session_actions::System;
+    let state = hub_core::boards::state(&hub_core::boards::fleet_state(), &system);
+    let home = hub_core::home::for_pager(&state, &system, hub_core::jobs::now());
+    let out = hub_core::pager::run(&home.needs, home.errors.is_empty(), now, &paths, &system);
     match out {
         Ok(page) => {
             // A pass over a partial read is not a pass: the next one reads again.

@@ -19,6 +19,7 @@ use crate::Shared;
 
 const HOURS_DEFAULT: i64 = 24;
 /// A week: the shepherd log's busiest days hold about 1000 entries.
+// limit(size): the entries one read folds; a longer window is cut to it, not refused
 const HOURS_MAX: i64 = 168;
 /// The event kinds that mean a ledger this section reads was written (`outbox` is also the
 /// chain event log's).

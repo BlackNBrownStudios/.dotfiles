@@ -1,6 +1,10 @@
 //! The built `hub releases page` and `versions` over a release-state snapshot and a runs ledger of
 //! their own: what each prints and how each exits.
 #![cfg(target_os = "linux")]
+#![allow(
+    clippy::unwrap_used,
+    reason = "a failed unwrap in a test helper fails the test that called it"
+)]
 
 use std::process::{Command, Output};
 

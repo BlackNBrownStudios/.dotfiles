@@ -1,7 +1,7 @@
 //! What NEEDS YOU reads beyond fleet-sessions' state: the
 //! janitor's live NEEDS YOU posts (its ntfy topic), the runners stopped at their budget
-//! today (each runner's activity.log) and the standing holds the human set (`holds`). `join` adds
-//! them to the state document beside the live asks (`boards::state`), so Home, `hub needs`, the
+//! today (each runner's activity.log), the standing holds the human set (`holds`) and the asks that
+//! hold an idle epic (`fleet-bench sample`'s file). `join` adds them to the state document beside the live asks (`boards::state`), so Home, `hub needs`, the
 //! pager and the briefing read one list. A source that cannot be read is named in the document's
 //! `unreadable`, never an empty list. A critical mail is not read here: comms files one human-sheet
 //! row for it, and that row is its Needs-you row (`home::needs_the_human`), so closing the row
@@ -23,6 +23,8 @@ pub struct Paths {
     pub agentctl: PathBuf,
     /// agent-hold's hold files (`AGENT_HOLD_DIR`).
     pub holds: PathBuf,
+    /// The asks that hold an idle epic, as `fleet-bench sample` left them.
+    pub epic_idle: PathBuf,
     /// The janitor's ntfy topic as a JSON stream (`CC_JANITOR_TOPIC_URL`, `prom::config`), the
     /// same topic `agentctl-infra-digest` drains into the daily note.
     pub janitor_topic: Option<String>,
@@ -41,6 +43,7 @@ impl Paths {
             confs: env("AGENTCTL_CONF_DIR").unwrap_or_else(|| home.join(".config/agentctl/agents")),
             agentctl: crate::jobs::Paths::from_env().agentctl,
             holds: crate::holds::dir(),
+            epic_idle: agent_core::store::epic_idle_file(),
             janitor_topic: crate::prom::config("CC_JANITOR_TOPIC_URL"),
         }
     }
@@ -170,8 +173,20 @@ fn unreadable(state: &mut Value, what: &str) {
 /// measured: p99 39 ms, max 45 ms over 60 polls of the topic (2026-12-16).
 const NTFY_TIMEOUT_SECS: &str = "2";
 
-/// Adds `janitor`, `budget` and `holds` to the state document; a source that cannot be
-/// read is named in `unreadable` (`ntfy`, `agentctl`, `holds`). `holds` is the standing
+/// How old the idle epics file may be before its asks read as unreadable: six `fleet-bench sample`
+/// passes (`SCHEDULE='*:0/10'`), so a slow pass or a late store sync is not a fault and a stopped
+/// sampler is.
+const EPIC_IDLE_STALE_SECS: i64 = 6 * 10 * 60; // mechanism: follows the sampler's schedule, no operator choice
+
+/// The `{ask, epic, idle_h}` rows of the idle epics file, None when it is missing, unparsed or stale.
+fn epic_holds(file: &std::path::Path, now: i64) -> Option<Value> {
+    let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    let fresh = now - doc["at"].as_i64()? <= EPIC_IDLE_STALE_SECS;
+    (fresh && doc["holds"].is_array()).then(|| doc["holds"].take())
+}
+
+/// Adds `janitor`, `budget`, `holds` and `epic_holds` to the state document; a source that cannot be
+/// read is named in `unreadable` (`ntfy`, `agentctl`, `holds`, `epic-idle`). `holds` is the standing
 /// holds `by: human`, oldest first: only the human ends one, so it waits on them. A
 /// standing hold an agent set is red on Alerts, where its fix is routed.
 pub fn join(state: &mut Value, p: &Paths, r: &dyn Runner, now: i64) {
@@ -223,6 +238,11 @@ pub fn join(state: &mut Value, p: &Paths, r: &dyn Runner, now: i64) {
             unreadable(state, "holds");
         }
     }
+
+    state["epic_holds"] = epic_holds(&p.epic_idle, now).unwrap_or_else(|| {
+        unreadable(state, "epic-idle");
+        json!([])
+    });
 }
 
 #[cfg(test)]
@@ -377,6 +397,45 @@ mod tests {
         }
     }
 
+    /// A stale, unparsed or missing idle epics file is no answer (`join` names it unreadable),
+    /// never an empty list.
+    #[test]
+    fn the_idle_epics_file_answers_only_while_it_is_fresh_and_whole() {
+        let dir = agent_core::scratch::Scratch::new("signals-epic-idle");
+        let f = dir.join("epic-idle.json");
+        let now = 1_000_000;
+        let holds = json!([{"ask": "a2", "epic": "e1", "idle_h": 30}]);
+        let read_at = |at: i64| {
+            std::fs::write(&f, json!({"at": at, "holds": holds}).to_string()).unwrap();
+            epic_holds(&f, now)
+        };
+        assert_eq!(read_at(now - EPIC_IDLE_STALE_SECS), Some(holds.clone()));
+        assert_eq!(read_at(now - EPIC_IDLE_STALE_SECS - 1), None);
+        std::fs::write(&f, "{\"at\":").unwrap();
+        assert_eq!(epic_holds(&f, now), None);
+        std::fs::remove_file(&f).unwrap();
+        assert_eq!(epic_holds(&f, now), None);
+    }
+
+    /// A hold dir under `dir` with one standing hold of the human's, and two that are not theirs to end.
+    fn put_holds(dir: &std::path::Path, now: i64) -> PathBuf {
+        let holds = dir.join("holds");
+        std::fs::create_dir_all(&holds).unwrap();
+        let since = |days: i64| fleet_base::clock::utc_iso(now - days * 86400);
+        let put = |name: &str, kind: &str, by: &str, days: i64| {
+            let text = format!(
+                "kind: {kind}\nsince: {}\nby: {by}\nreason: why {name}\n",
+                since(days)
+            );
+            std::fs::write(holds.join(name), text).unwrap();
+        };
+        put("critical", "resource", "human", 8);
+        // Negative controls: an agent's standing hold is Alerts' alone, and a fresh one stands not yet.
+        put("row-x-1", "resource", "fleet-dispatch", 3);
+        put("fresh", "resource", "human", 0);
+        holds
+    }
+
     #[test]
     fn join_reads_each_source_and_names_the_ones_it_could_not() {
         let dir = std::env::temp_dir().join(format!("hub-core-signals-{}", std::process::id()));
@@ -402,27 +461,17 @@ mod tests {
         .unwrap();
         let posted = json!({"time": now - 60, "event": "message", "title": "cluster-janitor",
                             "message": "NEEDS YOU: pvc stuck"});
-        let holds = dir.join("holds");
-        std::fs::create_dir_all(&holds).unwrap();
-        let since = |days: i64| fleet_base::clock::utc_iso(now - days * 86400);
-        let put = |name: &str, kind: &str, by: &str, days: i64| {
-            let text = format!(
-                "kind: {kind}\nsince: {}\nby: {by}\nreason: why {name}\n",
-                since(days)
-            );
-            std::fs::write(holds.join(name), text).unwrap();
-        };
-        put("critical", "resource", "human", 8);
-        // Negative controls: an agent's standing hold is Alerts' alone, and a fresh one stands not yet.
-        put("row-x-1", "resource", "fleet-dispatch", 3);
-        put("fresh", "resource", "human", 0);
+        let holds = put_holds(&dir, now);
         let p = Paths {
             comms: comms.clone(),
             confs,
             agentctl,
             holds,
+            epic_idle: dir.join("epic-idle.json"),
             janitor_topic: Some("http://ntfy.test/janitor/json".into()),
         };
+        let idle = json!({"at": now, "holds": [{"ask": "a2"}]}).to_string();
+        std::fs::write(&p.epic_idle, idle).unwrap();
         let mut s = json!({"unreadable": []});
         join(&mut s, &p, &Ntfy(Ok(format!("{posted}\n"))), now);
         assert!(s.get("mail").is_none(), "{s}");
@@ -432,6 +481,7 @@ mod tests {
         assert_eq!(s["holds"].as_array().unwrap().len(), 1, "{}", s["holds"]);
         assert_eq!(s["holds"][0]["resource"], "critical");
         assert_eq!(s["holds"][0]["held"], "held 8d by human");
+        assert_eq!(s["epic_holds"][0]["ask"], "a2");
         assert_eq!(s["unreadable"], json!([]));
 
         // A missing surface dir is no unreadable source either: nothing reads it.
