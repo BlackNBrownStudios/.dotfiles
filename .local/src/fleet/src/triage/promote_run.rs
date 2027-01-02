@@ -10,6 +10,8 @@
 //! (`capability: <key>`), so Needs you holds a red only for a step an agent cannot take (ask UfRZaR). A red back
 //! after TRIAGE_CAUSE_BACKS or more closes of its family in the window is a loop and gets one owner, an item
 //! tagged `cause`; once it closed with the red back, the cause is spent and asks the human once (ar-6018).
+//! Every rule above reads one cause; the queueing is a group's (family::groups): one item that carries each of
+//! its causes, and none while an item or a settling fix stands for any of them (ar-13569).
 
 use super::asks::{self, Set};
 use super::family::{self, Back, ALERT};
@@ -489,26 +491,14 @@ fn human_row(p: &Pass, line: &str) -> bool {
     true
 }
 
-/// group_line: the board line of the fleet-bench row `key`'s cause group is filed on: each routed row of
-/// `cause` in pass order, by its marker or as a member the row records; a key of no cause is its own group.
-fn group_line(board: &[Row], rows: &str, cause: &str, key: &str, members: &str) -> String {
-    let keys: Vec<&str> = if cause == "-" {
-        vec![key]
-    } else {
-        rows.lines()
-            .map(|l| l.split('\t').collect::<Vec<_>>())
-            .filter(|f| f.get(4) == Some(&cause))
-            .map(|f| f[0])
-            .collect()
-    };
+/// The board line of each fleet-bench row a group is filed on: each of its `keys` in pass order, by its marker
+/// or as a member the row records.
+fn group_lines(board: &[Row], keys: &[&str], members: &str) -> Vec<String> {
     keys.iter()
-        .find_map(|k| {
-            upsert::key_rows(board, k, members)
-                .first()
-                .map(|r| r.raw.clone())
-                .filter(|r| !r.is_empty())
-        })
-        .unwrap_or_default()
+        .filter_map(|k| upsert::key_rows(board, k, members).first().copied())
+        .map(|r| r.raw.clone())
+        .filter(|r| !r.is_empty())
+        .collect()
 }
 
 /// The pass's spent causes, `cause TAB key TAB ask` each.
@@ -520,8 +510,7 @@ fn spent_has(spent: &SpentLines, cause: &str) -> bool {
 
 /// cause_loop: the loop rule for one tripped red. Some(backs) to go on (backs the closes it came back after when
 /// they make it a loop, else none: a loop with no owner yet queues its cause item); None to queue nothing: its
-/// owner is live, its family got one this pass (`owners`), or its owner closed with the red back, which spends
-/// it with its loop ask. An owner that closed cancelled or failed did no root-cause pass, so the first leaves
+/// owner is live, or closed with the red back, which spends it with its loop ask. An owner that closed cancelled or failed did no root-cause pass, so the first leaves
 /// room for one more; a second spends it too.
 fn cause_loop(
     p: &Pass,
@@ -530,7 +519,6 @@ fn cause_loop(
     key: &str,
     trip: i64,
     spent: &mut SpentLines,
-    owners: &[String],
 ) -> Option<Vec<Back>> {
     let firing = Some(p.firing());
     let backs = family::backs(items, cause, key, firing, trip, p.now() - p.set.window);
@@ -567,31 +555,78 @@ fn cause_loop(
             return None;
         }
     }
-    let fam = family::family_prefix(key);
-    if !fam.is_empty() && owners.contains(&fam) {
-        return None;
-    }
     Some(backs)
 }
 
-/// One promote pass: its reads, and what its rows so far left: the spent causes, the loop families given an
-/// owner, the causes seen and those an ask stands for.
+/// What one row asks of its group's item.
+enum Want {
+    /// Nothing: its route queues none, or its cause is spent, seen already or waits on a fix no probe can read yet.
+    Nothing,
+    /// That the group queues none: an item or a settling fix stands for its cause.
+    Wait,
+    Item(Ask),
+}
+
+/// A row's part of its group's item.
+#[derive(Clone)]
+struct Ask {
+    key: String,
+    kind: &'static str,
+    cause: String,
+    /// The row's own tags.
+    tags: String,
+    tries: i64,
+    /// Whether its closes make a loop, so its item is tagged `cause`.
+    looped: bool,
+    /// Its retry tags, and whether they pin the escalation model (retry_tags).
+    more: String,
+    model: bool,
+}
+
+/// The one item of a group's `asks`: its lead's ask with the group's tags. The lead is a loop first, then the
+/// most tried, then the first seen, so its cause tag comes first (a reader that wants one takes that) and the
+/// item gets the furthest step any of its causes is at. None for no asks.
+fn merged(asks: &[Ask]) -> Option<(Ask, String)> {
+    let (at, lead) = asks
+        .iter()
+        .enumerate()
+        .max_by_key(|(n, a)| (a.looped, a.tries, std::cmp::Reverse(*n)))?;
+    let rest = || asks.iter().enumerate().filter(move |(n, _)| *n != at);
+    let mut tags = format!("red{} cause:{}", lead.kind, lead.cause);
+    for (_, a) in rest() {
+        tags += &format!(" cause:{}", a.cause);
+    }
+    tags += &lead.more;
+    let mut own: Vec<&str> = Vec::new();
+    for a in std::iter::once(lead).chain(rest().map(|(_, a)| a)) {
+        for t in a.tags.split_whitespace() {
+            if !own.contains(&t) {
+                own.push(t);
+            }
+        }
+    }
+    for t in own {
+        tags += &format!(" {t}");
+    }
+    Some((lead.clone(), tags))
+}
+
+/// One promote pass: its reads, and what its rows so far left: the spent causes, the causes seen and those an
+/// ask stands for.
 struct Run<'a> {
     p: &'a Pass,
-    rows: &'a str,
     items: Value,
     board: Vec<Row>,
     state: upsert::State,
     members: String,
     spent: SpentLines,
-    owners: Vec<String>,
     seen: HashSet<String>,
     standing: HashSet<String>,
 }
 
-/// triage_promote: how many rows were queued as red fixes (see the module doc for the guards). A row its own
-/// fix item left started with no live item behind it is queued again with --restart (ar-4654), and a promote
-/// that refuses is said with its reason.
+/// triage_promote: how many red fixes were queued (see the module doc for the guards), one a group
+/// (family::groups). A row its own fix item left started with no live item behind it is queued again with
+/// --restart (ar-4654), and a promote that refuses is said with its reason.
 pub(super) fn promote(p: &Pass, rows: &str, state: upsert::State, members: String) -> u32 {
     if !p.hold_free() {
         return 0;
@@ -604,60 +639,91 @@ pub(super) fn promote(p: &Pass, rows: &str, state: upsert::State, members: Strin
     };
     let mut run = Run {
         p,
-        rows,
         items,
         board,
         state,
         members,
         spent: Vec::new(),
-        owners: Vec::new(),
         seen: HashSet::new(),
         standing: HashSet::new(),
     };
-    let n = rows.lines().filter(|l| run.row(l)).count();
+    let lines: Vec<&str> = rows.lines().collect();
+    let of = family::groups(&lines);
+    let wants: Vec<Want> = lines.iter().map(|l| run.want(l)).collect();
+    let mut n = 0;
+    for g in (0..lines.len()).filter(|g| of[*g] == *g) {
+        let mine: Vec<usize> = (g..lines.len()).filter(|i| of[*i] == g).collect();
+        if mine.iter().any(|i| matches!(wants[*i], Want::Wait)) {
+            continue;
+        }
+        let asks: Vec<Ask> = mine
+            .iter()
+            .filter_map(|i| match &wants[*i] {
+                Want::Item(a) => Some(a.clone()),
+                _ => None,
+            })
+            .collect();
+        let keys: Vec<&str> = mine
+            .iter()
+            .map(|i| lines[*i].split('\t').next().unwrap_or(""))
+            .collect();
+        if run.queue_group(&keys, &asks) {
+            n += 1;
+        }
+    }
     let text: String = run
         .spent
         .iter()
         .map(|(c, k, a)| format!("{c}\t{k}\t{a}\n"))
         .collect();
     asks::spent_write(&p.set, &text, rows);
-    u32::try_from(n).unwrap_or(u32::MAX)
+    n
 }
 
 impl Run<'_> {
-    /// One row (`key TAB - TAB - TAB route TAB cause TAB tags`): true when it was queued.
-    fn row(&mut self, line: &str) -> bool {
+    /// What one row (`key TAB - TAB - TAB route TAB cause TAB tags`) asks of its group's item.
+    fn want(&mut self, line: &str) -> Want {
         let p = self.p;
         let f = tab_read(line, 6);
         let (key, route, cause, tags) =
             (f[0].as_str(), f[3].as_str(), f[4].as_str(), f[5].as_str());
         if !p.queues(key, route) || (route == "alert" && self.asked(key, cause)) {
-            return false;
+            return Want::Nothing;
         }
         let kind = p.kind(key);
         let Some(trip) = trip_of(p, key, cause) else {
-            return false;
+            return Want::Nothing;
         };
         let owned = crate::board_keys::owned_route(route);
         let Some(trip_read) = cause_read(p, key, cause, trip, owned || kind == " alert") else {
-            return false;
+            return Want::Nothing;
         };
         let citems: &Value = trip_read.as_deref().unwrap_or(&self.items);
         let Some(verdict) = p.verdict(key) else {
-            return false;
+            return Want::Nothing;
         };
         // An unreadable count is neither spent nor a try.
         let Ok(mine) = items_of(citems, cause) else {
-            return false;
+            return Want::Nothing;
         };
-        let tries = p.cause(trip, owned, verdict).tries(&mine);
+        let rule = p.cause(trip, owned, verdict);
+        let tries = rule.tries(&mine);
+        if tries < 0 {
+            // a fix its probe cannot read yet says nothing of the alert's other labels; nor does an owned red's
+            return if self.seen.insert(cause.to_string()) && !owned && !rule.proving(&mine) {
+                Want::Wait
+            } else {
+                Want::Nothing
+            };
+        }
         let tried = p.cause(trip, owned, 0).tried(&mine);
         let mut backs = Vec::new();
         // an alert or owned route's merges were beside its red, so none came back
-        if let (false, Some(t), true) = (owned, trip, tries >= 0) {
-            match cause_loop(p, &self.items, cause, key, t, &mut self.spent, &self.owners) {
+        if let (false, Some(t)) = (owned, trip) {
+            match cause_loop(p, &self.items, cause, key, t, &mut self.spent) {
                 Some(b) => backs = b,
-                None => return false,
+                None if spent_has(&self.spent, cause) => return Want::Nothing,
+                None => return Want::Wait,
             }
         }
         let last_try = tries > p.fix_tries && backs.is_empty();
@@ -668,42 +734,50 @@ impl Run<'_> {
                     let id = final_ask(p, &self.items, &fin, cause, key, route, &tried);
                     self.spent.push((cause.into(), key.into(), id));
                 }
-                return false;
+                return Want::Nothing;
             }
         }
-        if !self.seen.insert(cause.to_string()) || tries < 0 {
-            return false;
+        if !self.seen.insert(cause.to_string()) {
+            return Want::Nothing;
         }
         let (more, model) =
             retry_tags(tries, p.fix_tries, &family::slugs(&tried), &backs, last_try);
-        let tags = format!("red{kind} cause:{cause}{more}{}", spaced(tags));
-        self.queue_row(key, kind, cause, tags, model, !backs.is_empty())
+        Want::Item(Ask {
+            key: key.into(),
+            kind,
+            cause: cause.into(),
+            tags: tags.into(),
+            tries,
+            looped: !backs.is_empty(),
+            more,
+            model,
+        })
     }
 
-    /// Queues the row of `key`'s group with its tags; a loop's (`owner`) family has its owner then.
-    fn queue_row(
-        &mut self,
-        key: &str,
-        kind: &str,
-        cause: &str,
-        tags: String,
-        model: bool,
-        owner: bool,
-    ) -> bool {
-        let raw = group_line(&self.board, self.rows, cause, key, &self.members);
-        let Some(restart) = self.restart(&raw, kind, key) else {
+    /// Queues the one item of a group's `asks` on the row its `keys` are filed on: true when it did. A row of the
+    /// group an item holds already stands for it.
+    fn queue_group(&self, keys: &[&str], asks: &[Ask]) -> bool {
+        let Some((lead, tags)) = merged(asks) else {
             return false;
         };
-        if let Err(err) = queue(&self.argv(restart, model, tags, &raw)) {
+        let lines = group_lines(&self.board, keys, &self.members);
+        if lines
+            .iter()
+            .any(|r| r.starts_with("- [/]") && family::in_hand(&self.items, r))
+        {
+            return false;
+        }
+        let raw = lines.into_iter().next().unwrap_or_default();
+        let Some(restart) = self.restart(&raw, lead.kind, &lead.key) else {
+            return false;
+        };
+        if let Err(err) = queue(&self.argv(restart, lead.model, tags, &raw)) {
             let head: String = raw.chars().take(5).collect();
             say(
                 WRITER,
-                &format!("triage: could not queue {key} ({head}): {err}"),
+                &format!("triage: could not queue {} ({head}): {err}", lead.key),
             );
             return false;
-        }
-        if owner {
-            self.owners.push(family::family_prefix(key));
         }
         true
     }
@@ -759,15 +833,6 @@ impl Run<'_> {
         }
         argv.extend(["--tags".into(), tags, "--raw".into(), raw.into()]);
         argv
-    }
-}
-
-/// A row's own tags, after a space when it has any.
-fn spaced(tags: &str) -> String {
-    if tags.is_empty() {
-        String::new()
-    } else {
-        format!(" {tags}")
     }
 }
 
@@ -1006,9 +1071,42 @@ mod tests {
     }
 
     #[test]
-    fn spaced_puts_a_space_before_tags_only() {
-        assert_eq!(spaced(""), "");
-        assert_eq!(spaced("#p1"), " #p1");
+    fn a_groups_item_carries_every_cause_and_its_most_tried_ones_step() {
+        let ask = |cause: &str, tries: i64, looped: bool, more: &str, tags: &str| Ask {
+            key: format!("check(alert): Disk {cause}"),
+            kind: " alert",
+            cause: cause.into(),
+            tags: tags.into(),
+            tries,
+            looped,
+            more: more.into(),
+            model: looped,
+        };
+        let tags = |asks: &[Ask]| merged(asks).map(|(l, t)| (l.cause, t));
+        assert_eq!(tags(&[]), None);
+        assert_eq!(
+            tags(&[ask("a", 0, false, "", "t3"), ask("b", 0, false, "", "t3 x")]),
+            Some(("a".into(), "red alert cause:a cause:b t3 x".into()))
+        );
+        let three = [
+            ask("a", 0, false, "", ""),
+            ask("b", 2, false, " escalate retry:ar-1", ""),
+            ask("c", 0, true, " cause retry:ar-2", ""),
+        ];
+        assert_eq!(
+            tags(&three[..2]),
+            Some((
+                "b".into(),
+                "red alert cause:b cause:a escalate retry:ar-1".into()
+            ))
+        );
+        assert_eq!(
+            tags(&three),
+            Some((
+                "c".into(),
+                "red alert cause:c cause:a cause:b cause retry:ar-2".into()
+            ))
+        );
     }
 
     #[test]

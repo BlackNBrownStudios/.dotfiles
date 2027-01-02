@@ -18,7 +18,7 @@ use super::cli::options_of;
 use super::close::{cancel_refusal, cancel_why, row_refusal};
 use super::hold::{self, Eval, World, ROW_DROPPED};
 use super::itemevent::{self, chain_event, Event};
-use super::moveverbs::{fatal, op_call, owned, stamp_outcome, world, Ends};
+use super::moveverbs::{fatal, op_call, owned, stamp_outcome, world, Ends, EX_MOVED_ON};
 use super::owners::{self, Ask};
 use super::ownstamps::stamp_own_run;
 use super::setverbs::{caller, env, exclusive, find, guarded, set_header, transition, who};
@@ -34,7 +34,7 @@ use std::process::{Command, Stdio};
 
 /// How far back `agent-ask said` looks for the human's words a --quote cites: agent-hold's HUMAN_QUOTE_SECS.
 const QUOTE_SECS: i64 = 3600; // mechanism: the guard's window matches agent-hold's, the same hour, no operator choice.
-const DROP_USAGE: &str = "usage: agent-queue drop <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>], or drop <slug> (--dup-of <live item slug> | --done-by <owner/repo#N>) --why <what is the same, or what the PR did>";
+const DROP_USAGE: &str = "usage: agent-queue drop <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>] [--if <state>], or drop <slug> (--dup-of <live item slug> | --done-by <owner/repo#N>) --why <what is the same, or what the PR did>";
 /// A word of an ask's text that may be another item's slug: a dash or digit in it.
 const SLUG_WORD: &str = "[A-Za-z0-9][A-Za-z0-9_.+-]*[-0-9][A-Za-z0-9_.+-]*";
 const PR_REF: &str = "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+";
@@ -56,6 +56,8 @@ struct DropArgs {
     ask: String,
     quote: String,
     as_: String,
+    /// --if: the one state the item may be in.
+    expect: String,
     twin: String,
     pr: String,
 }
@@ -67,8 +69,8 @@ impl DropArgs {
 }
 
 /// drop's flags, each refused when unknown, and the pairs that cannot go together: --ask with --quote,
-/// --dup-of with --done-by, and evidence with --as, --ask or --quote (the evidence is the proof and sets the
-/// as). A drop on evidence needs a one-line --why.
+/// --dup-of with --done-by, and evidence with --as, --ask, --quote or --if (the evidence is the proof and sets
+/// the as). A drop on evidence needs a one-line --why.
 fn drop_args(args: &[String]) -> Result<DropArgs, i32> {
     let mut a = DropArgs::default();
     let mut i = 1;
@@ -85,6 +87,7 @@ fn drop_args(args: &[String]) -> Result<DropArgs, i32> {
                     )));
                 }
             }
+            "--if" => a.expect = value(args, i, "--if needs a state")?.to_string(),
             "--quote" => a.quote = oneline(value(args, i, "--quote needs words the human typed")?),
             "--dup-of" => {
                 a.twin = value(args, i, "--dup-of needs the live item it duplicates")?.to_string()
@@ -105,8 +108,11 @@ fn drop_args(args: &[String]) -> Result<DropArgs, i32> {
     if !a.evidence() {
         return Ok(a);
     }
-    if !a.as_.is_empty() || !a.ask.is_empty() || !a.quote.is_empty() {
-        return Err(die("--dup-of and --done-by are their own proof and set the --as: not with --as, --ask or --quote"));
+    if [&a.as_, &a.ask, &a.quote, &a.expect]
+        .iter()
+        .any(|v| !v.is_empty())
+    {
+        return Err(die("--dup-of and --done-by are their own proof and set the --as: not with --as, --ask, --quote or --if"));
     }
     if a.why.is_empty() {
         return Err(die("drop needs --why: the evidence shows the twin is live or the PR merged, so say what is the same work or what the PR did"));
@@ -117,10 +123,11 @@ fn drop_args(args: &[String]) -> Result<DropArgs, i32> {
     Ok(a)
 }
 
-/// drop <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>]: close an active item
+/// drop <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>] [--if <state>]: close an active item
 /// undelivered on the caller's word. A session or script drops work the human asked for only with an answered
 /// ask or the human's quoted words (guard); an item whose file is gone is closed in the chain record alone
-/// (record_only).
+/// (record_only). --if <state> drops it only while it is in that state, compared under the lock as move --if
+/// does: an item that moved on, or is gone, is left and the exit is 3.
 ///
 /// drop <slug> (--dup-of <twin> | --done-by <PR>) --why <text>: close an item whose evidence says it needs no
 /// run: <twin> is another live item (queued, running or in review) of the same project, or <PR> (owner/repo#N or
@@ -159,7 +166,21 @@ fn word_in(s: &Setting, slug: &str, a: &DropArgs) -> Result<(), i32> {
         quote_check(slug, &a.quote)?;
     }
     let _lock = exclusive(s)?;
-    let Some(f) = find(s, slug, false)? else {
+    let found = find(s, slug, false)?;
+    if !a.expect.is_empty() {
+        let state = found.as_ref().map_or_else(
+            || "not active".to_string(),
+            |f| store::state_of(&s.dir, &f.to_string_lossy()),
+        );
+        if state != a.expect {
+            eprintln!(
+                "agent-queue: {slug} is {state}, not {}: left as it is",
+                a.expect
+            );
+            return Err(EX_MOVED_ON);
+        }
+    }
+    let Some(f) = found else {
         if !a.as_.is_empty() {
             eprintln!("agent-queue: {slug} has no item file, so --as {} is recorded nowhere and reap drops no row: notes ptask <project> drop <row id> --why \"{}\"", a.as_, a.why);
         }
