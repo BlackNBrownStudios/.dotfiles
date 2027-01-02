@@ -1,8 +1,8 @@
 //! The Forgejo API token this machine uses, read in the one order every caller shares: FORGEJO_TOKEN
 //! when set (a caller or a unit passes it in), else the first line of the bot token file, written on
-//! every fleet machine by home-config role fleet-worker from SOPS. rbw is no source: its Forgejo entry
-//! is the human's site admin, which no agent acts as (hc-2681). The `forgejo-token` bin prints it; fleet-forge's API verbs and its `credential`
-//! verb read it in process.
+//! every fleet machine by home-config role fleet-worker from SOPS. rbw is no source: its Forgejo
+//! entry is the human's site admin, which no agent acts as (hc-2681). The `forgejo-token` bin prints
+//! it; fleet-forge's API verbs and its `credential` verb read it in process.
 
 use std::path::PathBuf;
 
