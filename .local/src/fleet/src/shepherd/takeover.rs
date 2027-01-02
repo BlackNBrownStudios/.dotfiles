@@ -367,6 +367,14 @@ fn past_nudge(ctx: &Ctx, row: &Row, start: i64) -> Option<&'static str> {
     (start - when >= ctx.takeover_min * 60).then_some("past its nudge")
 }
 
+/// Whether the takeover ledger holds a page on this session's fact.
+fn paged(ledger: &str, sid: &str, fact: &str) -> bool {
+    ledger.lines().any(|l| {
+        let f: Vec<&str> = l.split('\t').collect();
+        f.len() > 2 && f[0] == "page" && f[1] == sid && f[2] == fact
+    })
+}
+
 /// One STALLED row: closed for a taker, or paged once when none can take it. True when closed.
 fn takeover_one(ctx: &Ctx, file: &Path, row: &Row, start: i64) -> bool {
     if row.sid.contains('/') || row.sid == "." || row.sid == ".." {
@@ -383,11 +391,7 @@ fn takeover_one(ctx: &Ctx, file: &Path, row: &Row, start: i64) -> bool {
         return false;
     }
     let ledger = sys::slurp(file);
-    let paged = ledger.lines().any(|l| {
-        let f: Vec<&str> = l.split('\t').collect();
-        f.len() > 2 && f[0] == "page" && f[1] == row.sid && f[2] == row.fact
-    });
-    if paged || (row.host != "-" && !sys::hosts_ok(ctx)) {
+    if paged(&ledger, &row.sid, &row.fact) || (row.host != "-" && !sys::hosts_ok(ctx)) {
         return false;
     }
     let why = match blocker(ctx, row, srv, &ledger) {
@@ -741,5 +745,14 @@ mod tests {
         assert_eq!(f("\"\"", "x"), "-");
         assert_eq!(f("3", "x"), "3");
         assert_eq!(f(r#""a\tb\nc""#, "x"), "a b c");
+    }
+
+    #[test]
+    fn a_page_is_sent_once_for_a_session_and_its_fact() {
+        let ledger = "close\ta\tf1\npage\ta\tf2\t2026-12-01T10:00:00Z\npage\tb\n";
+        assert!(paged(ledger, "a", "f2"));
+        assert!(!paged(ledger, "a", "f1"), "a close is no page");
+        assert!(!paged(ledger, "b", "f2"));
+        assert!(!paged(ledger, "a", "f3"), "a new fact is paged again");
     }
 }

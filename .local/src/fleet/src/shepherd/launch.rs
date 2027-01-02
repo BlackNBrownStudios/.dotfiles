@@ -130,6 +130,20 @@ fn deployed() -> Vec<String> {
     names
 }
 
+/// The `deployed` names the routing `table` has no row for, each once.
+fn name_only(table: &str, deployed: Vec<String>) -> Vec<String> {
+    let keep: HashSet<&str> = table
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split('\t').nth(1))
+        .collect();
+    let mut seen = HashSet::new();
+    deployed
+        .into_iter()
+        .filter(|n| !n.is_empty() && !keep.contains(n.as_str()) && seen.insert(n.clone()))
+        .collect()
+}
+
 /// The claude flags that start a pass with only what its roles use: `--tools` from the conf's
 /// PASS_TOOLS, and every deployed skill and command the routing table names no row for listed by
 /// name only, so the human talking to a pass can still call one. Measured 2026-11-07: a pass
@@ -147,15 +161,8 @@ fn lean_flags(ctx: &Ctx) -> String {
         }
     }
     let table = sys::slurp(&ctx.functions);
-    let keep: HashSet<&str> = table
-        .lines()
-        .filter(|l| !l.starts_with('#'))
-        .filter_map(|l| l.split('\t').nth(1))
-        .collect();
-    let mut seen = HashSet::new();
-    let off: Vec<(String, Value)> = deployed()
+    let off: Vec<(String, Value)> = name_only(&table, deployed())
         .into_iter()
-        .filter(|n| !n.is_empty() && !keep.contains(n.as_str()) && seen.insert(n.clone()))
         .map(|n| (n, Value::Str("name-only".into())))
         .collect();
     if !off.is_empty() {
@@ -311,10 +318,7 @@ fn one_pass(ctx: &Ctx, pane: &str) {
     let at = format!("={}", ctx.session);
     let fmt = "#{window_id}\t#{window_name}";
     let windows = sys::run(tmux(ctx, &["list-windows", "-t", &at, "-F", fmt])).out;
-    for (wid, name) in windows.lines().filter_map(|l| l.split_once('\t')) {
-        if name != ctx.window || wid == keep {
-            continue;
-        }
+    for wid in strays(&windows, &ctx.window, &keep) {
         let cur = "#{pane_current_command}";
         let mut name = sys::run(tmux(ctx, &["display-message", "-p", "-t", wid, cur])).out;
         if name.is_empty() || name == ctx.window {
@@ -322,6 +326,16 @@ fn one_pass(ctx: &Ctx, pane: &str) {
         }
         sys::quiet(tmux(ctx, &["rename-window", "-t", wid, &name]));
     }
+}
+
+/// The ids of the windows named `window` other than `keep`, from `<id>\t<name>` lines.
+fn strays<'a>(windows: &'a str, window: &str, keep: &str) -> Vec<&'a str> {
+    windows
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter(|(wid, name)| *name == window && *wid != keep)
+        .map(|(wid, _)| wid)
+        .collect()
 }
 
 /// The first pane still running a pass in `window` of `session`, "" for none.
@@ -573,5 +587,20 @@ mod tests {
         let s = launcher(&c, "sid", "opus", "work", "x");
         assert!(s.contains("\nexport MODEL=opus\n"), "{s}");
         assert!(s.contains("\nexport AGENTCTL_ACCOUNT=work\n"), "{s}");
+    }
+
+    #[test]
+    fn a_pass_lists_by_name_alone_each_deployed_name_the_table_has_no_row_for() {
+        let deployed = ["shepherd", "dream", "", "dream", "fix"].map(String::from);
+        assert_eq!(
+            name_only("# x\tdream\nnudge\tshepherd\tv\n", deployed.to_vec()),
+            ["dream", "fix"]
+        );
+    }
+
+    #[test]
+    fn a_stray_window_has_the_passs_name_and_is_not_the_one_kept() {
+        let windows = "@1\tshepherd\n@2\tshepherd\n@3\tother\nbroken";
+        assert_eq!(strays(windows, "shepherd", "@1"), ["@2"]);
     }
 }

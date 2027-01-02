@@ -104,7 +104,7 @@ fn close_items_sample(ctx: &Ctx, doc: &Doc) {
             continue;
         };
         let marker = failed.join(&key);
-        if sys::age_secs(&marker).is_some_and(|a| a < ctx.idle_close_min * 60) {
+        if sys::age_secs(&marker).is_some_and(|a| sys::within(a, ctx.idle_close_min)) {
             continue;
         }
         acted |= close_item(ctx, &target, &slug, &marker);

@@ -46,39 +46,39 @@ pub fn findings_due(ctx: &Ctx) -> Vec<String> {
     };
     let mut lines = Vec::new();
     for f in open {
-        if s(f.at("decision_class")) == "report"
-            || cmp(f.at("epoch"), f.at("episode")) != Ordering::Greater
-        {
+        let Some((id, key, text)) = finding(&f) else {
             continue;
-        }
-        let class = tostring(f.at("decision_class"));
-        let id = tsv(&format!(
-            "finding-{}-{}",
-            tostring(f.at("rule")),
-            tostring(f.at("scope"))
-        )
-        .replace('/', "-"));
-        let key = tsv(&format!("{} {class}", tostring(f.at("fact"))));
-        let cost = or(f.at("cost"), "");
-        let cost = if cost.is_empty() {
-            cost
-        } else {
-            format!(" ({cost})")
         };
-        let text = format!(
-            "{class}: {} {}: {}{cost}",
-            tostring(f.at("rule")),
-            tostring(f.at("scope")),
-            tostring(f.at("conclusion"))
-        );
         if mark(ctx, &id, "escalated") != key {
             lines.push(format!(
-                "finding {}; then: fleet-sessions escalate {id} \"{key}\"",
-                tsv(&text)
+                "finding {text}; then: fleet-sessions escalate {id} \"{key}\""
             ));
         }
     }
     lines
+}
+
+/// The mark id, the fact key and the words of an open finding `f`. None for one that is only a report, or
+/// was counted once so far: its newest row is the one that opened its episode.
+fn finding(f: &Value) -> Option<(String, String, String)> {
+    if s(f.at("decision_class")) == "report"
+        || cmp(f.at("epoch"), f.at("episode")) != Ordering::Greater
+    {
+        return None;
+    }
+    let (rule, scope) = (tostring(f.at("rule")), tostring(f.at("scope")));
+    let class = tostring(f.at("decision_class"));
+    let id = tsv(&format!("finding-{rule}-{scope}").replace('/', "-"));
+    let key = tsv(&format!("{} {class}", tostring(f.at("fact"))));
+    let cost = match or(f.at("cost"), "") {
+        c if c.is_empty() => c,
+        c => format!(" ({c})"),
+    };
+    let text = tsv(&format!(
+        "{class}: {rule} {scope}: {}{cost}",
+        tostring(f.at("conclusion"))
+    ));
+    Some((id, key, text))
 }
 
 /// The KPI furthest past its threshold that no live row owns (`fleet-triage improve`), so a pass
@@ -692,5 +692,28 @@ mod tests {
             blocked_due(&c),
             ["blocked: pid 11 nvim, 3 threads on I/O at two samples 10m apart, hub session s1 (name), open /mnt/share"]
         );
+    }
+
+    #[test]
+    fn a_finding_is_due_once_counted_twice_in_its_episode_unless_it_is_a_report() {
+        let found = |class: &str, epoch: i64, cost: &str| {
+            finding(&val(&format!(
+                r#"{{"decision_class":"{class}","epoch":{epoch},"episode":5,"rule":"gh/rate","scope":"all","fact":"f1","conclusion":"over"{cost}}}"#
+            )))
+        };
+        let due = |text: &str| {
+            Some((
+                "finding-gh-rate-all".to_string(),
+                "f1 act".to_string(),
+                text.to_string(),
+            ))
+        };
+        assert_eq!(found("act", 6, ""), due("act: gh/rate all: over"));
+        assert_eq!(
+            found("act", 6, r#","cost":"2h""#),
+            due("act: gh/rate all: over (2h)")
+        );
+        assert_eq!(found("act", 5, ""), None);
+        assert_eq!(found("report", 6, ""), None);
     }
 }

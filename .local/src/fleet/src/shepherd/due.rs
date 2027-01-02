@@ -230,8 +230,8 @@ fn held_off(ctx: &Ctx, doc: &Doc) -> HashSet<String> {
             continue;
         }
         let at = nudged_at(&nudges, &sid);
-        if (at > 0 && now - at < NUDGE_GAP_MIN * 60)
-            || last_human_epoch(&sid, 1).is_some_and(|at| now - at < ctx.lease_min * 60)
+        if (at > 0 && sys::within(now - at, NUDGE_GAP_MIN))
+            || last_human_epoch(&sid, 1).is_some_and(|at| sys::within(now - at, ctx.lease_min))
         {
             held.insert(sid);
         }
@@ -254,7 +254,11 @@ fn nudged_at(nudges: &str, sid: &str) -> i64 {
 /// `first` (a pass skips 1, its own prompt). None with no transcript or no such turn.
 pub fn last_human_epoch(sid: &str, first: usize) -> Option<i64> {
     let tp = crate::ask::session::transcript(sid)?;
-    let body = std::fs::read_to_string(tp).ok()?;
+    human_epoch(&std::fs::read_to_string(tp).ok()?, first)
+}
+
+/// [`last_human_epoch`] of a transcript's text, read up to its first line that does not parse.
+fn human_epoch(body: &str, first: usize) -> Option<i64> {
     let mut stamps = Vec::new();
     for l in body.lines().filter(|l| !l.trim().is_empty()) {
         let Some(v) = fleet_base::json::parse(l) else {
@@ -616,5 +620,23 @@ mod tests {
         assert_eq!(due(&c), 2, "no document");
         std::fs::write(&c.state, "{not json").unwrap();
         assert_eq!(due(&c), 2, "no JSON in it");
+    }
+
+    #[test]
+    fn the_humans_last_turn_skips_a_passs_own_prompt_and_every_tool_result() {
+        let turn = |origin: &str, at: &str| {
+            format!(
+                r#"{{"type":"user","turnOrigin":"{origin}","timestamp":"2026-12-01T10:{at}:00.000Z"}}"#
+            )
+        };
+        let at = |min: &str| epoch_of(&format!("2026-12-01T10:{min}:00.000Z"));
+        let prompt = turn("human", "00");
+        let one = format!("{prompt}\n\n{}\n", turn("tool", "05"));
+        assert_eq!(human_epoch(&one, 1), at("00"));
+        assert_eq!(human_epoch(&one, 2), None, "nobody but its prompt");
+        let two = format!("{one}{}\n", turn("human", "07"));
+        assert_eq!(human_epoch(&two, 2), at("07"));
+        let torn = format!("{one}{{\"type\n{}\n", turn("human", "07"));
+        assert_eq!(human_epoch(&torn, 2), None, "read up to the torn line");
     }
 }

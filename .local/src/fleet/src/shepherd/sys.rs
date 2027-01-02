@@ -251,6 +251,11 @@ pub fn now() -> i64 {
         .unwrap_or_else(fleet_base::clock::now)
 }
 
+/// Whether `secs` is under `min` minutes: a thing that old still holds.
+pub fn within(secs: i64, min: i64) -> bool {
+    secs < min * 60
+}
+
 /// Seconds since the file was last written, `None` when it cannot be read.
 pub fn age_secs(p: &Path) -> Option<i64> {
     let m = std::fs::metadata(p).ok()?.modified().ok()?;
@@ -304,5 +309,12 @@ mod tests {
         assert_eq!(o.out, "a\nb");
         assert_eq!(run_both(cmd(&["/no/such/tool"])).rc, 127);
         assert_eq!(run(cmd(&["sh", "-c", "echo out; echo err >&2"])).out, "out");
+    }
+
+    #[test]
+    fn a_window_is_open_until_its_whole_minutes_have_passed() {
+        assert!(within(299, 5));
+        assert!(!within(300, 5));
+        assert!(!within(0, 0));
     }
 }

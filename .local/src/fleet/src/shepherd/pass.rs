@@ -35,7 +35,7 @@ fn publish(ctx: &Ctx, verdict: &str, detail: &str) {
 /// Whether the human typed into the pass in the last lease window. The pass's own prompt is the
 /// first human-origin entry, so it never counts; tool results carry no origin.
 fn talking(ctx: &Ctx, id: &str) -> bool {
-    due::last_human_epoch(id, 2).is_some_and(|at| sys::now() - at < ctx.lease_min * 60)
+    due::last_human_epoch(id, 2).is_some_and(|at| sys::within(sys::now() - at, ctx.lease_min))
 }
 
 /// A pass a run leaves alone: its id, claude status and age in minutes.
@@ -130,6 +130,15 @@ struct Replaced {
     sd: String,
 }
 
+/// What the log says of a pass replaced at status `st`, "" for one that had ended its turn.
+fn replaced_why(st: &str) -> String {
+    if st == "idle" || st == "gone" {
+        String::new()
+    } else {
+        format!("still {st}, replaced")
+    }
+}
+
 /// What a replaced pass's pane comes to.
 #[derive(Debug, PartialEq)]
 enum Settle {
@@ -159,11 +168,7 @@ fn settle(st: &str, dead: bool, in_session: bool) -> Settle {
 fn replace_pass(ctx: &Ctx, r: &Reader, pass: &stats::Pass) -> Replaced {
     let id = pass.id.as_str();
     let st = r.status(id);
-    let why = if st == "idle" || st == "gone" {
-        String::new()
-    } else {
-        format!("still {st}, replaced")
-    };
+    let why = replaced_why(&st);
     let mut out = Replaced::default();
     if let Some(row) = r.place_row(&ctx.server, id, &pass.pane) {
         match settle(&st, row[4] == "1", row[1] == ctx.session) {
@@ -600,5 +605,12 @@ mod tests {
         assert_eq!(over(), None);
         std::fs::write(&hand, "what they said").unwrap();
         assert_eq!(over(), Some(hand));
+    }
+
+    #[test]
+    fn only_a_pass_replaced_mid_turn_says_so() {
+        assert_eq!(replaced_why("idle"), "");
+        assert_eq!(replaced_why("gone"), "");
+        assert_eq!(replaced_why("busy"), "still busy, replaced");
     }
 }

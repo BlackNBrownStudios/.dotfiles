@@ -103,6 +103,11 @@ fn say_args(words: &[String]) -> Result<(&str, &str, &str), &'static str> {
     Ok((rf, fact, text))
 }
 
+/// A row with no session id or no fact, each `-`: a nudge to it could not be marked as sent.
+fn unmarkable(sid: &str, fact: &str) -> bool {
+    sid == "-" || fact == "-"
+}
+
 pub fn say_op(ctx: &Ctx, words: &[String]) -> i32 {
     let (rf, fact, text) = match say_args(words) {
         Ok(a) => a,
@@ -128,7 +133,7 @@ pub fn say_op(ctx: &Ctx, words: &[String]) -> i32 {
     if fact.is_empty() {
         fact = own;
     }
-    if sid == "-" || fact == "-" {
+    if unmarkable(&sid, &fact) {
         return die(&format!(
             "say: the row {rf} has no session id or fact to mark"
         ));
@@ -292,5 +297,12 @@ mod tests {
             assert_eq!(args(w), Err(USAGE), "{w:?}");
         }
         assert!(args(&["h/%1", "<the nudge>"]).is_err_and(|e| e.contains("write the nudge")));
+    }
+
+    #[test]
+    fn a_row_missing_its_session_or_its_fact_cannot_be_marked() {
+        assert!(!unmarkable("sid", "NEEDS x"));
+        assert!(unmarkable("-", "NEEDS x"));
+        assert!(unmarkable("sid", "-"));
     }
 }
