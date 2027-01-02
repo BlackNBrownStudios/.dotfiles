@@ -78,12 +78,12 @@ digest() { printf 'sha256:%s' "$(printf '%s' "$1" | sha256sum | cut -d' ' -f1)";
 
 @test "a cargo cache save refused on a tag the registry holds is a save" {
   echo binary >"$D/ws/a/notes"
-  export KEY=k RESTORE_KEYS= CACHE_PATHS=a/notes GITHUB_WORKSPACE="$D/ws"
+  export KEY=k RESTORE_KEYS='' CACHE_PATHS=a/notes GITHUB_WORKSPACE="$D/ws"
   # One clock, so both saves write one tag.
   printf '#!/bin/sh\necho 20270102T000000Z\n' >"$D/bin/date"
   chmod +x "$D/bin/date"
   serve
-  for try in first second; do
+  for _ in first second; do
     run "$ACTIONS/cargo-cache/cargo-cache.sh" save
     assert_success
     assert_output --partial 'cargo cache: pushed '
