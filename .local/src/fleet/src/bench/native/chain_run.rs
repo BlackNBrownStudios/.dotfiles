@@ -10,7 +10,7 @@
 use super::conf;
 use super::io::{self, Cache};
 use super::reads;
-use crate::bench::{board, chain_local, lead, pipeline, prio, ready, routes, sources_read};
+use crate::bench::{board, chain_local, dry, lead, pipeline, prio, ready, routes, sources_read};
 use fleet_base::call::strs;
 use fleet_base::call::Call;
 use fleet_base::clock;
@@ -354,14 +354,27 @@ fn ready_inputs(dir: &Path, t: i64) -> ready::Inputs<'_> {
     }
 }
 
-/// The ready_unstarted_h line, keeping the sightings in `chain.ready.tsv` of the bench store under
-/// their lock (CHAIN_LOCK_WAIT_S); nothing, said on stderr, when they cannot be kept.
+/// Whether someone holds dispatch: what it does not start then is on purpose.
+fn dispatch_held() -> bool {
+    super::bottleneck::hold_line("dispatch").is_some()
+}
+
+/// The ready_unstarted_h and dry_room_h lines, keeping the sightings in `chain.ready.tsv` and `chain.dry.tsv` of
+/// the bench store under their locks (CHAIN_LOCK_WAIT_S); a line whose sightings cannot be kept is left out, said on stderr.
 fn ready_count(t: i64) -> String {
     let dir = PathBuf::from(bench_dir());
     let line = conf::get("CHAIN_LOCK_WAIT_S")
         .parse::<u64>()
         .map_err(|_| "CHAIN_LOCK_WAIT_S is no whole number".to_string())
-        .and_then(|wait| ready::chain_line(&ready_inputs(&dir, t), wait));
+        .map(|wait| {
+            let i = ready_inputs(&dir, t);
+            [
+                ready::chain_line(&i, wait),
+                dry::chain_line(&i, dispatch_held(), wait),
+            ]
+            .map(|l| l.unwrap_or_else(|e| failed(&e).1))
+            .concat()
+        });
     line.unwrap_or_else(|e| failed(&e).1)
 }
 
@@ -369,6 +382,12 @@ fn ready_count(t: i64) -> String {
 pub(super) fn ready_reds(t: i64, bound: f64) -> String {
     let dir = PathBuf::from(bench_dir());
     ready::reds(&ready_inputs(&dir, t), bound).unwrap_or_else(|e| failed(&e).1)
+}
+
+/// The RED line of a room dry past `bound` hours at `t`.
+pub(super) fn dry_reds(t: i64, bound: f64) -> String {
+    let dir = PathBuf::from(bench_dir());
+    dry::reds(&ready_inputs(&dir, t), dispatch_held(), bound).unwrap_or_else(|e| failed(&e).1)
 }
 
 /// Request to live for the items the human asked for, finished in the last BENCH_LEAD_DAYS (lead.rs
