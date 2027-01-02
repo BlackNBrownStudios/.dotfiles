@@ -408,7 +408,6 @@ fn session_table(d: &crate::spend_history::DayView, st: &Summary) -> Part {
     Part::table(Table {
         pre: "d",
         id: "costs-day",
-        hint: "",
         view: Some(st.clone()),
         cols: vec![
             col("session", "session", false, 0),
