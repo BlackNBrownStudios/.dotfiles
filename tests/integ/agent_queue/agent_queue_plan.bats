@@ -103,11 +103,13 @@ load 'common'
   # The row carries the phase's whole brief, which is how promote knows it for the plan's phase.
   grep -qF "Phases 4 and 5 of the plan $SANDBOX/my-plan.md: Fourth thing; Fifth thing. Read the plan whole, then do ONLY these phases, on one branch" "$NOTES_FIXTURE/calls.log"
   # Each held row's brief carries a goal: and a check: line, so notes' ready door keeps it on the board, not the Inbox (ar-10634).
-  # The check: line runs straight into --origin plan: no item: line, so the goal and check are the row's whole brief.
-  grep -qxF "goal: Fourth thing. More words; Fifth thing: shares the branch of 4, merged as the plan lays out" "$NOTES_FIXTURE/calls.log"
-  grep -qF "check: the plan's Phases checklist ticks phases 4 and 5 with the PR that landed them, and its checks ran green --origin plan -- Fourth thing." "$NOTES_FIXTURE/calls.log"
-  grep -qxF "goal: Sixth thing, merged as the plan lays out" "$NOTES_FIXTURE/calls.log"
-  grep -qF "check: the plan's Phases checklist ticks phase 6 with the PR that landed it, and its checks ran green --origin plan -- Sixth thing (P6, A plan)" "$NOTES_FIXTURE/calls.log"
+  # The goal and check lead the brief; the phase line runs straight into --origin plan, so the row has no item: line.
+  grep -qF -- "--detail=goal: Fourth thing. More words; Fifth thing: shares the branch of 4, merged as the plan lays out" "$NOTES_FIXTURE/calls.log"
+  grep -qxF "check: the plan's Phases checklist ticks phases 4 and 5 with the PR that landed them, and its checks ran green" "$NOTES_FIXTURE/calls.log"
+  grep -q "^Phases 4 and 5 of the plan .* --origin plan -- Fourth thing\." "$NOTES_FIXTURE/calls.log"
+  grep -qF -- "--detail=goal: Sixth thing, merged as the plan lays out" "$NOTES_FIXTURE/calls.log"
+  grep -qxF "check: the plan's Phases checklist ticks phase 6 with the PR that landed it, and its checks ran green" "$NOTES_FIXTURE/calls.log"
+  grep -q "^Phase 6 of the plan .* --origin plan -- Sixth thing (P6, A plan)" "$NOTES_FIXTURE/calls.log"
   assert_equal "$(asked)" ''
 }
 
@@ -1106,7 +1108,9 @@ EOF
   refute_output --partial "holds phases"
   [ "$("$AQ" show split-p4 --json | jq -r .state)" = queued ]
   # The brief the plan gives phase 2 alone replaces the joined one, its other lines stay, and the P label follows.
-  run grep -F "edit lv-9 --allow-unbriefed --brief=Phase 2 of the plan $P: two. Read the plan whole, then do ONLY this phase" "$NOTES_FIXTURE/calls.log"
+  run grep -F "edit lv-9 --allow-unbriefed --brief=goal: two" "$NOTES_FIXTURE/calls.log"
+  assert_success
+  run grep -F "Phase 2 of the plan $P: two. Read the plan whole, then do ONLY this phase" "$NOTES_FIXTURE/calls.log"
   assert_success
   run grep -Fx "item: split-p2" "$NOTES_FIXTURE/calls.log"
   assert_success

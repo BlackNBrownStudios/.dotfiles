@@ -730,7 +730,10 @@ impl Run<'_> {
 /// and then the brief's line of that key is left out. A taken row's own words, above its mark line, stay as
 /// they are (ar-12351: a rewrite dropped the goal it had before the plan took it).
 pub(super) fn narrowed(d: &Value, p: &str, brief: &str) -> Option<String> {
-    let all = planscan::detail_lines(d);
+    let all: Vec<String> = planscan::detail_lines(d)
+        .iter()
+        .flat_map(|l| l.lines().map(str::to_string))
+        .collect();
     let (own, lines) = planscan::split_taken(&all);
     let hand = |k: &str| {
         lines

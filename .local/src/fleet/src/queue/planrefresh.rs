@@ -39,17 +39,24 @@ fn goal_of(lines: &[String]) -> Option<&str> {
         .find(|l| l.starts_with("goal: ") && plan::goal_check_line(l))
 }
 
-/// The goal an add wrote among a row's `details` and the one its phases' item `it` gives now, when the two
-/// differ: the one comparison of a row with its plan line, which `refresh` rewrites and `where` reports.
-pub(super) fn stale_goal(details: &Value, it: &Row) -> Option<(String, String)> {
+/// The goal an add wrote among a row's `details`, and the one its phases' item `it` gives now.
+fn goals(details: &Value, it: &Row) -> Option<(String, String)> {
     let task = it.task();
     let want = task.lines().find(|l| l.starts_with("goal: "));
     let lines = planscan::detail_lines(details);
-    let was = goal_of(&lines).filter(|g| Some(*g) != want)?;
-    Some((was.to_string(), want.unwrap_or_default().to_string()))
+    Some((
+        goal_of(&lines)?.to_string(),
+        want.unwrap_or_default().to_string(),
+    ))
 }
 
-/// Each open row of `board` whose goal is not the one its phases in `items` give now, briefed again. A row
+/// The two [`goals`] when they differ, which `where` reports. `refresh` compares the whole brief, so it also
+/// repairs a row whose goal has the right words in the wrong place.
+pub(super) fn stale_goal(details: &Value, it: &Row) -> Option<(String, String)> {
+    goals(details, it).filter(|(was, want)| was != want)
+}
+
+/// Each open row of `board` whose generated brief differs in words or ordering, briefed again. A row
 /// in `skip` was briefed by this same add. A row filed under other phase numbers is left to `add --plan`,
 /// which moves its P label with its brief.
 pub(super) fn refresh(
@@ -72,10 +79,13 @@ pub(super) fn refresh(
         ) else {
             continue;
         };
-        let Some((was, want)) = stale_goal(row.at("details"), it) else {
+        let details = row.at("details");
+        let Some((was, want)) = goals(details, it) else {
             continue;
         };
-        let Some(brief) = planhold::narrowed(row.at("details"), &base(planf), &it.task()) else {
+        let Some(brief) = planhold::narrowed(details, &base(planf), &it.task())
+            .filter(|b| *b != planscan::detail_lines(details).join("\n"))
+        else {
             continue;
         };
         let id = &pr.id;
@@ -262,6 +272,39 @@ mod tests {
             n.calls
         );
         assert!(!n.saw("12 functions"), "{:?}", n.calls);
+    }
+
+    #[test]
+    fn an_unchanged_goal_after_instructions_is_moved_before_the_judges_cut() {
+        let s = Scratch::new("planrefresh-order");
+        let (planf, mut board) = world(&s, LONG, LONG, "open");
+        let item = planrun::items(&planf).unwrap().0.remove(0);
+        let old = format!(
+            "{}\n{}",
+            item.text,
+            plan::goal_check(&item.phases, &item.title)
+        );
+        assert!(old.find("goal: ").unwrap() > crate::dispatch_constants::DISPATCH_DETAIL_CHARS);
+        let mut row = board.at("rows").items()[0].clone();
+        row.put(
+            "details",
+            Value::Arr(old.lines().map(|l| Value::Str(l.into())).collect()),
+        );
+        board.put("rows", Value::Arr(vec![row.clone()]));
+        let n = Fake::new(&[("edit", 0, "")]);
+        assert_eq!(pass(&n, &planf, &board, true).changed, 1);
+        assert_eq!(n.count("edit"), 0);
+        assert_eq!(pass(&n, &planf, &board, false).changed, 1);
+        assert!(n.saw(&format!("--brief={}", item.task())), "{:?}", n.calls);
+        for details in [
+            Value::Str(item.task()),
+            Value::Arr(item.task().lines().map(|l| Value::Str(l.into())).collect()),
+        ] {
+            row.put("details", details);
+            board.put("rows", Value::Arr(vec![row.clone()]));
+            assert_eq!(pass(&n, &planf, &board, false), Done::default());
+        }
+        assert_eq!(n.count("edit"), 1);
     }
 
     #[test]
