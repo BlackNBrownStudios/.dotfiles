@@ -233,7 +233,7 @@ for n in sorted(b["name"] for b in tomllib.load(open(sys.argv[1], "rb"))["bin"])
 }
 
 @test "fetch asks the cache for the named fronts and no other (ar-13583)" {
-  local act="$BATS_TEST_TMPDIR/actions" rel="$REPO/.local/src/target/release"
+  local act="$REPO/.github/actions" rel="$REPO/.local/src/target/release"
   mkdir -p "$act/fleet-bin" "$act/cargo-cache" "$rel"
   cp "$SUBJECT" "$act/fleet-bin/"
   printf '#!/bin/sh\nprintf "%%s\\n" "$CACHE_PATHS" >"%s/asked"\necho cache-hit=true >>"$GITHUB_OUTPUT"\n' "$BATS_TEST_TMPDIR" >"$act/cargo-cache/cargo-cache.sh"
@@ -243,6 +243,10 @@ for n in sorted(b["name"] for b in tomllib.load(open(sys.argv[1], "rb"))["bin"])
   run "$act/fleet-bin/fleet-bin.sh" fetch "$REPO" fleet-bench agent-core
   assert_success
   assert_equal "$(cat "$BATS_TEST_TMPDIR/asked")" $'.local/src/target/release/fleet-bench\n.local/src/target/release/agent-core'
+  # A job that cannot name what it runs gets every front, here the crate's one [[bin]], f (fail-before).
+  FLEET_BIN_WHOLE=true run "$act/fleet-bin/fleet-bin.sh" fetch "$REPO" fleet-bench
+  assert_success
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/asked")" .local/src/target/release/f
 }
 
 @test "the notes set has a key, a path and a registry copy of its own (ar-13176)" {

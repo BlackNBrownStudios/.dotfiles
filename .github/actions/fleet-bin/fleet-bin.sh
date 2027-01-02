@@ -12,7 +12,8 @@
 #                                    rev's fronts under even when this checkout edits the inputs
 #   fleet-bin.sh fetch <checkout> <front>...
 #                                    env REGISTRY, PASSWORD: restore the named fronts of the checkout's HEAD,
-#                                    and no other, from the registry and check each one's --version; a
+#                                    and no other, from the registry and check each one's --version
+#                                    (FLEET_BIN_WHOLE=true restores every front and checks the named ones); a
 #                                    main checkout whose HEAD has none yet moves to the newest commit that has them
 #
 # The key hashes the git ids of the inputs, not their bytes, so a blob:none sparse checkout (the
@@ -163,7 +164,7 @@ fetch_fronts() {
   shift
   [ $# -gt 0 ] || { echo "usage: fleet-bin.sh fetch <checkout> <front>..." >&2; exit 2; }
   : "${REGISTRY:?}" "${PASSWORD:?}"
-  WANT=$(printf "$REL/%s\n" "$@")
+  if [ "${FLEET_BIN_WHOLE:-}" = true ]; then WANT=$(front_paths); else WANT=$(printf "$REL/%s\n" "$@"); fi
   k=$(cd "$dir" && fronts_key HEAD)
   short=$(git -C "$dir" rev-parse --short HEAD)
   out=$(mktemp "${RUNNER_TEMP:-/tmp}/fleet-bin.XXXXXX")

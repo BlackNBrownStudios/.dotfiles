@@ -17,6 +17,10 @@ inputs:
   fronts:
     description: the fronts to fetch and check, space separated (fleet-bench, agent-queue, ...); list every one the job runs, no other is there
     required: true
+  whole:
+    description: "true restores every front and checks the named ones, for a job that cannot name what it runs (fail-before's bats tree)"
+    required: false
+    default: "false"
   set:
     description: "fronts, or notes: the notes CLI's debug build, left in .local/src/target/debug (its fronts input is notes)"
     required: false
@@ -42,6 +46,7 @@ runs:
         PASSWORD: ${{ inputs.registry-password }}
         FLEET_BIN_SET: ${{ inputs.set }}
         FLEET_BIN_MERGE_BASE: ${{ inputs.merge-base }}
+        FLEET_BIN_WHOLE: ${{ inputs.whole }}
       run: |
         [ -n "$REGISTRY" ] && [ -n "$PASSWORD" ] || { echo "::error::fleet-bin: registry and registry-password are empty: the caller passes vars.CI_REGISTRY and secrets.CI_REGISTRY_PASSWORD"; exit 1; }
         # shellcheck disable=SC2086  # FRONTS is a list
