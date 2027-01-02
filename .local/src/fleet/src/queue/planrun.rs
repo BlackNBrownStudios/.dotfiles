@@ -1310,7 +1310,7 @@ mod tests {
     }
 
     #[test]
-    fn a_phase_an_earlier_add_filed_counts_and_keeps_its_row() {
+    fn a_phase_an_earlier_add_filed_or_a_pick_left_out_counts_and_files_nothing() {
         let s = fleet_base::test_util::Scratch::new("planrun-rowof");
         with_run(&s, |r| {
             r.rowof.insert("pl-p1".into(), "ar-7".into());
@@ -1323,6 +1323,15 @@ mod tests {
             assert_eq!(r.queue_row(&row, &mut t, "", None), Ok(()));
             assert_eq!((t.n, t.skipped), (1, 0));
             assert_eq!(r.key.get("pl-p1").map(String::as_str), Some("ar-7"));
+            // A phase --pick left out counts too, and is not filed.
+            r.unpicked.insert("pl-p2".into(), String::new());
+            let row = Row {
+                slug: "pl-p2".into(),
+                phases: "2".into(),
+                ..Row::default()
+            };
+            assert_eq!(r.queue_row(&row, &mut t, "", None), Ok(()));
+            assert_eq!((t.n, t.skipped), (2, 0));
             assert!(r.added.is_empty() && r.filed.is_empty());
         });
     }
