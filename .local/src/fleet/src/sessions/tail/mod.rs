@@ -159,7 +159,7 @@ pub trait Reads {
     fn stopped(&self, tx: &str, bucket: &str, red: &str, end: &str) -> Option<String>;
     /// edited_work_blockers: unlanded work in other repos the session edited, "" for none.
     fn edited(&self, cwd: &str, edited: &str, sid: &str) -> String;
-    /// repo_prs: the store's PR list (JSON) of `repo`, "" when it cannot answer.
+    /// ref_prs: the store's PR list (JSON) of `repo`, as an item's ref names it, "" when it cannot answer.
     fn repo_prs(&self, repo: &str) -> String;
     /// watch_wait_text over the row's queue lines.
     fn watch_wait(&self, item_of: &str, text: &str, items: &str) -> String;

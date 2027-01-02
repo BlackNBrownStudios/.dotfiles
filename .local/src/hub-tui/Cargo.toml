@@ -8,17 +8,19 @@ description = "The hub boards as terminal tabs: `hub` (tmux Prefix i, o, O)"
 name = "hub"
 path = "src/main.rs"
 
+[lints]
+workspace = true
+
 [dependencies]
 agent-core = { path = "../agent-core", features = ["day"] }
 hub-core = { path = "../hub-core" }
 # Running a program: fleet_base::status and spawn retry ETXTBSY (the workspace clippy.toml bans the raw call).
 fleet-base = { path = "../fleet-base" }
-jiff = { version = "1.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
-# Default features: on macOS notify compiles its fsevent backend, whose crates only the macos_fsevent feature pulls in.
-notify = "8"
-ratatui = "0.30"
-serde_json = "1"
-unicode-width = "0.2"
+jiff.workspace = true
+notify.workspace = true
+ratatui.workspace = true
+serde_json.workspace = true
+unicode-width.workspace = true
 
 [dev-dependencies]
 # The site list fixture (hub_core::sites::TEST_LIST).

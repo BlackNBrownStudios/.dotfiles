@@ -20,6 +20,7 @@ pub(super) const PRUNE_TO_BYTES: usize = KEEP_DAYS as usize * DAY_BYTES;
 /// Past this size the record is pruned. It is a quarter over the cut, so a prune runs once per that
 /// many bytes of appends, never on each: a rewrite replaces the file, and a `tail -F` reader
 /// (coord-watch) re-reads it whole.
+// limit(size): the record every full reader loads whole; past it old lines go, no work waits
 pub(super) const MAX_BYTES: u64 = (PRUNE_TO_BYTES + PRUNE_TO_BYTES / 4) as u64;
 
 /// Append `ev`. Best effort, like the inbox flag: a record that cannot be written must not
