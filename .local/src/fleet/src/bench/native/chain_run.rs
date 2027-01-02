@@ -358,7 +358,10 @@ fn ready_inputs(dir: &Path, t: i64) -> ready::Inputs<'_> {
 /// line): what does not start then is on purpose.
 fn dispatch_held() -> bool {
     let held = |res: &str| super::bottleneck::hold_line(res).is_some();
-    held("dispatch") || fleet_store::stage_hold::runner_holds().iter().any(|r| held(r))
+    held("dispatch")
+        || fleet_store::stage_hold::runner_holds()
+            .iter()
+            .any(|r| held(r))
 }
 
 /// The ready_unstarted_h and dry_room_h lines, keeping the sightings in `chain.ready.tsv` and `chain.dry.tsv` of
