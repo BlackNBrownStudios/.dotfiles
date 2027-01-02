@@ -386,12 +386,18 @@ fn download(slug: &str, run: &str, artifact: &str, dir: &Path) -> Result<(), Str
             }
         }
     }
+    // gh unpacks its zip into TMPDIR, and a `timeout` kill leaves it there: point TMPDIR at the `.new` dir, which the
+    // next pass removes, so a kill leaves nothing in /tmp (ctl-hel1 filled its /tmp with 29 of them, ar-13492).
+    if let Err(e) = std::fs::create_dir_all(&new) {
+        return Err(format!("run {run}'s build did not download, {new:?}: {e}"));
+    }
     // A stalled download holds the pass lock. measured: 80 s for 157 MB on the workstation, 2026-12-30.
     let mut c = Command::new("timeout");
     c.args([
         "300", "gh", "run", "download", run, "-R", slug, "-n", artifact, "-D",
     ])
-    .arg(&new);
+    .arg(&new)
+    .env("TMPDIR", &new);
     let (rc, _, why) = gh_read(&mut c);
     if rc != 0 {
         let _ = std::fs::remove_dir_all(&new);
