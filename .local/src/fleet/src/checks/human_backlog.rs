@@ -7,7 +7,7 @@
 //! Sentinel watch human-backlog's, which runs this. A red line leads with the biggest asker, the watch's
 //! `fault:`, so each asker that floods the list gets its own fix item: `RED <asker>: ...`.
 //! The asker is the ask's `agent:` (the code that posted it, queue/asktool.rs), else the sessions of its
-//! project. The day starts no earlier than the watch's fix watermark, SENTINEL_SINCE: what a merged fix
+//! project, else, with no session either, its unnamed code: a poster that should name itself. The day starts no earlier than the watch's fix watermark, SENTINEL_SINCE: what a merged fix
 //! answered is not counted again. Exit 0 within both bounds, 1 over one, 2 with `unreadable: ...` when a
 //! count cannot be read.
 
@@ -62,16 +62,24 @@ fn reached_at(a: &Ask) -> Option<i64> {
     // "error" is a judge call that failed, which leaves the ask to the human; any other verdict on a
     // pending ask with no armed answer is one the judge may not give yet.
     let theirs = matches!(a.get("judge"), "human" | "error");
-    let judged = a.get("judged_at");
-    if judged.is_empty() || !(theirs || by == "human" || pending) {
+    if !(theirs || by == "human" || pending) {
         return None;
     }
-    clock::iso_epoch(judged)
+    // With the judge off a question is never judged: it reached the human when it was posted.
+    let judged = a.get("judged_at");
+    clock::iso_epoch(if judged.is_empty() {
+        a.get("created")
+    } else {
+        judged
+    })
 }
 
-/// Who posted the ask. No colon: the watch's `fault:` reads up to the first one.
+/// Who posted the ask; one with no name and no session came from code that left its name out. No colon: the watch's `fault:` reads up to the first one.
 fn asker(a: &Ask) -> String {
     match a.get("agent") {
+        "" if a.get("session").is_empty() && a.get("claude_session").is_empty() => {
+            format!("unnamed code on {}", a.get("project"))
+        }
         "" => format!("sessions on {}", a.get("project")),
         by => by.replace(':', "-"),
     }
@@ -308,14 +316,21 @@ mod tests {
         assert!(!reached(
             "status: cancelled\njudge: human\nclosed_reason: joined A1: the same question"
         ));
-        assert!(reached_at(&Ask::parse("status: pending")).is_none());
+        // Never judged, as with the judge off: counted from its posting, and not once refused there.
+        let unjudged = |f: &str| reached_at(&Ask::parse(&format!("{f}\ncreated: {AT}")));
+        assert_eq!(unjudged("status: pending"), clock::iso_epoch(AT));
+        assert!(unjudged("status: cancelled\nclosed_reason: refused at post: x").is_none());
     }
 
     #[test]
-    fn the_asker_is_the_posting_code_else_the_sessions_of_the_project() {
+    fn the_asker_is_the_posting_code_else_the_sessions_else_unnamed_code() {
         let of = |f: &str| asker(&Ask::parse(f));
         assert_eq!(of("agent: triage\nproject: demo"), "triage");
-        assert_eq!(of("agent: \nproject: demo"), "sessions on demo");
+        assert_eq!(
+            of("agent: \nproject: demo\nsession: s1"),
+            "sessions on demo"
+        );
+        assert_eq!(of("agent: \nproject: demo"), "unnamed code on demo");
         assert_eq!(of("agent: a:b\nproject: demo"), "a-b");
     }
 

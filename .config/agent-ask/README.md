@@ -98,7 +98,7 @@ agent-ask post [opts] "question"          create a pending ask; print its id
   --project P     canonical project (default: resolve from $PWD)
   --profile X     profile section (personal / a job profile)
   --session S     link to a sessions.jsonl session id
-  --agent A       who asked (fleet posters: required)
+  --agent A       who asked (code names itself)
   --task T        link to a Focus task key, tracker ticket or queue item (default: $AGENT_QUEUE_ITEM; ask-resume gives the resume item that item's board row)
   --kind K        question | gate | approval  (gate/approval default options: approve|hold; a gate is judged, an approval is the human's and, from a session, names its capability: key, Ask or act)
   --options a=..|b=..  pipe-separated choices, each with its meaning (required; post refuses a bare a|b)
