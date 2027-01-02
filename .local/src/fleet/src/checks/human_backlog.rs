@@ -49,20 +49,23 @@ fn bounds(args: &[String]) -> Option<Bounds> {
 }
 
 /// When the ask reached the human; None when it did not: post refused it or joined it to another, the
-/// judge or a hold answered it, or the judge's answer is armed and still to run.
+/// judge or a hold answered it, or the judge's answer is armed and still to run. One routed to their
+/// sheet reached them, and the close of its row, which they do, is written as a hold's answer.
 fn reached_at(a: &Ask) -> Option<i64> {
     let closed = a.get("closed_reason");
-    let at_post = closed.starts_with("refused at post") || closed.starts_with("joined ");
+    let joined = closed.starts_with("joined ") || closed.contains(": joined the row of ask ");
+    let at_post = closed.starts_with("refused at post") || joined;
+    let routed = closed.starts_with("routed at ");
     let pending = a.get("status") == "pending";
     let armed = pending && !a.get("assume_at").is_empty();
     let by = a.get("answered_by");
-    if at_post || armed || !matches!(by, "" | "human") {
+    if at_post || armed || !(routed || matches!(by, "" | "human")) {
         return None;
     }
     // "error" is a judge call that failed, which leaves the ask to the human; any other verdict on a
     // pending ask with no armed answer is one the judge may not give yet.
     let theirs = matches!(a.get("judge"), "human" | "error");
-    if !(theirs || by == "human" || pending) {
+    if !(theirs || routed || by == "human" || pending) {
         return None;
     }
     // With the judge off a question is never judged: it reached the human when it was posted.
@@ -315,6 +318,18 @@ mod tests {
         ));
         assert!(!reached(
             "status: cancelled\njudge: human\nclosed_reason: joined A1: the same question"
+        ));
+        // An action on the human's sheet, its row open and then done.
+        let routed = "judge: human\nclosed_reason: routed at post: an action, not a decision";
+        assert!(reached(&format!("status: cancelled\n{routed}")));
+        assert!(reached(&format!(
+            "status: answered\nanswered_by: hold\n{routed}"
+        )));
+        assert!(!reached(&format!(
+            "status: cancelled\n{routed}, already on the demo sheet: joined the row of ask A1"
+        )));
+        assert!(!reached(
+            "status: answered\njudge: human\nanswered_by: hold"
         ));
         // Never judged, as with the judge off: counted from its posting, and not once refused there.
         let unjudged = |f: &str| reached_at(&Ask::parse(&format!("{f}\ncreated: {AT}")));
