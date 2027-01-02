@@ -910,17 +910,6 @@ fn short(s: &str) -> String {
     format!("{}...", cut.trim_end())
 }
 
-/// The tmux target of session `name` in `sessions`, when exactly one window carries it.
-fn target_in(sessions: &[&Value], name: &str) -> Option<String> {
-    let mut m = sessions
-        .iter()
-        .map(|s| str_of(s, "target"))
-        .filter(|t| !t.is_empty() && tmux_name(t) == name);
-    let first = m.next()?;
-    // Two windows of one tmux session: the name alone cannot say which.
-    m.next().is_none().then(|| first.to_string())
-}
-
 /// The session's PR as (label, page): fleet-sessions writes a bare number for the branch's own PR
 /// and `owner/repo#N` for one in another repo. With no session PR, the item's own (`agent-land`'s).
 fn pr_of(live: Option<&Value>, item: &Item) -> Option<(String, Option<String>)> {
@@ -958,13 +947,13 @@ pub fn running(state: &Value, q: &Queue, board: Option<&Feed>) -> Vec<Running> {
     let phases = boards::phases(state);
     q.in_state(State::Running)
         .map(|i| {
-            let target = i
-                .session
-                .as_deref()
-                .and_then(|s| target_in(&sessions, tmux_name(s)));
-            let live = target
-                .as_deref()
-                .and_then(|t| sessions.iter().copied().find(|s| str_of(s, "target") == t));
+            // Of two sessions on one item, one that is not stalled, as `queue::sessions` picks.
+            let on_it = |s: &&Value| crate::queue::worked(s).any(|slug| slug == i.slug);
+            let live = (sessions.iter().copied().filter(on_it))
+                .min_by_key(|s| str_of(s, "bucket") == "STALLED");
+            let target = live
+                .map(|s| str_of(s, "target").to_string())
+                .filter(|t| !t.is_empty());
             let phases = target.as_ref().and_then(|t| phases.get(t).cloned());
             let board_row = i.board_row();
             let epic = board_row
@@ -1275,6 +1264,8 @@ fn read_parts(
 
 #[cfg(test)]
 mod bench_tests;
+#[cfg(test)]
+mod join_tests;
 #[cfg(test)]
 mod parked_tests;
 #[cfg(test)]
