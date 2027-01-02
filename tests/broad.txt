@@ -10,4 +10,7 @@ unit/flow_doc.bats         # agent-web/docs/flow.md cites symbols across hub-cor
 unit/ci_bin_keys.bats      # reads every crate source for the files it embeds; no source names it, so #6703 merged one the notes key misses
 unit/sandbox_isolation.bats # the sandbox clears every name the launchers export: a new one in any of their sources breaks it (5 merge queue runs on 2026-12-30)
 unit/pins.bats             # tests/pins.txt against the tree: a PR that deletes a pinned test or names a pinned path never touches the pins (#8161, #8154, #8226)
-unit/row_grammar_pin.bats  # greps every tracked file for a copy of the row grammar (#8234)
+# measured: the three below, the slowest of four green merge queue runs, 2027-01-02. The unit shards end a minute or more before the rust tests on a small PR.
+unit/row_grammar_pin.bats  # greps every tracked file for a copy of the row grammar (#8234); 8.5 s
+unit/systemd_run_scope.bats # reads every tracked file that calls systemd-run: a --scope call without --expand-environment=no fails here; 0.5 s
+unit/ci_gate.bats          # reads the workflows and, past them, every tracked script (one that reads NOTES_BIN) and bats file; 33 s
