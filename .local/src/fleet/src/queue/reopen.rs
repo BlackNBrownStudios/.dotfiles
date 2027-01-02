@@ -407,16 +407,7 @@ fn reopen_fields(
         "note",
         &reopen_note(&status, &r.unland, &note, &r.why),
     ));
-    let own = field("tags");
-    let kept: Vec<&str> = own
-        .split_whitespace()
-        .filter(|t| !r.dead_tags.iter().any(|d| d == t))
-        .collect();
-    match tag_union(&kept.join(" "), &r.tags) {
-        t if t == own => {}
-        t if t.is_empty() => drops.push("tags"),
-        t => pairs.push(pair("tags", &t)),
-    }
+    set_tags(&field("tags"), r, &mut pairs, &mut drops);
     if !r.priority.is_empty() {
         pairs.push(pair("priority", &r.priority));
     }
@@ -437,6 +428,19 @@ fn tag_union(own: &str, more: &str) -> String {
         }
     }
     tags.join(" ")
+}
+
+/// The `tags:` a reopened item carries: its own but its dead ask gates, and the row's. Dropped when none is left.
+fn set_tags(own: &str, r: &Reopen, pairs: &mut Vec<Pair>, drops: &mut Vec<&'static str>) {
+    let kept: Vec<&str> = own
+        .split_whitespace()
+        .filter(|t| !r.dead_tags.iter().any(|d| d == t))
+        .collect();
+    match tag_union(&kept.join(" "), &r.tags) {
+        t if t == own => {}
+        t if t.is_empty() => drops.push("tags"),
+        t => pairs.push(pair("tags", &t)),
+    }
 }
 
 /// A reopen under the exclusive lock: the checks, one header write and the move. Ok is the item's new path.
@@ -578,7 +582,7 @@ pub(super) fn reopen_promoted(s: &Setting, p: &Promoted) -> Result<Record, i32> 
         // send it back to the row again, each pass (ar-12762), as a dead after: did.
         dead_tags = store::field(&f, "tags")
             .split_whitespace()
-            .filter(|t| ev.ask_tag_dead(t))
+            .filter(|t| super::settleafter::ask_tag_dead(&ev, t))
             .map(String::from)
             .collect();
         (after, dead) = dead_afters(&store::field(&f, "after"), |a| ev.after_status(a));

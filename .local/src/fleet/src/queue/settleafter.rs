@@ -871,12 +871,17 @@ impl Settle<'_> {
     }
 }
 
+/// Whether `tag` is an ask gate that can never release (asks::dead).
+pub(super) fn ask_tag_dead(ev: &Eval, tag: &str) -> bool {
+    super::gatetag::ask_spec(tag).is_some_and(|spec| super::asks::dead(&ev.ask_pending(&spec)))
+}
+
 /// The item's first own hold that can never release, and the PR of a dead review: an ask: tag whose ask is closed
 /// (asks.rs dead), else `after/<id>` for a board row in its after: that was dropped, else `after/<slug>` for a
 /// review in its after: whose PR closed unmerged (ar-11105), with that PR. Empty when it has none.
 fn own_dead(ev: &mut Eval, f: &Path) -> (String, String) {
     let tags = store::field(f, "tags");
-    if let Some(t) = tags.split_whitespace().find(|t| ev.ask_tag_dead(t)) {
+    if let Some(t) = tags.split_whitespace().find(|t| ask_tag_dead(ev, t)) {
         return (t.to_string(), String::new());
     }
     let row = store::field(f, "after")
