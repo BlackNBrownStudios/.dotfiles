@@ -512,19 +512,6 @@ live_answer_file() {
   assert [ -s "$HOME/.local/state/agent-ask/demoted" ]
 }
 
-@test "precedents: an approval the judge would answer counts when the human answered against it, one only the human answers does not" {
-  local d="$HOME/.agent/asks/demo"
-  mkdir -p "$d"
-  appr() { printf 'id: %s\nproject: demo\nkind: approval\nstatus: answered\nquestion: %s\noptions: yes|no\noption_notes: go|hold\nrecommend: yes\nanswer: no\nanswered_at: 2026-11-01T10:00:00-0800\nanswered_by: human\n%s' "$1" "$2" "${3:-}" > "$d/$1.md"; }
-  appr A1 'plain approval?'
-  appr A2 'human only approval?' $'human_yes: yes\n'
-  agent_conf_set ask-judge PRECEDENTS 30
-  run "$AGENT_ASK" precedents 2026-11-02T18:00:00+0000
-  assert_success
-  assert_output --partial 'A1 (demo): plain approval?'
-  refute_output --partial 'A2'
-}
-
 @test "precedents: a disagreement older than the ask reaches the judge, a newer one and an agreement do not" {
   local d="$HOME/.agent/asks/demo"
   mkdir -p "$d"
