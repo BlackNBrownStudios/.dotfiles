@@ -75,14 +75,17 @@ pub fn ensure_local_bin() {
             clippy::disallowed_methods,
             reason = "`which` and every descendant read it; no thread has started yet"
         )]
-        std::env::set_var(
-            "PATH",
-            if path.is_empty() {
-                bin
-            } else {
-                format!("{path}:{bin}")
-            },
-        );
+        // SAFETY: a panel calls this before it starts a thread, so nothing else reads the environment.
+        unsafe {
+            std::env::set_var(
+                "PATH",
+                if path.is_empty() {
+                    bin
+                } else {
+                    format!("{path}:{bin}")
+                },
+            );
+        };
     }
 }
 

@@ -16,7 +16,7 @@ use std::io::Write;
 /// human are never this pass's. A dispatch hold holds it, and each resume takes one from the shared wake budget
 /// (agent-core wake), the rest waiting for a later pass; a failed resume is noted in PR_WAIT_FAILED and not
 /// retried for the same park and event. It runs in each pass and in each kick round (kick_start), which
-/// schedules-sync wakes on a PR's merge, close or red head (dispatch_wake).
+/// schedules-sync wakes on a PR's merge, close or red head (`agent-core dispatch-wake`).
 pub fn unpark_pr_waits(pass: &mut Pass) -> Result<i32, String> {
     let ledgers = parked_by(&pass.parked_dir, "pr");
     if ledgers.is_empty() || verbs::held("dispatch") {

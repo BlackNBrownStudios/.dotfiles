@@ -115,7 +115,7 @@ writer() {
   stage
   run "$CHECK" check --paths --root "$R"
   assert_failure
-  assert_output --partial "2 files spell a ~/.agent path, pinned 1: resolve the store with store_dir"
+  assert_output --partial '2 files spell a ~/.agent path, pinned 1: resolve the store with `agent-core store dir`'
   assert_output --partial "store_dir (.local/lib/agent_store.py)"
   git -C "$R" rm -q --cached .local/bin/new-reader .local/bin/agent-hold
   run "$CHECK" check --paths --root "$R"
@@ -200,6 +200,49 @@ reg() {
   assert_failure 1
   assert_output --partial "FAIL .local/bin/w-direct: writes the store 'holds'"
   assert_output --partial "which does not name it as a writer"
+}
+
+@test "--readers fails a code file that reads an opted-in store outside its owner, and passes it listed with a why (ar-8468)" {
+  # Negative control: the owner's own directory and a store that lists no readers never fail.
+  mkdir -p "$R/.local/src/owner/src/mod" "$R/.local/src/other/src"
+  printf 'fn w() { let _ = store::path("holds"); }\n' >"$R/.local/src/owner/src/mod/mod.rs"
+  reg '.stores.holds.writers = [".local/bin/agent-hold", ".local/src/owner/src/mod/w.rs"] | del(.stores.holds.writer) | .stores.holds.readers = {} | .extra_writers_pinned = 2'
+  printf 'fn w() {}\n' >"$R/.local/src/owner/src/mod/w.rs"
+  printf 'x=$(store_dir plans)\n' >"$R/.local/bin/plans-reader"
+  stage
+  run "$CHECK" check --readers --root "$R"
+  assert_success
+  local spell
+  for spell in 'x=$HOME/.agent/holds' 'x=$(store_dir holds)' 'x=${AGENT_HOLDS_DIR:-none}'; do
+    printf '#!/usr/bin/env bash\n%s\n' "$spell" >"$R/.local/bin/second"
+    stage
+    run "$CHECK" check --readers --root "$R"
+    assert_failure 1
+    assert_line --partial "FAIL .local/bin/second: reads the store 'holds' outside its owner"
+    assert_equal "${#lines[@]}" 1
+  done
+  printf 'fn r() { let d = agent_core::store::env_dir("AGENT_HOLDS_DIR", "holds"); }\n' >"$R/.local/src/other/src/r.rs"
+  rm "$R/.local/bin/second"
+  stage
+  run "$CHECK" check --readers --root "$R"
+  assert_failure 1
+  assert_line --partial "FAIL .local/src/other/src/r.rs: reads the store 'holds'"
+  reg '.stores.holds.readers = {".local/src/other/src/r.rs": "  "}'
+  run "$CHECK" check --readers --root "$R"
+  assert_line "FAIL .local/src/other/src/r.rs: in stores.holds.readers with no why"
+  reg '.stores.holds.readers = {".local/src/other/src/r.rs": "counts the records"}'
+  run "$CHECK" check --readers --root "$R"
+  assert_success
+  # A listed file that stopped reading the store is stale.
+  printf 'fn r() {}\n' >"$R/.local/src/other/src/r.rs"
+  stage
+  run "$CHECK" check --readers --root "$R"
+  assert_failure 1
+  assert_line --partial "FAIL .local/src/other/src/r.rs: in stores.holds.readers, but no code file there reads the store"
+  # It is part of the default check.
+  run "$CHECK" check --root "$R"
+  assert_failure 1
+  assert_output --partial "stores.holds.readers"
 }
 
 @test "--bash fails a stale bash_writers line, and reads a private writer only where the overlay is (ar-8114)" {
@@ -464,7 +507,7 @@ for f in (lambda: store_dir("holds"), lambda: store_under("/h", "holds")):
 }
 
 @test "agent-store.sh loads even when _AGENT_STORE_LIB is inherited with no functions behind it (ar-8600)" {
-  run env _AGENT_STORE_LIB=/elsewhere bash -c ". '$REPO_ROOT/.local/lib/runners-hold.sh' && declare -F store_dir _as_real"
+  run env _AGENT_STORE_LIB=/elsewhere bash -c ". '$LIB' && declare -F store_dir _as_real"
   assert_success
 }
 

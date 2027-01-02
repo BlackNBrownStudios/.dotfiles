@@ -41,9 +41,8 @@ the git branch on every prompt, so a name-based marker never survives.
   `x` clear, `l` list. It is a native one-shot key table, so one key and you
   are back to normal.
 - Status bar shows `*` for important and `+` for pinned.
-- `Prefix+w` is the window chooser with a tag column, then each session's stage and labels
-  (`../fleet/docs/fleet-state.md`, "Labels and stages on screen"); `Prefix+C-w` filters to tagged or
-  labelled windows only.
+- `Prefix+w` (or `Prefix+C-w`) is the window chooser with a tag column, then each session's stage and labels
+  (`../fleet/docs/fleet-state.md`, "Labels and stages on screen").
 - `tmux-tags pick` is an fzf picker over **every** window where you tag the row **under
   the cursor**: `C-i` important, `C-p` pinned, `C-a` agent, `C-x` clear, `Enter`
   jumps. The list reloads in place so the tag column updates as you go.
@@ -105,8 +104,8 @@ Each world owns a socket, so one `tmux kill-server` takes out exactly one world.
 | `tmx recent [--list \| <session>]` | **reopen a session closed in the last 7 days**: pick from the list (or give a name, or `--list` to print it, newest first, with its age); it comes back under the same name on the same server, in the directory it started in. A new shell: what ran in its windows is not restored. Every arrival (`tmx mark`) refreshes one record per session in `~/.local/state/tmx/sessions/`, so it lists sessions you have been in, and its age is the last visit. A session running now, one whose directory is gone, one on a hidden world and one older than 7 days are not listed, and a closed session's record past 7 days is deleted on the next run. A session the world manifest declares comes back as the manifest builds it. A name on two servers takes the newest; `<server>/<session>` picks one |
 | `tmx ensure hub` | build/repair the set without attaching |
 | `tmx goto <world> <session>` | land on ONE named session in another world (what `Prefix+f` uses to route) |
-| `tmx goto <host>@<server>/<session>[:<window>]` | attach to a fleet session on another machine: a `fleet-sessions` or agent-panel row target, over the one ssh path in `.local/lib/fleet-hosts.sh`. Inside tmux this client detaches and the ssh attach takes its terminal, so the worker's tmux never nests in a pane. A host not in the fleet roster is refused before anything dials |
-| `tmx ssh <host>` | **a login shell on a fleet machine**, over the one ssh path in `.local/lib/fleet-hosts.sh`. Prefix+P lists each fleet host as `<host>  (fleet ssh)`; Enter opens a session named after the host on the current world (hub outside tmux), in `$HOME`, whose one window is this login. The session ends with the login; a failed ssh shows its exit code and waits for Enter. A session of that name that is not a fleet ssh (no `@tmx_ssh`) is left alone, with a message |
+| `tmx goto <host>@<server>/<session>[:<window>]` | attach to a fleet session on another machine: a `fleet-sessions` or agent-panel row target, over the one ssh path, `fleet-host-run` (`fleet/src/host_ssh.rs`). Inside tmux this client detaches and the ssh attach takes its terminal, so the worker's tmux never nests in a pane. A host not in the fleet roster is refused before anything dials |
+| `tmx ssh <host>` | **a login shell on a fleet machine**, over the one ssh path, `fleet-host-run` (`fleet/src/host_ssh.rs`). Prefix+P lists each fleet host as `<host>  (fleet ssh)`; Enter opens a session named after the host on the current world (hub outside tmux), in `$HOME`, whose one window is this login. The session ends with the login; a failed ssh shows its exit code and waits for Enter. A session of that name that is not a fleet ssh (no `@tmx_ssh`) is left alone, with a message |
 | `tmx client` | `<server> <client>` of the terminal you typed in last, for `display-popup -c` from outside tmux |
 | `tmx popup <cmd>` | run `<cmd>` in a popup on that terminal and focus it (what the Super+A agents keys use) |
 

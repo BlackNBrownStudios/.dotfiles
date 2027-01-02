@@ -2,6 +2,11 @@
 //! every verb writes one event naming its row's id, an agent row is refused untyped,
 //! size-less and near-duplicate rows, and concurrent writers mint distinct ids under the lock.
 
+#![allow(
+    clippy::unwrap_used,
+    reason = "a failed unwrap in a test helper fails the test that called it"
+)]
+
 use agent_core::scratch::Scratch;
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -43,7 +43,7 @@ impl Cache {
         let read = async move {
             let (home, state, queue) = inputs.await?;
             off(move || {
-                let now = chrono::Utc::now().timestamp();
+                let now = agent_core::now();
                 let n = hub_core::briefing::since_last_night(now, state, queue, home);
                 serde_json::to_string(&hub_core::briefing::NightPage::from(n))
                     .map_err(|e| e.to_string())

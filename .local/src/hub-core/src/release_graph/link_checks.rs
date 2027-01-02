@@ -373,8 +373,8 @@ impl Graph<'_> {
             // A PR landed before the date is history nobody recorded, never a red.
             let history = pr
                 .landed_at()
-                .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
-                .is_some_and(|t| t.timestamp() < since);
+                .and_then(crate::fleet::ts)
+                .is_some_and(|t| t < since);
             if !history && !pr.by_bot() && self.pr_rows(repo, *n).is_empty() {
                 out.push(format!("{p} {}: {repo}#{n} has no board row", t.tag));
             }

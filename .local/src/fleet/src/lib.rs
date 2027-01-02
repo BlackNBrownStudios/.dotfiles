@@ -1,11 +1,19 @@
 //! The fleet tools in Rust. Each tool keeps its old name as a `[[bin]]`.
 // The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
 #![warn(unused_crate_dependencies)]
+#![cfg_attr(
+    test,
+    allow(
+        dead_code_pub_in_binary,
+        reason = "a library's test build is an executable, where a pub item no test calls would be reported"
+    )
+)]
 
 pub mod acct;
 pub mod agent_agy;
 pub mod agent_codex;
 pub mod agent_web;
+pub mod agent_web_record;
 pub mod agentctl;
 pub mod ancestry;
 pub mod ask;
@@ -56,6 +64,8 @@ pub mod judge;
 pub mod judge_eval;
 pub mod kept;
 pub mod kinds;
+pub mod kubeconfig;
+pub(crate) mod lab_feed;
 pub mod land;
 pub mod lane_runs;
 pub mod layout_check;
@@ -67,6 +77,8 @@ pub mod lost_closes;
 pub mod lost_runner;
 pub mod machine;
 pub mod machine_mode_cli;
+pub(crate) mod md_splice;
+pub mod mem0;
 pub mod moved;
 pub mod mqtt;
 pub mod node;
@@ -74,6 +86,7 @@ pub mod outcome_rows;
 pub mod outcomes;
 pub mod pane_guard;
 pub mod panel;
+pub mod phone;
 pub mod planlinks;
 pub mod planphase;
 pub mod planrules;
@@ -135,9 +148,11 @@ pub mod triage_files;
 pub mod usage;
 pub mod version_notes;
 pub mod voice;
+pub mod wake_signal;
 pub mod wave_roll;
 pub mod web_check;
 pub mod wind_down;
+pub mod worker_rows;
 pub mod wt;
 
 /// How long a job's GitHub reads may wait out a rate limit (`GH_APP_WAIT_UNTIL`, .local/bin/gh): a spent budget
@@ -279,7 +294,7 @@ pub(crate) fn which(name: &str) -> Option<std::path::PathBuf> {
         .find(|p| agent_core::paths::executable(p))
 }
 
-extern "C" {
+unsafe extern "C" {
     fn getuid() -> u32;
 }
 

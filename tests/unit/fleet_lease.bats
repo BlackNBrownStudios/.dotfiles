@@ -230,7 +230,7 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   export FLEET_LEASE_NOW=$((T0 + 20))
   run on a renew
   refute_output --partial "stops its singletons"
-  # fleet_host_run's roster has neither sandbox machine, so the pin's own renews fail and say so.
+  # fleet-host-run's roster has neither sandbox machine, so the pin's own renews fail and say so.
   ready b b
   run human b pin b
   assert_success
@@ -734,7 +734,7 @@ EOS
   local singletons f
   singletons=" $(sed -n 's/^const \(TOOLS_\)\{0,1\}TEXTFILES: &str = "\(.*\)";$/\2/p' "$REPO_ROOT/.local/src/fleet/src/lease/mod.rs" | tr '\n' ' ') "
   [ "$singletons" != "  " ] || fail "no TEXTFILES default in fleet-lease"
-  for f in $(grep -ohE 'prom_textfile [a-z_]+\.prom' "$REPO_ROOT"/.local/bin/* | awk '{print $2}' | sort -u); do
+  for f in $(grep -ohE 'tool_publish [a-z_]+\.prom' "$REPO_ROOT"/.local/bin/* | awk '{print $2}' | sort -u); do
     [[ "$singletons" == *" $f "* ]] || fail "$f is not in fleet-lease TEXTFILES or TOOLS_TEXTFILES"
   done
 }

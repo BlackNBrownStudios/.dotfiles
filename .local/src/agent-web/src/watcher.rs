@@ -212,6 +212,24 @@ fn shepherd_log() -> PathBuf {
     boards::shepherd_dir().join("log.md")
 }
 
+/// The segment directories of the fleet's logs (verdicts, operator audit, shepherd), made so the first line reaches an open page.
+fn log_targets(targets: &mut Vec<Target>) -> Result<()> {
+    let flat = RecursiveMode::NonRecursive;
+    // fleet-dispatch's verdicts log is per-host segments in `verdicts.d/` (agent_core::seglog), not
+    // a file of `dispatch/`. Made here, so the first verdict reaches an open page.
+    let verdicts = agent_core::store::dispatch_dir().join("verdicts.d");
+    std::fs::create_dir_all(&verdicts)?;
+    targets.push((verdicts, flat));
+    // The segments of the operator audit log and of the shepherd's log, for Log's Actions section. Made
+    // here, so the first line reaches an open page.
+    let audit = hub_core::audit::segments_dir().map_err(std::io::Error::other)?;
+    targets.push((audit, flat));
+    let segments = Log::at(&shepherd_log())?.dir().to_path_buf();
+    std::fs::create_dir_all(&segments)?;
+    targets.push((segments, flat));
+    Ok(())
+}
+
 /// The schedulers' and boards' state directories, made so the first write reaches an open page.
 fn state_targets(targets: &mut Vec<Target>) -> Result<()> {
     let flat = RecursiveMode::NonRecursive;
@@ -246,13 +264,7 @@ fn state_targets(targets: &mut Vec<Target>) -> Result<()> {
             targets.push((dir, flat));
         }
     }
-    // The segments of the operator audit log and of the shepherd's log, for Log's Actions section. Made
-    // here, so the first line reaches an open page.
-    let audit = hub_core::audit::segments_dir().map_err(std::io::Error::other)?;
-    targets.push((audit, flat));
-    let segments = Log::at(&shepherd_log())?.dir().to_path_buf();
-    std::fs::create_dir_all(&segments)?;
-    targets.push((segments, flat));
+    log_targets(targets)?;
     // fleet-dispatch's state directory, for its Candidates snapshot (replaced by a rename). Made
     // here, as the queue's is, so the first snapshot reaches an open page.
     let dispatch_state = boards::dispatch_state_dir();
@@ -525,6 +537,14 @@ fn is_chain_record(p: &Path) -> bool {
             .is_some_and(|n| n == "notes")
 }
 
+/// The fleet's run log and dispatch's verdicts log (one file, or per-host segments in `verdicts.d/`).
+fn is_fleet_log(parent: &str, name: &str) -> bool {
+    matches!(
+        (parent, name),
+        ("agentctl", "runs.jsonl") | ("dispatch", "verdicts.jsonl")
+    ) || parent == "verdicts.d"
+}
+
 pub(super) fn classify(p: &Path) -> Option<String> {
     if p == agent_core::vocab::fleet_state_file() || boards::watch_log().is_part(p) {
         return Some(r#"{"kind":"watch"}"#.to_string());
@@ -590,9 +610,7 @@ pub(super) fn classify(p: &Path) -> Option<String> {
         return Some(OUTBOX_EVENT.to_string());
     }
     let ext = p.extension()?.to_str()?;
-    if (parent == "agentctl" && name == "runs.jsonl")
-        || (parent == "dispatch" && name == "verdicts.jsonl")
-    {
+    if is_fleet_log(parent, name) {
         return Some(FLEET_EVENT.to_string());
     }
     match ext {

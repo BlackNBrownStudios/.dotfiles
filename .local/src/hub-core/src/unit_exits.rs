@@ -23,7 +23,6 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -84,11 +83,9 @@ impl Line {
     }
 
     /// A record line with its latest time, None for anything else.
-    fn parse(text: &str) -> Option<(DateTime<Utc>, Line)> {
+    fn parse(text: &str) -> Option<(i64, Line)> {
         let line = serde_json::from_str::<Line>(text).ok()?;
-        let at = DateTime::parse_from_rfc3339(line.last.as_deref().unwrap_or(&line.at))
-            .ok()?
-            .with_timezone(&Utc);
+        let at = crate::fleet::ts(line.last.as_deref().unwrap_or(&line.at))?;
         matches!(line.event.as_str(), "start" | "stop").then_some((at, line))
     }
 }
@@ -96,9 +93,9 @@ impl Line {
 /// A record's lines in file order, each with its latest time, and how many were skipped (a line
 /// that is not UTF-8, which is None, or not a record line). Stop lines of one host with one `at` are two
 /// versions of one folded stop a union merge kept: the one with the larger count stands.
-fn read_lines(text: impl Iterator<Item = Option<String>>) -> (Vec<(DateTime<Utc>, Line)>, u64) {
+fn read_lines(text: impl Iterator<Item = Option<String>>) -> (Vec<(i64, Line)>, u64) {
     let mut skipped = 0u64;
-    let mut lines: Vec<(DateTime<Utc>, Line)> = Vec::new();
+    let mut lines: Vec<(i64, Line)> = Vec::new();
     let mut stop_at: HashMap<(Option<String>, String), usize> = HashMap::new();
     for l in text.filter(|l| l.as_deref().is_none_or(|l| !l.trim().is_empty())) {
         let Some((at, line)) = l.as_deref().and_then(Line::parse) else {
@@ -122,15 +119,15 @@ fn read_lines(text: impl Iterator<Item = Option<String>>) -> (Vec<(DateTime<Utc>
 
 /// The counts over a record's lines at `now`. A line that is not a record line is counted in
 /// `skipped_lines`, never dropped unseen.
-fn summarize(text: impl Iterator<Item = Option<String>>, now: DateTime<Utc>) -> Value {
+fn summarize(text: impl Iterator<Item = Option<String>>, now: i64) -> Value {
     let (lines, skipped) = read_lines(text);
     // store-sync merges each host's lines as a union, which keeps one host's lines in the order it
     // wrote them but may interleave hosts, so each host is read in file order, never re-sorted
     // by `at`: a restart's stop and start often share one second.
-    let since = now - chrono::TimeDelta::days(WINDOW_DAYS);
+    let since = now - WINDOW_DAYS * 86_400;
     let (mut stops, mut unplanned, mut unrecorded) = (0u64, 0u64, 0u64);
     let mut before: HashMap<&str, &str> = HashMap::new();
-    let mut last_unrecorded: Option<&(DateTime<Utc>, Line)> = None;
+    let mut last_unrecorded: Option<&(i64, Line)> = None;
     for entry @ (at, l) in &lines {
         let host = l.host.as_deref().unwrap_or("");
         let prev = before.insert(host, l.event.as_str());
@@ -188,7 +185,7 @@ fn oom_kills(cgroup: &Path, root: &Path) -> Option<u64> {
 /// never its path, when the record is there but unreadable), the counts, `last_stop`,
 /// `last_unplanned`, `last_unrecorded`, `oom_kill`.
 pub fn report(exits: &Path, cgroup: &Path, cgroup_root: &Path) -> Value {
-    let now = Utc::now();
+    let now = agent_core::now();
     let mut error = None;
     let opened = File::open(exits);
     let mut body = match &opened {
@@ -213,14 +210,12 @@ mod tests {
     use super::*;
     use std::sync::LazyLock;
 
-    /// One clock read for every test: at() read Utc::now() per call, so a second boundary crossed
+    /// One clock read for every test: at() read the clock per call, so a second boundary crossed
     /// between building the lines and building the want failed the compare by one second.
-    static NOW: LazyLock<chrono::DateTime<Utc>> = LazyLock::new(Utc::now);
+    static NOW: LazyLock<i64> = LazyLock::new(agent_core::now);
 
     fn at(h: i64) -> String {
-        (*NOW - chrono::TimeDelta::hours(h))
-            .format("%Y-%m-%dT%H:%M:%SZ")
-            .to_string()
+        fleet_base::clock::utc_z(*NOW - h * 3600)
     }
 
     #[test]

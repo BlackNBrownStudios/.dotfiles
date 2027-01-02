@@ -21,7 +21,7 @@ use super::{cut, fail, git, Gate};
 /// The private paths read for callers: runner confs (their COMMAND lines), the shell scripts under SCRIPTS and the
 /// systemd units under UNITS (their Exec lines source and run shared-hooks scripts).
 const CONFS: &str = ".config/agentctl/";
-const SCRIPTS: [&str; 3] = [".local/", ".config/", ".claude/"];
+pub(super) const SCRIPTS: [&str; 3] = [".local/", ".config/", ".claude/"];
 const UNITS: &str = ".config/systemd/";
 
 /// The dirs a private file runs a public command from: `.local/bin` by PATH, `.config/shared-hooks`, the sourced

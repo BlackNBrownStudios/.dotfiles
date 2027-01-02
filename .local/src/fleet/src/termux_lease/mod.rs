@@ -1,8 +1,8 @@
-//! termux-lease: see and move the fleet lease from the phone, through a fleet machine. termux-bins builds it for
-//! the phone (`.config/termux-bins/bins`); a fleet host has no use for it, so `.local/bin` links none.
+//! termux-lease: see and move the fleet lease from the phone, through a fleet machine. phone-bins builds it for
+//! the phone (`.config/phone-bins/bins`); a fleet host has no use for it, so `.local/bin` links none.
 //!
 //! The phone has no store, so every answer comes from `fleet-lease` on a fleet machine over ssh: the first host on
-//! the phone's list that answers (one ssh destination a line, `#` comments; termux-bins writes it, since it needs
+//! the phone's list that answers (one ssh destination a line, `#` comments; phone-setup writes it, since it needs
 //! the list before any binary is here). A host ssh cannot reach (exit 255) is skipped. Nothing here decides where
 //! the lease goes: `fleet-lease pin` does, with its own refusals. Usage: `usage.txt`; the phone: docs/phone.md.
 //!
@@ -21,7 +21,7 @@ use std::process::Command;
 const LEASE_USAGE: &str = include_str!("usage.txt");
 /// A host that does not answer in 6 s is skipped, so a sleeping laptop costs seconds. A connection that goes dead
 /// later (the phone changes network, the laptop sleeps) is dropped after two missed keepalives, and ssh exits 255.
-/// termux-bins, the bash that runs before this binary is here, passes the same options.
+/// phone-bins and phone-setup are the other phone tools; only this one sshes, and it passes these options.
 const SSH_OPTS: [&str; 10] = [
     "-o",
     "ConnectTimeout=6",
@@ -46,12 +46,10 @@ const TERMUX_BASH: &str = "/data/data/com.termux/files/usr/bin/bash";
 
 /// The CLI: `status`, `pin` or `install`; anything else prints the usage and exits 2.
 pub fn run(args: &[String]) -> i32 {
-    let stdin = std::io::stdin();
-    let mut input = stdin.lock();
     let mut out = std::io::stdout();
     match args {
         [v] if v == "status" => with_hosts(|h| status(h, &mut out)),
-        [v] if v == "pin" => with_hosts(|h| pin(h, &mut input, &mut out)),
+        [v] if v == "pin" => with_hosts(|h| pin(h, &mut Terminal, &mut out)),
         [v] if v == "install" => install(&mut out),
         _ => {
             eprint!("{LEASE_USAGE}");
@@ -86,7 +84,7 @@ fn with_hosts(verb: impl FnOnce(&[String]) -> i32) -> i32 {
     match hosts(&file) {
         Ok(h) => verb(&h),
         Err(_) => fail(&format!(
-            "no host list at {}: run ~/.dotfiles/.local/bin/termux-bins --hosts",
+            "no host list at {}: run phone-setup and choose the lease shortcuts",
             file.display()
         )),
     }
@@ -155,13 +153,34 @@ fn status(hosts: &[String], out: &mut dyn Write) -> i32 {
 }
 
 /// One answer typed at a prompt, trimmed as bash's `read -r` reads it; None at end of input.
-fn ask(input: &mut dyn BufRead, out: &mut dyn Write, prompt: &str) -> Option<String> {
+pub(crate) fn ask(input: &mut dyn BufRead, out: &mut dyn Write, prompt: &str) -> Option<String> {
     let _ = write!(out, "{prompt}");
     let _ = out.flush();
     let mut line = String::new();
     match input.read_line(&mut line) {
         Ok(0) | Err(_) => None,
         Ok(_) => Some(line.trim().to_string()),
+    }
+}
+
+/// What answers `pin`'s prompts: the terminal, or a test's typed lines.
+trait Answers {
+    /// One typed answer, as `ask` reads it.
+    fn line(&mut self, out: &mut dyn Write, prompt: &str) -> Option<String>;
+    /// A y/N; no answer is no.
+    fn yes(&mut self, question: &str) -> bool;
+}
+
+/// Stdin, locked per prompt: `tty::yes` takes the lock itself, so one held across `pin` would hang it.
+struct Terminal;
+
+impl Answers for Terminal {
+    fn line(&mut self, out: &mut dyn Write, prompt: &str) -> Option<String> {
+        ask(&mut std::io::stdin().lock(), out, prompt)
+    }
+
+    fn yes(&mut self, question: &str) -> bool {
+        fleet_base::tty::yes(question)
     }
 }
 
@@ -174,7 +193,7 @@ fn host_name(s: &str) -> bool {
 
 /// `termux-lease pin`: pick a home from `fleet-lease homes` (or type a host), confirm, and run `fleet-lease pin`
 /// on the host that listed the homes; then the new status. The human's emergency switch (docs/phone.md).
-fn pin(hosts: &[String], input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
+fn pin(hosts: &[String], answers: &mut dyn Answers, out: &mut dyn Write) -> i32 {
     let listed = match reach(hosts, "homes") {
         Ok(r) if r.rc == 0 => r,
         Ok(r) => return fail(&format!("fleet-lease homes failed on {}", r.host)),
@@ -200,12 +219,12 @@ fn pin(hosts: &[String], input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
         let _ = writeln!(out, "  {}) {h}", i + 1);
     }
     let _ = writeln!(out, "  o) another host (type its name)\n  q) quit");
-    let Some(choice) = ask(input, out, "> ") else {
+    let Some(choice) = answers.line(out, "> ") else {
         return 1;
     };
     let to = match choice.as_str() {
         "q" | "Q" | "" => return nothing(out),
-        "o" | "O" => match ask(input, out, "host: ") {
+        "o" | "O" => match answers.line(out, "host: ") {
             Some(t) => t,
             None => return 1,
         },
@@ -218,11 +237,8 @@ fn pin(hosts: &[String], input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
         return fail(&format!("not a host name: {to}"));
     }
     let via = &listed.host;
-    let prompt = format!("Pin the fleet lease to {to} (run on {via})? [y/N] ");
-    match ask(input, out, &prompt).as_deref() {
-        None => return 1,
-        Some("y" | "Y" | "yes") => {}
-        Some(_) => return nothing(out),
+    if !answers.yes(&format!("Pin the fleet lease to {to} (run on {via})?")) {
+        return nothing(out);
     }
     let (rc, said, err) = remote(via, &format!("pin {to}"));
     let _ = write!(out, "{said}");
@@ -239,7 +255,7 @@ fn nothing(out: &mut dyn Write) -> i32 {
 }
 
 /// `termux-lease install`: the Termux:Widget shortcuts lease-status and lease-pin, each running this binary, so
-/// a `termux-bins` fetch updates what they do; then the hosts they will ask.
+/// a `phone-bins` fetch updates what they do; then the hosts they will ask.
 fn install(out: &mut dyn Write) -> i32 {
     let exe = match fleet_base::checkout::own_exe() {
         Ok(p) => p,

@@ -9,9 +9,8 @@
 //!
 //! Served behind the home cluster ingress (home-config `apps/agents`),
 //! which only proxies; Sign in with Forgejo (see `auth`) is the real gate.
-// The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
-// and on a pub item only tests call (a bin exports nothing, so pub hides no caller).
-#![warn(unused_crate_dependencies, dead_code_pub_in_binary)]
+// The dead-code gate rustc can run: tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
+#![warn(unused_crate_dependencies)]
 
 mod agent_lanes;
 mod alerts;
@@ -31,6 +30,7 @@ mod departments;
 mod dispatch_now;
 use departments::get_project as project_departments;
 mod epics;
+mod factory;
 mod feed;
 mod fleet;
 mod flow_lanes;
@@ -254,7 +254,10 @@ fn main() -> Result<()> {
             clippy::disallowed_methods,
             reason = "its children and libraries read it too; no thread has started yet"
         )]
-        std::env::remove_var(v);
+        // SAFETY: main has started no thread yet, so nothing else reads the environment.
+        unsafe {
+            std::env::remove_var(v)
+        };
     }
     heap::runtime()?.block_on(serve())
 }

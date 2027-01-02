@@ -62,11 +62,11 @@ The rules:
    change that deletes no bash is no port and is not measured. Rust code lines a `port` tool's crate dir loses offset
    the Rust added, so code moved out of one reads as moved, not as new (planphase.rs, out of queue/, P238c). Why: the parked ports repeated helpers and kept bash, and
    rule 3 did not see them (plan how-is-our-bash-misty-quasar, 2026-12-29).
-6. oversize: OVERSIZE, the paths of the bash files over 40 code lines that are not bootstrap, may not name a path it
-   does not name at REV, and a listed file changed since REV may not have more code lines (oversize_lines: no blank or
-   comment line, tests/integ/tree_scans.bats's count) than it has at REV, whatever the title; no list at REV skips the
-   rule and says so. Why: tree_scans.bats lets a listed file be any length, so a path added or a listed file grown
-   would let bash grow; the list only shrinks (ar-11685). The counts are read from git here, never pinned in the
+6. allowed: ALLOWED, the paths of the agent-system bash files allowed to exist, may not name a path it does not name
+   at REV, and a listed file changed since REV may not have more code lines (allowed_lines: no blank or comment line)
+   than it has at REV, whatever the title; no list at REV skips the rule and says so. Why: tree_scans.bats lets a
+   listed file be any length, so a path added or a listed file grown would let bash grow; the list only shrinks
+   (ar-11685, ar-12984). A listed path with no file at REV allows no new file there: a port may leave its line. The counts are read from git here, never pinned in the
    list: a pinned count a PR on main lowered failed every queued PR that grew the file within the old one (ar-12511).
 
 --bash-left REV prints the port's one progress figure, which no rule gates: `bash_left=` the code lines (code_line) of
@@ -103,16 +103,17 @@ TOOLS = ("agent-queue", "agent-land", "fleet-dispatch", "fleet-sessions", "fleet
          "day-log")
 # A shell -c script that sources the lib it is handed: `. "$1"`, `. \"$1\"`, `. "$0"`.
 SOURCES = re.compile(r'\.\s+\\?"\$[0-9]\\?"')
-# A bash file named in a string literal: a lib or script Rust runs (`sys::shared("lib/mem0.sh", ..)`,
+# A bash file named in a string literal: a lib or script Rust runs (`sys::shared("bin/x.sh", ..)`,
 # `libs.join("tmux-pane.sh")`). Every call names its file somewhere, so a new lib crossed is a new
 # literal; a new call through an existing helper (pane_run, sys::ok) is not counted, and the helper
 # retires with its lib.
 LIB_LITERAL = re.compile(r'([\w./-]+\.sh)"')
-# A bash call into a Rust store op: the tool run with `store`, or a wrapper that does.
+# A bash call into a Rust store op: the tool run with `store`, or a wrapper that does. agent-core's
+# `store dir` and `store root` only name a path, so they are none.
 STORE_WRAPPERS = ("aq_store", "acct_store", "_watch_store", "dispatch_store")
 STORE_CALL = re.compile(
     r"(?:\b(?:agent-queue|fleet-bench|fleet-sessions|claude-acct|agent-ask|fleet-shepherd|agent-land|fleet-dispatch)"
-    r'|"\$[A-Za-z_]+(?:/[a-z-]+)?")"?\s+store\s'
+    r'|"\$[A-Za-z_]+(?:/[a-z-]+)?")"?\s+store\s(?!\s*(?:dir|root)\b)'
     r"|(?<![\w-])(?:" + "|".join(STORE_WRAPPERS) + r")(?![\w-])"
 )
 LOCAL_WRAPPER = re.compile(r"^\s*([A-Za-z_][\w-]*)\(\)\s*\{(.*)$", re.M)
@@ -120,7 +121,7 @@ STORE_SCOPE = (".local/src/", ".local/lib/", ".local/bin/")
 # A symlink (.local/bin/<tool> -> ../src/<tool>/<tool>) is counted at its target, not twice.
 FIX_TITLE = re.compile(r"^fix(?:\([^)]*\))?!?:")
 RATIO_CONF = ".config/port-ratchet/ratio.conf"
-OVERSIZE = "tests/bash-oversize.baseline"
+ALLOWED = "tests/bash-allowed.list"
 CASE = re.compile(r"^@test ", re.M)
 # The suite name of each tool; agentctl-session-outcomes keeps its own under session_outcomes.
 SUITES = {t.removeprefix("agentctl-").replace("-", "_"): t for t in TOOLS}
@@ -400,8 +401,11 @@ def ratio_findings(root, base, files, now_c, then_c):
 
 def moved_controls(d, put, against, commit):
     """self_test's controls on a bridge that moves: a renamed crate file, and a sourcing script that
-    names its lib in place, which passes where one beside it or in another file fails."""
+    names its lib in place, which passes where one beside it or in another file fails; and on a store
+    verb that only names a path, which is no store op."""
     checks = []
+    put(".local/bin/p", '#!/usr/bin/env bash\nd="$(agent-core store dir x)"; r="$(agent-core store root)"\n')
+    checks.append(("a store verb that only names a path passes", against() == 0))
     put(".local/src/fleet/src/v.rs", 'fn h() {\n    c.arg(lib("y.sh"));\n}\n')
     commit("split")
     ratchet_git(d, "mv", ".local/src/fleet/src/v.rs", ".local/src/fleet/src/w.rs")
@@ -536,9 +540,9 @@ def self_test():
     lines it cut, never a bridge or a call outside its tree. Rule 3: Rust over the floor with no bash
     deleted fails where the same Rust with bash deleted, Rust under the floor, test code and a lowered
     ratio pass; over the bar, a change porting over it fails though the ratio falls; a change writing a
-    bad conf line fails, and a bad or missing conf at the base skips. Rule 6: a path added to the oversize
-    list or a listed file with more code lines than at the base fails, a dropped path, a cut file, a grown
-    file the list does not name and a deleted listed file pass, and no list at the base skips."""
+    bad conf line fails, and a bad or missing conf at the base skips. Rule 6: a path added to the allowed
+    list, a listed file grown since the base or a new file at a listed path the base lacks fails; a dropped
+    path, a cut file, an unlisted grown file and a deleted listed file pass; no list at the base skips."""
     import shutil
     import tempfile
     me = os.path.abspath(__file__)
@@ -669,7 +673,7 @@ def self_test():
         commit("bad conf")
         rc, out = run("--base", "HEAD")
         checks.append(("a bad ratio conf at the base skips rule 3, saying so", rc == 0 and "the ratio rule skipped" in out))
-        oversize_cases(d, put, run, against, commit, checks)
+        allowed_cases(d, put, run, against, commit, checks)
         bash_left_cases(put, run, commit, checks)
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -679,53 +683,57 @@ def self_test():
     return 1 if bad else 0
 
 
-def oversize_paths(text):
-    """OVERSIZE's paths, one a line, comments left out."""
+def allowed_paths(text):
+    """ALLOWED's paths, one a line, comments left out."""
     return {ln.split()[0] for ln in (text or "").splitlines() if ln.strip() and not ln.startswith("#")}
 
 
-def oversize_lines(text):
-    """A bash file's code lines as tree_scans.bats counts them: not blank, not a comment."""
+def allowed_lines(text):
+    """A bash file's code lines: not blank, not a comment."""
     return sum(1 for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#"))
 
 
-def oversize_finding(root, base, changed):
+def allowed_finding(root, base, changed):
     """(findings, skip note or None) for rule 6."""
-    was = read_at(root, OVERSIZE, base)
+    was = read_at(root, ALLOWED, base)
     if was is None:
-        return [], f"no {OVERSIZE} at {base}, the oversize rule skipped"
-    now = oversize_paths(read_at(root, OVERSIZE))
+        return [], f"no {ALLOWED} at {base}, the allowed rule skipped"
+    now = allowed_paths(read_at(root, ALLOWED))
     out = []
-    added = sorted(now - oversize_paths(was))
+    added = sorted(now - allowed_paths(was))
     if added:
-        out.append(f"oversize: {OVERSIZE} gains {', '.join(added)}. The list only shrinks: "
-                   "write the file in Rust, cut it to 40 code lines, or mark it bootstrap")
+        out.append(f"allowed: {ALLOWED} gains {', '.join(added)}. The list only shrinks: "
+                   "write the file in Rust")
     for p in sorted((now & changed) - set(added)):
         head, then = read_at(root, p), read_at(root, p, base)
-        if head is None or then is None:
+        if head is None:
             continue
-        n, b = oversize_lines(head), oversize_lines(then)
+        if then is None:
+            out.append(f"allowed: {p} is new, at a path {ALLOWED} still names from a deleted file. "
+                       "Write it in Rust; the freed path allows no new bash")
+            continue
+        n, b = allowed_lines(head), allowed_lines(then)
         if n > b:
-            out.append(f"oversize: {p} has {n} code lines, {b} at {base}. A file {OVERSIZE} lists only shrinks: "
+            out.append(f"allowed: {p} has {n} code lines, {b} at {base}. A file {ALLOWED} lists only shrinks: "
                        "write the change in Rust, or cut as many lines as it adds")
     return out, None
 
 
-def oversize_cases(d, put, run, against, commit, checks):
+def allowed_cases(d, put, run, against, commit, checks):
     """self_test's cases for rule 6."""
     rc, out = run("--base", "HEAD")
-    checks.append(("no oversize list at the base skips rule 6, saying so", rc == 0 and "the oversize rule skipped" in out))
+    checks.append(("no allowed list at the base skips rule 6, saying so", rc == 0 and "the allowed rule skipped" in out))
     def sh(n, extra=""):
         return "#!/usr/bin/env bash\n# a comment\n\n" + "".join(f"x={i}\n" for i in range(n)) + extra
     put(".local/bin/a", sh(50))
     put(".local/bin/b", sh(60))
     put(".local/bin/u", sh(45))
-    put(OVERSIZE, "# long files\n.local/bin/a\n.local/bin/b\n")
+    put(ALLOWED, "# long files\n.local/bin/a\n.local/bin/b\n")
     commit("list")
-    put(OVERSIZE, "# long files\n.local/bin/a\n.local/bin/b\n.local/bin/c\n")
+    put(ALLOWED, "# long files\n.local/bin/a\n.local/bin/b\n.local/bin/c\n")
     rc, out = run("--base", "HEAD", "--title", "fix: x")
-    checks.append(("a path added to the oversize list fails, a fix too", rc == 1 and "gains .local/bin/c" in out))
-    put(OVERSIZE, "# long files\n.local/bin/a\n.local/bin/b\n")
+    checks.append(("a path added to the allowed list fails, a fix too", rc == 1 and "gains .local/bin/c" in out))
+    put(ALLOWED, "# long files\n.local/bin/a\n.local/bin/b\n")
     put(".local/bin/a", sh(51))
     rc, out = run("--base", "HEAD", "--title", "fix: x")
     checks.append(("a listed file with a code line more than at the base fails, a fix too",
@@ -735,11 +743,18 @@ def oversize_cases(d, put, run, against, commit, checks):
     checks.append(("comments and blanks added to a listed file, or a grown file the list does not name, pass", against() == 0))
     put(".local/bin/a", sh(49))
     os.remove(os.path.join(d, ".local/bin/b"))
-    put(OVERSIZE, "# long files, fewer\n.local/bin/a\n.local/bin/b\n")
+    put(ALLOWED, "# long files, fewer\n.local/bin/a\n.local/bin/b\n")
     checks.append(("a cut listed file and a deleted one whose line stays pass", against() == 0))
     put(".local/bin/b", sh(60))
-    put(OVERSIZE, "# long files, fewer\n.local/bin/b\n")
+    put(ALLOWED, "# long files, fewer\n.local/bin/b\n")
     checks.append(("a dropped path passes", against() == 0))
+    os.remove(os.path.join(d, ".local/bin/b"))
+    commit("b deleted, its line kept")
+    put(".local/bin/b", sh(5))
+    rc, out = run("--base", "HEAD", "--title", "fix: x")
+    checks.append(("a new file at a listed path whose file the base deleted fails, a fix too",
+                   rc == 1 and ".local/bin/b is new, at a path" in out))
+    os.remove(os.path.join(d, ".local/bin/b"))
 
 
 def bash_left_cases(put, run, commit, checks):
@@ -868,7 +883,7 @@ def main():
     out += found
     if skipped:
         print(f"port-ratchet: {skipped}")
-    found, skipped = oversize_finding(root, a.base, changed)
+    found, skipped = allowed_finding(root, a.base, changed)
     out += found
     if skipped:
         print(f"port-ratchet: {skipped}")

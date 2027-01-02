@@ -26,7 +26,6 @@ key arm_key
 key artifact
 key artifacts
 key as_of
-key ask # the id of an ask that holds an idle epic (epics.rs IdleAsk)
 key ask_id
 key assignee
 key assignee_href
@@ -40,7 +39,6 @@ key bar_label # a chart bar's axis word, a day or a month (spend_history.rs)
 key base
 key before_version
 key board # a queue item's board, a work class rule's match (spend_work.rs)
-key blocked_by # the steps holding an epic (ids and states), read for `ask <id>`, never shown (epics.rs)
 key body_md
 key branch
 key brief_path
@@ -237,6 +235,7 @@ key open_key
 key opened
 key order
 key origin
+key outputs # a factory stage's output names, `pr`, `verdict` (factory.rs)
 key outcome # a pass outcome word, WORKED, NOOP, BLOCKED, FAILED (pass_health.rs)
 key oversees
 key owner
@@ -412,7 +411,7 @@ key upstream
 key url
 key urls
 key utm
-key value # a table cell as printed, its full words in the cell's tip when cut (view.rs)
+key value # a factory setting as its file writes it, JSON text (factory.rs); a table cell as printed, its full words in the cell's tip when cut (view.rs)
 key value_str # a setting value as the store holds it, as text, the editor start value (settings_page.rs)
 key values
 key verb

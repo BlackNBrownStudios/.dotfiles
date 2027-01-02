@@ -1,7 +1,7 @@
-//! The one native `fm_set` (frontmatter.sh): its rules in one locked rewrite. A key's first line is
+//! The one writer of a `key: value` header, in one locked rewrite. A key's first line is
 //! replaced in place and its later repeats dropped, a key the file lacks is added, every other line is
 //! kept, and the file is replaced by a temp file renamed over it, so a reader sees the old file or the
-//! new one. An ask is flat (`FM_FLAT=1`): a `---` line ends nothing and a new key goes at the end. A
+//! new one. An ask is flat: a `---` line ends nothing and a new key goes at the end. A
 //! queue item has a header ([`write_header`]): its first `---` ends it, a new key goes just above that
 //! line, and `header_del`'s drop (core.sh) runs in the same rewrite. This file is the asks store's one
 //! native writer (stores.json): ask/state.rs and drop.rs write through its lock, its rewrite and its marker
@@ -14,12 +14,6 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-/// The exclusive lock on `<dir>/.lock` that `fm_set` (frontmatter.sh) takes too, held until the
-/// returned file drops. Blocks until it is free, as `flock 9` did.
-fn lock_dir(dir: &Path) -> io::Result<File> {
-    agent_core::files::flock(&dir.join(".lock"))
-}
-
 /// Run `f` holding the lock of `file`'s project (`.lock` beside it), so a check and the write it
 /// decides are one step. `held`: the caller already holds it (a second flock would wait on itself).
 pub fn locked<T>(file: &Path, held: bool, f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
@@ -27,7 +21,11 @@ pub fn locked<T>(file: &Path, held: bool, f: impl FnOnce() -> io::Result<T>) -> 
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let _lock = if held { None } else { Some(lock_dir(dir)?) };
+    let _lock = if held {
+        None
+    } else {
+        Some(agent_core::files::flock(&dir.join(".lock"))?)
+    };
     f()
 }
 
@@ -253,6 +251,23 @@ mod tests {
         assert!(refused(&p(&[("a", "1\n2")]))
             .unwrap()
             .contains("span lines"));
+    }
+
+    #[test]
+    fn writers_of_different_keys_all_land_under_the_lock() {
+        let s = Scratch::new("ask-set-many");
+        let f = s.0.join("A1.md");
+        fs::write(&f, "id: A1\n").unwrap();
+        std::thread::scope(|t| {
+            for i in 0..16 {
+                let f = &f;
+                t.spawn(move || set_fields(f, &p(&[(&format!("k{i}"), "v")]), false).unwrap());
+            }
+        });
+        let text = fs::read_to_string(&f).unwrap();
+        for i in 0..16 {
+            assert!(text.contains(&format!("k{i}: v\n")), "k{i} lost: {text}");
+        }
     }
 
     #[test]

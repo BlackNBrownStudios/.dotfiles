@@ -15,7 +15,7 @@ setup() {
   printf '#!/usr/bin/env bash\necho "agent-ask $*" >> "$CALLS"\ncase "$1" in post) [ -z "${STUB_ASK_FAIL:-}" ] || exit 2; echo ASK1 ;; answer-names) printf "%%s\\n" "${STUB_ANSWER:-}" ;; show) printf "answered_by: %%s\\n" "${STUB_BY:-human}" ;; esac\n' > "$BATS_TEST_TMPDIR/bin/agent-ask"
   chmod +x "$BATS_TEST_TMPDIR/bin/agent-ask"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
-  # mem0.sh prefers an exported key and Access pair over sops; the mem0 cases stub sops
+  # mem0 prefers an exported key and Access pair over sops; the mem0 cases stub sops
   unset MEM0_API_KEY CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET
   AP="$BATS_TEST_DIRNAME/../../.local/bin/agent-propose"
 }
@@ -239,7 +239,6 @@ STUB
 # mem0: sops and curl stubbed. The curl stub keeps its stdin (the -K config) and its argv apart, so a
 # test can tell where the key went.
 mem0_stubs() {
-  export AGENT_PROPOSE_MEM0_LIB="$BATS_TEST_DIRNAME/../../.local/lib/mem0.sh"
   export MEM0_ENV="$BATS_TEST_TMPDIR/mem0.env"
   printf 'MEM0_BASE_URL=https://mem0.test\nMEM0_USER_ID=me\nMEM0_SECRET=%s/secret.yaml\n' "$BATS_TEST_TMPDIR" > "$MEM0_ENV"
   printf '#!/usr/bin/env bash\necho "sops $*" >> "$CALLS"\necho "MEM0_API_KEY: \\"m0sk_sekrit\\""\n' > "$BATS_TEST_TMPDIR/bin/sops"

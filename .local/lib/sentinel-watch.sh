@@ -38,9 +38,7 @@ _watch_store() {
 # one machine against a renewal on another stops the store's merge). watch-companion-loop writes them
 # and reads SENTINEL_QUARANTINE the same way.
 # watch_quarantine_dir -> that directory.
-# shellcheck source=agent-store.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
-watch_quarantine_dir() { local d; d="${SENTINEL_QUARANTINE:-$(store_dir quarantine)}" || return 2; printf '%s' "$d"; }
+watch_quarantine_dir() { local d; d="${SENTINEL_QUARANTINE:-$("$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/agent-core" store dir quarantine)}" || return 2; printf '%s' "$d"; }
 
 # watch_uncovered <state dir> <name> -> each red line of the watch's evidence (<state dir>/<name>.out,
 # this machine's probe output: each RED line, else a vendor-check's worst rows, else its last line)
