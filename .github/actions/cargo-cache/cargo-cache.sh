@@ -220,6 +220,7 @@ add_layer() {
   total=$((total + size))
   twice upload "$tmp/layer.tgz" "$digest" || return 1
   rm -f "$tmp/retried"
+  # bounded: the byte count of one file
   jq -n --arg d "$digest" --argjson s "$size" --arg t "$title" '
     {mediaType: "application/vnd.oci.image.layer.v1.tar+gzip", digest: $d, size: $s}
     + if $t == "" then {} else {annotations: {"org.opencontainers.image.title": $t}} end' >>"$tmp/layers"
