@@ -128,7 +128,7 @@ pub(crate) fn slug_of(line: &str) -> Option<String> {
 }
 
 /// The row's bare priority word, from its tag.
-fn priority_of(line: &str) -> Option<&'static str> {
+pub(crate) fn priority_of(line: &str) -> Option<&'static str> {
     md::task_priority(line).map(|t| t.trim_start_matches('#'))
 }
 

@@ -10,7 +10,7 @@ A world is a tmux server on its own socket. The `.conf` files here are the only 
 | Any other repo nothing claims | hub | `@repos` in `hub.conf` |
 | The shepherd's pass | hub | window `hub:shepherd`, owned by `fleet-shepherd run`, not declared in `hub.conf`: each pass replaces the last in that pane, so a run makes no window there; it closes any other pane a pass ran in and renames any other `shepherd` window, so there is never a second one |
 | Game checkouts, unity-core-playground first | hub | named in `hub.conf`, or the bare `@repos` |
-| Every worktree session, `<repo>-agent-N`: Prefix+F, `wt new`, `wt pick`, and `fleet-dispatch` | lab | `@agents` in `lab.conf`; only main checkouts sit in hub (2026-11-12, the human: "all agent sessions go to lab, just main dirs go to hub") |
+| Every worktree session, `<repo>-agent-N`: Prefix+F, `wt new`, bare `wt`, and `fleet-dispatch` | lab | `@agents` in `lab.conf`; only main checkouts sit in hub (2026-11-12, the human: "all agent sessions go to lab, just main dirs go to hub") |
 
 Lab declares no repo and has no landing page, so `tmx root lab` resumes the worktree session you were last in.
 
@@ -38,7 +38,7 @@ The line format is at the top of `hub.conf`. A world listed in `hidden` on this 
 | Opener | How it routes |
 |---|---|
 | Prefix+f, `sessionizer.sh <dir>` | `tmux-world route` |
-| Prefix+F, `wt new`, `wt pick` | `@agents` (lab), inside tmux or out; a session already live on another server stays there; `--server` overrides |
+| Prefix+F, `wt new`, bare `wt` | `@agents` (lab), inside tmux or out; a session already live on another server stays there; `--server` overrides |
 | `tmx ensure <world> <session>`, `tmx goto <world> <session>` | the world that declares the session, whichever was named |
 | `fleet-dispatch start` | `@agents` (lab); `--server` is for `--resume` only, to put a session back where it was |
 | `/to-lab`, typed in a session you opened | hands its work to dispatch, which starts a fresh session on `@agents` (lab); the chat stays behind and its window closes |
@@ -56,6 +56,6 @@ An item's `session:` is always `<server>:<session>`. `kblab item drop` and the d
 | `fleet-dispatch: start: no world declares @agents` | the `@agents` world is in `hidden`, or the line is gone | put it back or unhide that world; dispatch will not guess |
 | `tmux-world: command not found` after a pull | the link in `~/.local/bin` is per file | `dotfiles-deploy --apply` |
 | A work repo opens on hub | the catch-all took it | add `@repos <dir>` to the work world's manifest |
-| A `shepherd` server or session still up | left from when passes had their own world (2026-11-04 to 2026-11-05) | `tmux -L shepherd kill-server` and `tmux -L hub kill-session -t =shepherd` once no pass there is talking to you; nothing reads them, and Prefix o goes to `hub:shepherd` |
+| A `shepherd` server or session still up | left from when passes had their own world (2026-11-04 to 2026-11-05) | `tmux -L shepherd kill-server` and `tmux -L hub kill-session -t =shepherd` once no pass there is talking to you; nothing reads them |
 | A playground or platform main-checkout session still up on lab after the 2026-11-11 world split | those repos are declared on hub now, so `tmx ensure` or Prefix+f makes a second one there | close the lab one (`tmux -L lab kill-session -t =<name>`) once nothing in it is live |
-| A `<repo>-agent-N` you started by hand still on hub | started between 2026-11-11 and 2026-11-12, when hand-started worktrees followed their repo | finish it there and `wt done`; reach it with `wt pick`, which keeps a live session where it is. Prefix+f or an ask reopen would make a second session for it on lab |
+| A `<repo>-agent-N` you started by hand still on hub | started between 2026-11-11 and 2026-11-12, when hand-started worktrees followed their repo | finish it there and `wt done`; reach it with bare `wt`, which keeps a live session where it is. Prefix+f or an ask reopen would make a second session for it on lab |

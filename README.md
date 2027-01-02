@@ -32,6 +32,7 @@ Tracked in `.gitmodules`:
 |---|---|---|
 | [android-suite](https://github.com/Kblack0610/android-suite) | `.local/src/android-suite/` | Android device provisioning and debloating |
 | [gungan-speak](https://github.com/Kblack0610/gungan-speak) | `.local/src/gungan/` | Gungan voice / TTS helpers |
+| [muxpoon](https://github.com/Kblack0610/muxpoon) | `.local/src/muxpoon/` | tmux plugin: pinned windows, jumped to by key |
 
 (`.claude/` and `.local/src/tmux/` are plain directories, not submodules.)
 
@@ -57,7 +58,7 @@ For a full machine bootstrap (packages, dotfiles, AI configs, hooks), use the in
 ~/.dotfiles/.local/src/installation_scripts/linux/install_arch.sh
 ~/.dotfiles/.local/src/installation_scripts/linux/install_debian.sh
 ~/.dotfiles/.local/src/installation_scripts/linux/install_wsl.sh
-~/.dotfiles/.local/src/installation_scripts/mac/install.sh
+~/.dotfiles/.local/src/installation_scripts/mac/install_mac.sh
 ```
 
 The package catalog is in `installation_scripts/packages.conf`; OS-specific scripts source `base_functions.sh`. See `installation_scripts/README.md`.
@@ -111,7 +112,7 @@ This dir is loaded by Claude Code as the project's harness layer:
 
 - **`.claude/CLAUDE.md`** — workflow rules (plan-first, verification, lessons loop, memory routing).
 - **`.claude/agents/`** - subagents, each with an explicit tool ceiling: the generic specialists here (`deep-research-agent`, `technical-writer`, `quality-engineer`, `root-cause-analyst`, `security-engineer`, `compliance-counsel`); the `kb-*` delivery pipeline and `release-coordinator` live in the private overlay. Which ones actually run: `claude-recall stats --kind agent`.
-- **`.claude/skills/`** — 53 domain skills invoked by name; the canonical index is the list in `.claude/CLAUDE.md`, which spans both this repo and the private overlay.
+- **`.claude/skills/`** — domain skills invoked by name; the canonical index is the list in `.claude/CLAUDE.md`, which spans both this repo and the private overlay.
 - **`.claude/commands/`** - two slash commands, `dream` and the private overlay's `remember`. Everything else is a skill.
 
   These counts are load-bearing only as a rough orientation — treat `ls ~/.claude/{agents,skills,commands}` as the truth, since the live registry merges this repo with the private overlay.

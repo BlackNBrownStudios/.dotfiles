@@ -8,7 +8,7 @@ use super::key_text;
 use super::marks::set;
 use super::mergeask::short;
 use super::sys::{self, checkout, forge_pr, is_repo_ref, logline, pr_dir, split_ref};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::pr_ci::{jobs as ci_jobs, Checks, Settings};
 use crate::queue::itemevent::chain_event;
 use fleet_base::json::{self, Value};
@@ -17,7 +17,7 @@ use std::path::Path;
 /// A dispatch event about the item's PR on the chain log, naming its board row (`--id`) as every
 /// item event does, and the PR head when there is one.
 pub(super) fn pr_event(action: &str, slug: &str, it: &Value, text: &str, head: &str) {
-    let (key, pr) = (super::adopt::row_key(it), key_text(it, "pr"));
+    let (key, pr) = (crate::queue::items::row_key(it), key_text(it, "pr"));
     let mut flags = vec![("--item", slug), ("--id", &key), ("--pr", &pr)];
     if !head.is_empty() {
         flags.push(("--sha", head));
@@ -35,7 +35,7 @@ fn words2(it: &Value, key: &str) -> (String, String) {
 }
 
 /// A program run in `dir` (none: this process's cwd), stdout read, stderr dropped.
-fn run_in(words: &[&str], dir: &str, stdin: Option<&str>) -> crate::ask::sys::Ran {
+fn run_in(words: &[&str], dir: &str, stdin: Option<&str>) -> crate::child::Ran {
     run(
         words,
         &Opt {

@@ -10,12 +10,12 @@ use agent_core::merge_proof::evidence_proof;
 
 use super::record::{lane_words, notes, row_closed, Row};
 use super::{dry, Gate, Land};
-use crate::dispatch::adopt::row_key;
-use crate::dispatch::stage::validate_slug;
 use crate::land::gate::ctx::run;
 use crate::land::gate::{fail, item, ledger};
 use crate::land::plumb::lastline;
+use crate::land::stage::validate_slug;
 use crate::queue::itemevent::chain_event;
+use crate::queue::items::row_key;
 
 /// `schedules-sync sync-prs` for a repo the PR store does not list.
 const UNLISTED: i32 = 3; // mechanism: its exit contract
@@ -347,14 +347,16 @@ impl Land {
     }
 
     /// The `open_pr:` this landing leaves. A full one ends it. A partial one takes out the PR it merged, which keeps the
-    /// item's others, less the finished ones, and adds each `pr:` lists still open: an `open_pr:` on a merged PR parks the
+    /// item's others, less the finished ones, and adds each `pr:` lists still open and each sibling the split gate found: an `open_pr:` on a merged PR parks the
     /// item in review on it (ar-9167). The store edits the list under its lock, so one another run set stays (ar-11430).
     fn next_open(&self, merges: &Merges) -> String {
         let c = &self.c;
         if !c.partial {
             return String::new();
         }
-        let adds: String = merges.open().iter().map(|r| format!(" +{r}")).collect();
+        let mut open = merges.open();
+        open.extend(self.siblings.iter().map(String::as_str));
+        let adds: String = open.iter().map(|r| format!(" +{r}")).collect();
         format!("-{}{adds}{}", c.pr_ref, item::gone_prs(c, &self.sup_ref))
     }
 
@@ -539,6 +541,9 @@ mod tests {
         assert_eq!(l.next_open(&merged(&[])), "-o/r#42");
         // A pr: ref still open is put back, the other open_pr: ref left to the store to keep.
         assert_eq!(l.next_open(&merged(&[("o/r#9", None)])), "-o/r#42 +o/r#9");
+        // A PR only the split gate's search found is on no list of the item yet, so nothing else would land it.
+        l.siblings = vec!["o/p#57".into()];
+        assert_eq!(l.next_open(&merged(&[])), "-o/r#42 +o/p#57");
         l.c.partial = false;
         assert_eq!(l.next_open(&merged(&[])), "");
     }

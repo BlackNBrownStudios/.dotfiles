@@ -1,15 +1,15 @@
-//! hold_for: whether a queued item may start yet, and why not. An `after:` slug still live or closed
-//! other than ok, an `after:` board row not closed done, another item at work on a board row it works, a
-//! validate item's reviewed PR, a time, a PR, a night set, an ask, an agent-hold resource and its desk
-//! turn, an rbw entry, a green build. One evaluator answers the listing, dispatch, a hand start and the gate verb;
-//! every answer an external program gives is asked once per call, so
-//! a listing of every queued item reads agent-hold, the presence, rbw and each PR once.
+//! hold_for: whether a queued item may start yet, and why not. An `after:` slug still live or closed other than ok,
+//! an `after:` board row not closed done, another item at work on a board row it works, a validate item's reviewed
+//! PR, a time, a PR, a night set, an ask, an agent-hold resource and its desk turn, an rbw entry, a green build. One
+//! evaluator answers the listing, dispatch, a hand start and the gate verb; every answer an external program gives is
+//! asked once per call, so a listing of every queued item reads agent-hold, the presence, rbw and each PR once.
 //!
 //! The rbw host hop (fleet-host-run) and the forge reads go through agent-queue's own `glue` verb
 //! (glue.rs), as one program, until the forge client is ported (P43).
 
 use super::gatetag::Gate;
 use super::{asks, gate, gatetag, owners, store, tags, writers};
+use crate::queue_item::Item;
 use fleet_base::clock;
 use std::collections::HashMap;
 use std::fs;
@@ -83,7 +83,7 @@ pub struct Eval<'a> {
     /// The `after:` slugs that read ok while still open, and why (Hold::cleared).
     cleared: HashMap<String, String>,
     /// The active items, read on the first queued item row_wait asks about.
-    on_rows: Option<Vec<owners::Item>>,
+    on_rows: Option<Vec<Item>>,
 }
 
 /// A program's stdout with its trailing newlines cut, as `$(...)` reads it, and its exit: 127 when
@@ -828,7 +828,7 @@ impl<'a> Eval<'a> {
         if store::state_of(dir, file) != "queued" {
             return None;
         }
-        let mine = owners::Item::read("queued", Path::new(file))?;
+        let mine = Item::read("queued", Path::new(file))?;
         let items = self
             .on_rows
             .get_or_insert_with(|| owners::active_items(dir));

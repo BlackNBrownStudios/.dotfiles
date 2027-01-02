@@ -130,7 +130,7 @@ pub(super) fn human_answer(
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),
         _ => return Err(die(1, format!("agent-hold {verb}: no ask {id}"))),
     };
-    let askf = |k: &str| text::field_of(&ask, k);
+    let askf = |k: &str| agent_core::line_value(&ask, k).to_string();
     if askf("answer") != verb || askf("answered_by") != "human" {
         return Err(die(
             1,

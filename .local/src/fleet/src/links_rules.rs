@@ -1,6 +1,6 @@
 //! Shared ownership and landed-epic rules for dispatch and bench.
 
-use crate::queue::owners::Item;
+use crate::queue_item::Item;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 use std::collections::BTreeMap;

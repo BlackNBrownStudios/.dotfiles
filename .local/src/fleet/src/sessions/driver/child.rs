@@ -74,8 +74,8 @@ pub(super) fn collect(
 /// it goes; bounded in case one ignores TERM (run-bats.sh reaps the same way).
 fn reap_group(group: u32) {
     let group = group.to_string();
-    let _ = crate::ask::sys::run(
+    let _ = crate::child::run(
         &["timeout", "10", "pidwait", "-g", &group],
-        &crate::ask::sys::Opt::silent(),
+        &crate::child::Opt::silent(),
     );
 }

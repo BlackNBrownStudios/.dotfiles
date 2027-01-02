@@ -203,6 +203,8 @@ struct Land {
     /// The item's row, and one an item returned unfinished left started.
     row: Option<record::Row>,
     part_row: Option<record::PartRow>,
+    /// The open PRs of the item the split gate found beside a PR merged already.
+    siblings: Vec<String>,
     /// The factory definition this landing runs on, read once its project is known: its gates, and the land rules
     /// the second review reads.
     def: Option<agent_core::factory::Factory>,
@@ -423,6 +425,9 @@ impl Land {
         }
     }
 }
+
+#[cfg(test)]
+pub(in crate::land) use args::not_human;
 
 #[cfg(test)]
 mod tests {

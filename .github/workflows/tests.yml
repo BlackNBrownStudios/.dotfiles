@@ -159,7 +159,8 @@ jobs:
   # Keeps the registry's copy of the image current, so the jobs behind it only pull (ar-5740): on a known tag
   # three manifest reads; its timeout is a cold build of all three stages. Hosted and fork runs only check out.
   # Its outputs are each consumer's one source of image and pool (editors-image, rust-image, job-pod for
-  # &job-pod, ui-images per tmux); a --failed rerun reuses them.
+  # &job-pod, ui-images per tmux, refs for a job that loads the image itself: a stage or a sweep tmux to its
+  # ref); each ref is by digest, and a --failed rerun reuses them.
   image:
     name: test image in the registry
     needs: queue-guard
@@ -174,6 +175,7 @@ jobs:
       rust-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.rust.outputs.ref || '' }}
       job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.editors.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}
       ui-images: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.full.outputs.ref != '' && format('{{"3.8":"{0}","3.4":"{1}","3.5a":"{2}","3.6a":"{3}","3.7b":"{4}"}}', steps.full.outputs.ref, steps.full34.outputs.ref, steps.full35.outputs.ref, steps.full36.outputs.ref, steps.full37.outputs.ref) || '' }}
+      refs: ${{ format('{{"editors":"{0}","rust":"{1}","3.8":"{2}","3.4":"{3}","3.5a":"{4}","3.6a":"{5}","3.7b":"{6}"}}', steps.editors.outputs.ref, steps.rust.outputs.ref, steps.full.outputs.ref, steps.full34.outputs.ref, steps.full35.outputs.ref, steps.full36.outputs.ref, steps.full37.outputs.ref) }}
       sweep: ${{ env.SWEEP }}
       week: ${{ steps.week.outputs.week }}
       fail-before: ${{ steps.fix.outputs.fail-before }}
@@ -443,12 +445,35 @@ jobs:
         timeout-minutes: 2
         with: *text-only
       - uses: ./.github/actions/bats-vendor
-      - uses: ./.github/actions/queue-bin
-      - &test-bin
+      # Each download is two steps with a limit each, since a composite's own steps take none: a pull that hung in
+      # queue-bin's first try held unit 8/9 for 17 minutes and the queue dropped the PR (run 53273663448).
+      # measured: 840 hosted pulls (25 green runs, 2027-01-02) p99 17 s, max 22 s; the pool's: queue-bin-save.
+      - &fronts
+        name: Download the fronts
+        id: fronts
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
+        continue-on-error: true
         uses: ./.github/actions/queue-bin
-        with:
+      - &fronts-again
+        name: Download the fronts again after a stalled pull
+        if: steps.fronts.outcome != 'success'
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
+        uses: ./.github/actions/queue-bin
+      - &test-bin
+        name: Download notes and agent-panel
+        id: test-bin
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
+        continue-on-error: true
+        uses: ./.github/actions/queue-bin
+        with: &test-bin-with
           name: test-bin
           path: .local/src/target/debug
+      - &test-bin-again
+        name: Download notes and agent-panel again after a stalled pull
+        if: steps.test-bin.outcome != 'success'
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
+        uses: ./.github/actions/queue-bin
+        with: *test-bin-with
       - name: The shard's files
         env:
           SHARD: ${{ matrix.shard }}
@@ -538,13 +563,16 @@ jobs:
         uses: ./.github/actions/test-image
         with:
           week: ${{ needs.image.outputs.week }}
+          image: ${{ fromJSON(needs.image.outputs.refs)[matrix.tmux] }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
           tmux: ${{ matrix.tmux }}
       - uses: ./.github/actions/bats-vendor
-      - uses: ./.github/actions/queue-bin
+      - *fronts
+      - *fronts-again
       # tests/ui/session_send.bats drives the real agent-panel binary, which queue-bin builds.
       - *test-bin
+      - *test-bin-again
       - name: UI tier in the disposable container
         env:
           TMUX_REF: ${{ matrix.tmux }}
@@ -1014,6 +1042,7 @@ jobs:
         uses: ./.github/actions/test-image
         with:
           week: ${{ needs.image.outputs.week }}
+          image: ${{ fromJSON(needs.image.outputs.refs).rust }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # No cargo cache, as in queue-bin. A base that does not build is noted in `built`; a build cut at its guard
@@ -1174,7 +1203,7 @@ jobs:
     container:
       image: ${{ needs.image.outputs.fail-before-image || (needs.image.outputs.fail-before-kind == 'rust' && needs.image.outputs.rust-image || needs.image.outputs.editors-image) }}
       credentials: *registry-login
-    timeout-minutes: 10
+    timeout-minutes: 25   # the setup's step limits add up to 23 (ci_gate.bats); the verdict step has its own
     env:
       # editors, as the fast tier; rust when a changed file needs the toolchain (the image job's fix step)
       TEST_IMAGE_KIND: ${{ needs.image.outputs.fail-before-kind }}
@@ -1193,6 +1222,7 @@ jobs:
         uses: ./.github/actions/test-image
         with:
           week: ${{ needs.image.outputs.week }}
+          image: ${{ fromJSON(needs.image.outputs.refs)[needs.image.outputs.fail-before-kind] }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - uses: ./.github/actions/bats-vendor
@@ -1207,14 +1237,24 @@ jobs:
         with:
           path: base
           fronts: agent-queue
+          whole: true   # the base's bats cases run any front
           merge-base: true
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # Every build lands under base/ (FAIL_BEFORE_BASE_BUILD below); queue-bin-base saved its paths with that prefix.
-      - uses: ./.github/actions/queue-bin
+      - name: Download the fronts
+        id: fronts
         if: needs.image.outputs.fail-before-base != 'true'
-        with:
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
+        continue-on-error: true
+        uses: ./.github/actions/queue-bin
+        with: &base-fronts-with
           path: base/.local/src/target/release
+      - name: Download the fronts again after a stalled pull
+        if: needs.image.outputs.fail-before-base != 'true' && steps.fronts.outcome != 'success'
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
+        uses: ./.github/actions/queue-bin
+        with: *base-fronts-with
       # measured: the restores in cargo-cache.sh's header, of these same fronts: the slowest to finish took 67 s.
       - name: The merge base's own fronts
         id: base
@@ -1234,13 +1274,23 @@ jobs:
           echo "::error::CI fault, not a verdict on the tests: queue-bin-base built the base's fronts and no copy could be restored (its save or the restore above says why). On a rerun more than 1 day old the copy may have expired: push a fresh head."
           exit 1
       - name: Notes for the changed files that read NOTES_BIN
+        id: notes
         if: needs.image.outputs.fail-before-notes == 'true'
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
+        continue-on-error: true
         uses: ./.github/actions/queue-bin
-        with:
+        with: &notes-with
           name: test-bin
           path: .local/src/target/debug
+      - name: Notes again after a stalled pull
+        if: needs.image.outputs.fail-before-notes == 'true' && steps.notes.outcome != 'success'
+        timeout-minutes: ${{ runner.environment == 'github-hosted' && 2 || 4 }}
+        uses: ./.github/actions/queue-bin
+        with: *notes-with
       # The verdict lines go on the Summary page; each base run's TAP stays in the log.
+      # measured: 31 green jobs (120 pull request runs, 2027-01-02) took at most 259 s whole, the downloads included.
       - name: Each new or changed test on the merge base
+        timeout-minutes: 8
         env:
           FIX_NOTES: ${{ needs.image.outputs.fail-before-notes }}
         run: |

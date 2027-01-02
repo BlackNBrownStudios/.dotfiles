@@ -6,7 +6,7 @@
 use super::super::collect::text_of;
 use super::super::views::{self, str_val};
 use super::lease_held;
-use crate::ask::sys::{self, Opt};
+use crate::child::{self, Opt};
 use crate::quoted;
 use fleet_base::json::{self, Value};
 use fleet_base::promtext::{gauge, Series};
@@ -286,7 +286,7 @@ fn windows_of(doc: &Value) {
     let mut servers: BTreeSet<String> = found.unwrap_or_default().into_iter().collect();
     servers.extend(windows.iter().map(|w| w.server.to_string()));
     for server in servers.iter().filter(|s| !s.is_empty()) {
-        let staged = sys::run(
+        let staged = child::run(
             &[
                 "tmux",
                 "-L",
@@ -307,7 +307,7 @@ fn windows_of(doc: &Value) {
         if lines.is_empty() {
             continue;
         }
-        let set = sys::run(
+        let set = child::run(
             &["tmux", "-L", server, "source-file", "-"],
             &Opt {
                 stdin: Some(&lines),
@@ -457,5 +457,14 @@ mod tests {
             .map(|n| Value::obj(vec![("name", str_val(n))]))
             .collect();
         assert_eq!(reached(&roster, &doc(DOC), "holder"), ["razer-laptop"]);
+    }
+
+    #[test]
+    fn a_target_that_names_no_tmux_session_or_no_server_is_no_window() {
+        let d = doc(r#"{"sessions":[
+            {"target":"lab/:1"},{"target":"/a:1"},{"target":"h@lab/a:1"},{"target":"lab/a"},{"target":"lab/a:1"}
+        ]}"#);
+        let at: Vec<&str> = windows(&d).iter().map(|w| w.at).collect();
+        assert_eq!(at, ["a:1"]);
     }
 }

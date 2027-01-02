@@ -31,7 +31,7 @@ runner() {
 show() { printf '%s\n' "$3" > "$NOTES_FIXTURE/systemctl.show.$1.$2"; }
 # stamp <seconds ago> - a timestamp as `systemctl show --timestamp=unix` prints one
 stamp() { printf '@%s' "$((NOW - $1))"; }
-# streak <name> <n> - proof_report's count of bad passes in a row
+# streak <name> <n> - `agent-core proof`'s count of bad passes in a row
 streak() { printf '%s' "$2" > "$AGENTCTL_STATE_DIR/$1/bad_streak"; }
 # liveness_run - the probe's second pass in a row: every fault line pages from its second pass
 # (FAULT_STREAK in .local/src/fleet/src/agentctl/liveness.rs), so a test of the fault line itself runs one pass, ages its count past
@@ -301,7 +301,7 @@ notes_stub() {
   assert_output ''
 }
 
-@test "a bad verdict with no streak on file pages: a writer other than proof_report fails closed" {
+@test "a bad verdict with no streak on file pages: a writer other than agent-core proof fails closed" {
   outcome alpha STALLED 0
   liveness_run
   assert_failure

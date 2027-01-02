@@ -19,7 +19,7 @@ use super::startload::BUSY;
 use super::stats::REAP_BY;
 use super::stuck::{reap_stuck, stood};
 use super::sys::{self, forge_pr, logline, pr_dir};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::dispatch_constants::DISPATCH_ORPHAN_HOURS;
 use crate::kept::Call;
 use crate::queue::redclose::{self, json_watch, sentinel_state, watch_close_held};
@@ -663,6 +663,7 @@ fn answer_word(shown: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::queue::redclose::NoRoutes;
     use fleet_base::test_util::calls::Script;
     use fleet_base::test_util::{write, Scratch};
 
@@ -973,20 +974,6 @@ mod tests {
         ));
         let watched = v(r#"{"tags":"red watch","title":"check(watch): queue-starved tripped"}"#);
         assert!(!held_for_watch(d, "t-rc-2", &watched));
-    }
-
-    /// Progs where triage routes no watch and the loop quarantines none.
-    struct NoRoutes;
-    impl redclose::Progs for NoRoutes {
-        fn on_path(&self, _: &str) -> bool {
-            true
-        }
-        fn run(&self, _: &str, _: &[&str], _: bool) -> (i32, String) {
-            (1, String::new())
-        }
-        fn failed_units(&self) -> Option<String> {
-            None
-        }
     }
 
     #[test]

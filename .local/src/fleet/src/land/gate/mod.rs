@@ -6,11 +6,12 @@
 //! - `item`: the item's record and its loose rows. `split`, `pair`: the item's other open PRs.
 //! - `pin`, `quarantine`, `tree`: the diff, and the merge method. `pair_cut`: the lines the
 //!   item's other dotfiles PR deletes. `overlay`: the private repo's suites on it.
+//! - `comeback`: a red fixed before names that fix and adds a test.
 //! - `redmain`: one read of the base's red tests. `ledger`: the run ledger's row for a merged PR's repo.
 
+pub(super) mod comeback;
 pub(super) mod ctx;
 mod facts;
-pub(crate) use ctx::piped;
 pub(super) mod handoff;
 pub(super) mod hold;
 pub(super) mod item;

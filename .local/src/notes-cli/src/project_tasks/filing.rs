@@ -1,7 +1,7 @@
 //! the inbox, intake refusals, filing a row and its ids
 
 use super::*;
-use kind_check::{followup_row_refusal, self_filed_refusal, SHARED_RED_FILER};
+use kind_check::{followup_row_refusal, self_filed_refusal};
 
 mod kind_check;
 use crate::admission;
@@ -521,7 +521,7 @@ pub(super) fn followup_refusal(
     // improvement and leaves a paused board's line in the inbox (route.sh `file_routed`), so a split
     // with one unevidenced row is refused by the gate even on a paused board.
     for row in &rows {
-        if ungated || crate::gate::shared_red_line(&line.text, row, SHARED_RED_FILER) {
+        if ungated || crate::gate::runner_row::admits_line(&line.text, row) {
             continue;
         }
         let why = followup_row_refusal(
@@ -607,8 +607,12 @@ pub(super) fn inbox_followup(
         writer,
         ..
     } = row;
+    let priced = &crate::reasons::priced(&without_carried_tags(text))?;
+    // The writer is here to fix a bad reason; once the line waits in the outbox nobody is. The
+    // first line is the row: a detail line may quote another row's tags.
+    crate::reasons::refuse_bad("", priced.lines().next().unwrap_or_default())?;
     overlap(p, name, text, writer);
-    let text = &crate::reasons::priced(&without_carried_tags(text))?;
+    let text = priced;
     let board = lane == Lane::Agent && !crate::epics::is_epic(text);
     let agent = if board { "#agent " } else { "" };
     let want = want.map(|w| format!(" #want/{w}")).unwrap_or_default();

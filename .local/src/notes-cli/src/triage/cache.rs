@@ -121,4 +121,54 @@ mod tests {
         assert!(!cache.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// A fresh directory for one test, and a cache path in it.
+    fn cache_in(name: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("triage-cache-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("link-s.jsonl");
+        (dir, cache)
+    }
+
+    #[test]
+    fn rows_are_left_only_by_an_apply_whose_dry_run_kept_answers() {
+        let (dir, cache) = cache_in("left");
+        let left = |dry| pass(dry).answers_left(&cache, "s", "agent", 2);
+        assert!(!left(false)); // no dry run before it
+        std::fs::write(&cache, "").unwrap();
+        assert!(!left(false));
+        std::fs::write(&cache, "{}\n").unwrap();
+        assert!(left(false));
+        assert!(!left(true)); // a dry run asks about them itself
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_cache_outlives_a_dry_run_and_an_apply_with_a_refused_write() {
+        let (dir, cache) = cache_in("done");
+        std::fs::write(&cache, "{}\n").unwrap();
+        pass(true).answers_done("s", &cache, 0);
+        assert!(cache.exists());
+        let mut p = pass(false);
+        p.failed = 1;
+        p.answers_done("s", &cache, 0);
+        assert!(cache.exists());
+        p.answers_done("s", &cache, 1); // the failure came before this apply
+        assert!(!cache.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_answer_is_added_after_the_kept_ones_and_a_lost_one_fails_the_run() {
+        let (dir, cache) = cache_in("put");
+        let mut p = pass(true);
+        p.answer_put(&cache, &json!({"a": 1}));
+        p.answer_put(&cache, &json!({"a": 2}));
+        let text = std::fs::read_to_string(&cache).unwrap();
+        assert_eq!((text.as_str(), p.failed), ("{\"a\":1}\n{\"a\":2}\n", 0));
+        p.answer_put(&dir.join("gone/x.jsonl"), &json!({}));
+        assert_eq!((p.failed, p.whys.len()), (1, 1));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

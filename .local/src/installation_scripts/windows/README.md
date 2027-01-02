@@ -7,9 +7,9 @@ Bootstraps a Client Canada Azure Win11 VDI (or any reasonably modern Win11 box) 
 The default invocation is **configs-only** - it pulls the dotfiles repo and copies configs to their Windows locations. No winget package installs, no WSL provisioning unless you pass `-Install`.
 
 - **Configs deployed always** (default behavior): GlazeWM, Zebar (`kblack-minimal` pack), Windows Terminal settings, PowerShell profile, `.wslconfig`, nvim, opencode, starship, lazygit.
-- **Windows-side packages** (`-Install`): Windows Terminal, GlazeWM, Zebar, Flow Launcher, PowerToys, JetBrainsMono Nerd Font. The dev toolchain (nvim, tmux, ripgrep, fzf, lazygit, gh, node, ...) lives inside WSL Arch - install it there once, not duplicated on the Windows side.
+- **Windows-side packages** (`-Install`): Windows Terminal, GlazeWM, Zebar, Flow Launcher, AutoHotkey, PowerToys, and what Kubernetes access needs on the Windows side (Node.js, AWS CLI, kubectl, k9s, Freelens). The dev toolchain (nvim, tmux, ripgrep, fzf, lazygit, gh, ...) lives inside WSL Arch - install it there once, not duplicated on the Windows side.
 - **WSL2 Arch** (`-Install`): primary dev environment, runs `linux/install_arch.sh` from inside the WSL distro. Full parity with the Linux dotfiles.
-- **Cross-platform CLI on Windows too** (`-Install -Full`): adds `BurntSushi.ripgrep.MSVC`, `sharkdp.fd`, `junegunn.fzf`, `JesseDuffield.lazygit`, `Starship.Starship`, `OpenJS.NodeJS.LTS`, `marlocarlo.psmux`, `GitHub.cli`, `Docker.DockerCLI`, `PostgreSQL.PostgreSQL.17`. Skip unless you want them invokable directly from PowerShell.
+- **Cross-platform CLI on Windows too** (`-Install -Full`): adds `BurntSushi.ripgrep.MSVC`, `sharkdp.fd`, `junegunn.fzf`, `JesseDuffield.lazygit`, `Starship.Starship`, `marlocarlo.psmux`, `GitHub.cli`, `Docker.DockerCLI`, `PostgreSQL.PostgreSQL.17`. Skip unless you want them invokable directly from PowerShell.
 - **Windows Terminal** with three profiles: Arch (WSL), PowerShell, Git Bash.
 - **GlazeWM** - i3-style tiling, animations off (RDP-friendly). Apps auto-route to labeled workspaces (terminals -> 1, browsers -> 2, editors -> 3, chat -> 4).
 - **Flow Launcher** - dmenu equivalent. `lwin+D` opens a fuzzy launcher. Flow's own hotkey is deliberately blanked in `.config/windows/flow-launcher/Settings.json` (a `RegisterHotKey` on Win+D loses to the shell's Show-Desktop); GlazeWM's low-level hook wins and relaunches the single-instance stub instead. Replaces PowerToys Run, which we tried and found slow with a thin plugin ecosystem. PowerToys itself is still installed for FancyZones / Keyboard Manager / etc., just not as the launcher.
@@ -95,11 +95,11 @@ apply-windows-configs --win-user keblack  # explicit override
 
 Two tiers - minimal is the default when `-Install` is passed.
 
-**Minimal (`-Install`):** `Microsoft.WindowsTerminal`, `glzr-io.glazewm`, `glzr-io.zebar`, `Flow-Launcher.Flow-Launcher`, `Microsoft.PowerToys`, `DEVCOM.JetBrainsMonoNerdFont`. (Git is handled by `sync_dotfiles.ps1` separately.)
+**Minimal (`-Install`):** `Microsoft.WindowsTerminal`, `glzr-io.glazewm`, `glzr-io.zebar`, `Flow-Launcher.Flow-Launcher`, `AutoHotkey.AutoHotkey`, `Microsoft.PowerToys`, and for AWS and Kubernetes access `OpenJS.NodeJS.LTS`, `Amazon.AWSCLI`, `Kubernetes.kubectl`, `Derailed.k9s`, `Freelensapp.Freelens`. (Git is handled by `sync_dotfiles.ps1` separately.)
 
-**Full (`-Install -Full`):** the minimal set plus `GitHub.cli`, `Docker.DockerCLI`, `Starship.Starship`, `OpenJS.NodeJS.LTS`, `marlocarlo.psmux`, `BurntSushi.ripgrep.MSVC`, `sharkdp.fd`, `junegunn.fzf`, `JesseDuffield.lazygit`, `PostgreSQL.PostgreSQL.17`.
+**Full (`-Install -Full`):** the minimal set plus `GitHub.cli`, `Docker.DockerCLI`, `Starship.Starship`, `marlocarlo.psmux`, `BurntSushi.ripgrep.MSVC`, `sharkdp.fd`, `junegunn.fzf`, `JesseDuffield.lazygit`, `PostgreSQL.PostgreSQL.17`.
 
-The split exists because the cross-platform CLI tools (rg, fd, fzf, lazygit, gh, node, etc.) all live inside WSL Arch as part of the Linux-side install. There's no point pulling Windows-side duplicates onto a 8 GB VDI unless you want them callable directly from PowerShell.
+The split exists because the cross-platform CLI tools (rg, fd, fzf, lazygit, gh, etc.) all live inside WSL Arch as part of the Linux-side install. There's no point pulling Windows-side duplicates onto a 8 GB VDI unless you want them callable directly from PowerShell.
 
 > PostgreSQL's installer wants admin to register a Windows service. On the locked-down VDI that step fails - `psql.exe` still lands on `PATH` for remote-DB connections, which is the usual VDI use case.
 
@@ -192,17 +192,13 @@ Otherwise just run `wsl docker ps` / alias it.
 
 ## Optional: debloat
 
-`debloat.ps1` is an opt-in, HKCU-only noise reducer (widgets, Start recommendations,
-Spotlight ads, Quick Access frequent/recent, OneDrive ads in Explorer, RDP
-animations). It's intentionally minimal: no admin, no AppX removal, no service
-edits, no telemetry policies - nothing that fights the corporate image.
+`debloat_win11_min.ps1` is opt-in. It downloads Raphire's Win11Debloat from GitHub and runs it with the fixed flags in its `$Args`: telemetry, Bing search, suggestions, lock screen tips and widgets off, the taskbar and Explorer tidied. It removes no apps and edits no services. Intune may put some settings back at its next sync; run it again if so.
 
 ```pwsh
-& "$env:USERPROFILE\.dotfiles\.local\src\installation_scripts\windows\debloat.ps1"
+& "$env:USERPROFILE\.dotfiles\.local\src\installation_scripts\windows\debloat_win11_min.ps1"
 ```
 
-It restarts Explorer at the end to apply taskbar changes; pass `-NoRestartExplorer`
-to skip that. Some Spotlight surfaces only fully clear after sign-out.
+It does not restart Explorer: sign out and back in, or restart `explorer.exe`, for the taskbar and Explorer changes to show.
 
 ## Firefox on this VDI
 

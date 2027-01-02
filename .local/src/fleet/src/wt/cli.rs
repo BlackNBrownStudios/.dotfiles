@@ -66,7 +66,7 @@ pub fn run(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     match a.as_slice() {
         [] => pick(&mut run),
-        ["--list"] => crate::core_cli::print_lines(rows::list(&run)),
+        ["--list"] => crate::print_lines(rows::list(&run)),
         ["new", rest @ ..] => new::new(run, rest),
         ["_prepare", m, p, n, k, rest @ ..] if rest.len() <= 2 => new::pane(
             &run,
@@ -86,7 +86,7 @@ pub fn run(args: &[String]) -> i32 {
         ["gc", rest @ ..] => done::gc(&mut run, rest),
         ["hook", rest @ ..] => hook::run(&mut run, rest),
         ["orphans", ..] => orphans::run(&args[1..]),
-        ["preview", p] => crate::core_cli::print_lines(rows::preview(&run, p)),
+        ["preview", p] => crate::print_lines(rows::preview(&run, p)),
         ["layout-next"] => {
             println!("{}", panel::layout_next(PANEL));
             0

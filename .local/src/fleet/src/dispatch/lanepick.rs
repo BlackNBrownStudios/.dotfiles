@@ -12,7 +12,7 @@ use super::sys::{self, logline, TOOL};
 use super::trainee_gate::kind_or;
 use super::walkload::RowHead;
 use super::{key_text, launch, stage_worker};
-use crate::ask::sys::Opt;
+use crate::child::Opt;
 use crate::dispatch_constants::WORKER_PULL_SECS;
 use crate::queue::store::headline;
 use crate::row_tags;

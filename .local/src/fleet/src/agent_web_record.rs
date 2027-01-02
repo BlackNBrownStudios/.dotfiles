@@ -7,7 +7,7 @@
 //! object (home-config apps/agents/record-rbac.yaml). `AGENT_WEB_KUBECONFIG` overrides it. Exit 0 when
 //! the record names this machine after the call, 1 when it could not be read or set.
 
-use crate::ask::sys::{run, Opt, Ran, EX_NO_RUN};
+use crate::child::{run, Opt, Ran, EX_NO_RUN};
 use crate::{agent_web, env_set, kubeconfig, said::say};
 use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs};
 

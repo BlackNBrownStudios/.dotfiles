@@ -29,13 +29,12 @@ setup() {
 
 # The two halves go through the real entry points:
 #   writer  `agentctl report`  -> <state>/probe/status
-#   reader  `proof_report`     -> <state>/probe/last-outcome
+#   reader  `agent-core proof report` -> <state>/probe/last-outcome
 # The invariant is that the two files land in the SAME directory.
 write_status() { "$AGENTCTL_BIN" report --name probe item=hello; }
 
 write_outcome() {
-  # shellcheck source=/dev/null
-  ( source "$REPO_ROOT/.local/lib/agent-proof.sh" && proof_report probe WORKED "t" )
+  "$REPO_ROOT/.local/bin/agent-core" proof report probe WORKED "t"
 }
 
 # Where the pair actually landed, as a set of directories. One entry = agreement.

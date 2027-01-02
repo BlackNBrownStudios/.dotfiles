@@ -23,6 +23,16 @@ load 'common'
   assert_output 1
   run agent-queue show next --json
   assert_equal "$(jq -r .hold <<<"$output")" 'after ship'
+  # A full re-run on #42, merged now, records the same partial and puts #43 on the item, no phase ticked. NEGATIVE CONTROL:
+  # before ar-13375 it was refused, so #7992's hourly headless re-run never ended and no session was given private #893.
+  echo MERGED >"$NOTES_FIXTURE/state"
+  run "$LAND" 42 --item ship --plan "$PLAN" --phase '6. agent-land'
+  assert_success
+  assert_line 'split: #42 is merged and o/p#43 still open for ship: recorded as a partial landing'
+  refute_output --partial 'plan: ticked'
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '[.state, .partial, .pr, .open_pr] | join("|")' <<<"$output")" 'running|yes|o/r#42|o/p#43'
+  [ -z "$(board_calls)" ] || fail 'the partial record closed the row'
 }
 
 @test "the split search counts only an open PR whose first Item: line is this item, never this PR itself" {
@@ -220,7 +230,9 @@ load 'common'
   assert_failure 6
   assert_output --partial 'ship is requeued behind hold forgejo with me/.dotfiles-private#42 in open_pr:'
   assert_output --partial '(/wind-down, not auto)'
-  run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
+  run cat "$(find "$AGENT_QUEUE_DIR/done" -name '*-ship.md')"
+  assert_success
+  assert_line 'end_reason: returned'
   assert_line 'tags: hold/forgejo'
   assert_line 'open_pr: me/.dotfiles-private#42'
   run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"

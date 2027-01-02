@@ -10,8 +10,8 @@
 //! on every path that files nothing, and a refusal is an `Err` carrying `die`'s message.
 
 use super::board::NOTES;
-use super::owners::Item;
 use super::writers;
+use crate::queue_item::Item;
 use fleet_base::json::{self, Value};
 use project_map::Registry;
 use std::process::{Command, Stdio};

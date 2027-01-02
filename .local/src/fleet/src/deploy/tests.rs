@@ -135,7 +135,7 @@ fn the_public_list_does_not_swallow_a_real_deploy_path() {
     for p in [
         ".local/bin/dotfiles-deploy",
         ".local/bin/dotfiles-drift",
-        ".local/lib/lab-feed.sh",
+        ".local/lib/judge.sh",
         ".config/shared-hooks/lab-roots.sh",
         ".local/src/tmux/editor.sh",
     ] {

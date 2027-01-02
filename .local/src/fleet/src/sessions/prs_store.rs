@@ -2,7 +2,7 @@
 //! PR reads take (prs.rs), plus the cells over a session's own PRs. Each read is the jq the
 //! bash ran, so an item of a type jq would refuse fails the read as jq did.
 
-use fleet_base::json::{self, Value};
+use fleet_base::json::{self, each_strict, Value};
 
 /// Every JSON value in `text`, or why one is not JSON.
 pub(super) fn values(text: &str) -> Result<Vec<Value>, String> {
@@ -12,15 +12,6 @@ pub(super) fn values(text: &str) -> Result<Vec<Value>, String> {
                 .map_err(|at| format!("not JSON at byte {at}"))
         })
         .collect()
-}
-
-/// jq's `.[]`: an array's items or an object's values; anything else cannot be iterated.
-pub fn each(v: &Value) -> Result<Vec<&Value>, String> {
-    match v {
-        Value::Arr(a) => Ok(a.iter().collect()),
-        Value::Obj(kv) => Ok(kv.iter().map(|(_, v)| v).collect()),
-        other => Err(format!("cannot iterate over {}", other.to_json())),
-    }
 }
 
 /// jq's `.key` on an item: null of null, the value of an object, an error of anything else.
@@ -52,7 +43,7 @@ fn row(pr: &Value) -> Result<String, String> {
 
 /// The open PRs of one store value (its items were read by `row`, so each is an object or null).
 fn open(v: &Value) -> Vec<&Value> {
-    each(v)
+    each_strict(v)
         .unwrap_or_default()
         .into_iter()
         .filter(|p| p.at("state").as_str() == Some("OPEN"))
@@ -77,7 +68,7 @@ fn numbers(
 fn merged_bases(vals: &[Value]) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     for v in vals {
-        for pr in each(v)? {
+        for pr in each_strict(v)? {
             if pr.at("state").as_str() != Some("MERGED") {
                 continue;
             }
@@ -123,7 +114,7 @@ pub fn fill(key: &str, text: &str) -> Result<(Vec<String>, Vec<&'static str>), S
     let vals = values(text)?;
     let mut rows = Vec::new();
     for v in &vals {
-        for pr in each(v)? {
+        for pr in each_strict(v)? {
             rows.push(row(pr)?);
         }
     }
@@ -156,7 +147,7 @@ fn per_value(
 
 fn merged(v: &Value) -> Result<Vec<&Value>, String> {
     let mut out = Vec::new();
-    for pr in each(v)? {
+    for pr in each_strict(v)? {
         if field(pr, "state")?.as_str() == Some("MERGED") {
             out.push(pr);
         }
@@ -185,7 +176,7 @@ pub fn prs_cell(text: &str) -> (Vec<String>, Option<String>) {
         if !matches!(v, Value::Bool(_)) && v.len() == 0.0 {
             return Ok("-".into());
         }
-        let all = each(v)?;
+        let all = each_strict(v)?;
         let mut unknown = false;
         for pr in &all {
             unknown |= matches!(field(pr, "state")?, Value::Null);

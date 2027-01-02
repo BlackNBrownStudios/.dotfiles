@@ -8,7 +8,8 @@
 //! - `transcript SID`: the session's transcript path in any account, or nothing.
 use agent_core::{live, session};
 
-use super::{print_lines, usage};
+use super::usage;
+use crate::print_lines;
 
 pub(super) fn live(args: &[String]) -> i32 {
     let Some((verb, rest)) = args.split_first() else {

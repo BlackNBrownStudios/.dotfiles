@@ -21,7 +21,7 @@ use super::git::pass_fill;
 use super::own_prs::inflight_done;
 use super::pass::Pass;
 use crate::links_rules::{gated_rows, joined, open_rows, row_plan};
-use crate::queue::owners::{strip_icase, token, Item};
+use crate::queue_item::{strip_icase, token, Item};
 use fleet_base::json::{self, Value};
 
 /// plan_whole_rows: each open board row agent-queue add --plan filed for a whole plan,

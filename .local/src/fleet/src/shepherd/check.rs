@@ -189,10 +189,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(skip_op(&c, &w(&["finding: y", "later"])), 2);
+        assert_eq!(skip_op(&c, &w(&["finding: x 7m", ""])), 2, "due, no why");
         assert_eq!(skip_op(&c, &w(&["finding: x 7m", "waits\ton CI"])), 0);
         let row = sys::slurp(&c.ledger.join(".skipped"));
         assert!(row.starts_with("finding: x Nm\twaits on CI\t"), "{row}");
         assert!(super::super::ledger::log_text(&c.ledger)
             .contains("skipped: finding: x Nm: waits on CI"));
+    }
+
+    #[test]
+    fn at_most_five_equally_near_lines_are_named() {
+        let keys: Vec<String> = (1..=7).map(|n| format!("finding: {n}")).collect();
+        assert_eq!(
+            nearest(&keys, "finding: x"),
+            "finding: 1'; 'finding: 2'; 'finding: 3'; 'finding: 4'; 'finding: 5"
+        );
     }
 }

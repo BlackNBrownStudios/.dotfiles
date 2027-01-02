@@ -1,8 +1,8 @@
 # Notes Sync Bootstrap
 
-`~/.notes` is a git repo that stays in sync across every device — desktop
-Linux, macOS, Windows, Android (Termux + ntfy app) — within a few seconds
-typical, ≤5 min worst case.
+`~/.notes` is a git repo that syncs across every device — desktop
+Linux, macOS, Windows, Android (Termux + ntfy app) — in seconds,
+≤5 min worst case.
 
 ## Architecture
 
@@ -84,13 +84,13 @@ $env:NOTES_PRIMARY_REMOTE_URL = 'https://git.example.internal/kblack0610/.notes.
 ~\.dotfiles\.local\src\installation_scripts\windows\setup_notes_sync.ps1
 ```
 
-Registers three Scheduled Tasks:
+Registers these Scheduled Tasks, plus `notes-ntfy` when `NOTES_NTFY_URL` is set:
 
 - `notes-sync-fallback` — every 5 minutes
 - `notes-watch` — at logon, restart on failure (FileSystemWatcher with 3s debounce)
 - `notes-mqtt` — at logon, restart on failure (`mosquitto_sub` subscriber)
 
-Run a task manually: `Start-ScheduledTask -TaskName notes-sync-fallback`.
+Run one: `Start-ScheduledTask -TaskName notes-sync-fallback`.
 
 ## Termux (Android) bootstrap
 
@@ -212,7 +212,7 @@ curl -u "kblack0610:$TOKEN" -X PATCH \
 
 Every trigger above (notes-watch, notes-mqtt, notes-ntfy, the fallback timer, the Termux cron and boot hook) runs `notes-sync`, which is `store-sync --store notes`: the same engine that syncs `~/.agent` (`~/.local/bin/store-sync`). One run commits every change in `~/.notes`, fetches origin and merges it (merge, never rebase, so the note open in the editor is not rewritten), pushes origin, then, when the clone has a backup remote, pushes it a snapshot: a commit of HEAD's tree, less any file over GitHub's 100 MB limit, on backup's own `snapshot` branch. Nothing is fetched or merged from backup, and its `master` is no longer written (ar-10056). Windows is the exception: `notes-sync.ps1` is its own port, still on `git pull --rebase`, and it still reads the `NOTES_SYNC_PRIMARY_REMOTE`, `NOTES_SYNC_BACKUP_REMOTE`, `NOTES_SYNC_MIRROR_REMOTE` and `NOTES_SYNC_BRANCH` environment overrides that the other platforms dropped (board row ar-2741 moves it onto the same rules).
 
-- Log, lock and state: `~/.local/state/notes-sync/` (`sync.log`, which `notes doctor` reads; `conflict`; `backup-failures`; `backup-left-out`, the files the last snapshot left out).
+- Log, lock and state: `~/.local/state/notes-sync/` (`sync.log`, which `notes doctor` reads; `conflict`; `merge-refused-<remote>`; `backup-failures`; `backup-left-out`, the files the last snapshot skipped).
 - `COMPLETE: origin at <sha>, backup at <sha>` means origin holds HEAD. The backup half reads `backup none` with no backup remote, `backup failed: <why>`, or `backup left to the timer` for a `--no-backup` sync (`store-sync fresh`, fleet-dispatch's read of origin), which leaves backup to the next bulk sync. `backup at <sha>` means backup's snapshot holds HEAD's tree. `BACKUP:` means origin was unreachable and the write went to backup's snapshot. `SKIP:` means no remote answered and the commits wait for the next sync.
 - A merge conflict aborts the merge, keeps every local commit, logs `ERROR: merging origin conflicts in <files>`, and pages once. The same pair is not retried until one side moves.
 - The board files merge by driver, set in the clone's `info/attributes` by every sync (`store-sync merge-board`, `merge-ids`, ar-6829): a project's sheet (`lab/projects/*/*/README.md`) and `outbox.md` merge as `board`, its `.ids` as `ids`. Two hosts that each filed rows inside one sync window took the same ids (ar-6819 to ar-6823: razer's sync stopped 72 minutes). A row both hosts added under one id is renumbered on the syncing host: its row takes the next id past every id of that code in either side's file and in the project at HEAD and each remote tip, and its `#after/`, `#of/` and `#from/` mentions on lines it added follow. A conflict in the text merge falls back to both sides' lines, and a row edited on both sides stays once, the copy that differs from the base; when both differ, the one whose checkbox moved off the base's, and of two moves the close (ar-6521: razer's merged close of ar-5917 lost to this host's start on 2026-11-30, and the row stood open with its PR merged). A reopen of a closed row beats an edit of it. `.ids` takes the higher number per code. The old id is logged (`merge-board: ... was taken on both hosts`), and once the merge is committed (by a sync or by hand) the next sync points the agent-queue item that worked that row, active or done since the two hosts parted, at the new id (`agent-queue rehome --to`, ar-6517, ar-13375): it reads each merge since `renumber-seen` in the state dir, and an item whose words fit the other host's row as well stays on the old id. A renumbered `epic(` row's plans follow it too: each plan its `#plan/<slug>` tags name (`<slug>.md` in the plan store, the tag `plan_epic_propose` files) whose `epic:` line names the old id names the new one (`queue::planfollow`, ar-10171), and another plan on the old id stays. A phase line follows its renumbered row in its mark, `<!-- row:<id> -->`, in whichever plan holds it. When lines on the old id could be either host's row, the rows' briefs (`Phase N of the plan <path>`) place them, then the words they share, as for a row a phase took, which has no such brief; a line neither settles is left as it was. A `renumber: ... rehome failed`, `... no item followed`, `... could be either row's`, `... so write <id> by hand`, `... could not be rewritten` or `... no plan line that means this row still names` line names the `agent-queue rehome` to run or the id to write in the plan by hand. A `Task:` line in an item's brief is not rewritten. `.ids` may sit below a renumbered row until the next mint, which reads the rows too.

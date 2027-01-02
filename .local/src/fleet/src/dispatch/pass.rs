@@ -114,7 +114,7 @@ fn settle_as(pass: &mut Pass, outcome: &str, why: &str, keep: bool) -> Result<i3
     Ok(0)
 }
 
-/// A pass that did no work and did not fail: NOOP, or a verdict of agent-proof.sh's wait class.
+/// A pass that did no work and did not fail: NOOP, or a verdict of the wait class.
 fn idle(outcome: &str) -> bool {
     outcome == "NOOP" || agent_core::verdicts::is_wait(outcome)
 }
@@ -480,7 +480,7 @@ fn live_read(pass: &mut Pass) -> Result<bool, String> {
     said(super::kickpace::live_total(pass));
     mark(pass, "live");
     if pass.pace.total_live.is_empty() {
-        let stale = crate::core_cli::state::stale_secs().map_or_else(|e| e, |s| s.to_string());
+        let stale = crate::state_doc::stale_secs().map_or_else(|e| e, |s| s.to_string());
         let why = format!(
             "live sessions unreadable: the fleet state document ({}) is missing or older than {stale} s, or {} fails its check, so the live runs cannot be counted",
             pass.pace.state_file, pass.pace.run_types
@@ -757,7 +757,7 @@ fn stale_holder(
 /// sessions the pause ended and the pass is recorded NOOP, with no triage, judge, promote, job or start. The pause
 /// that ended 51 sessions also skipped the reap after them (2026-12-24, ar-11644).
 fn run_paused(pass: &mut Pass) -> bool {
-    let crate::agentctl::unit::Hold::Held { name, .. } = crate::agentctl::unit::runners_held(false)
+    let crate::runners_hold::Hold::Held { name, .. } = crate::runners_hold::runners_held(false)
     else {
         return false;
     };
@@ -826,11 +826,11 @@ fn settle_board(pass: &mut Pass, outcome: &str, why: &str, keep: bool) -> Result
 /// failure is named in the outcome (TRIAGE_FAILED), never stops the pass; the lines naming a row's key go to
 /// this log (ar-8684, ar-10755).
 fn triage_pass(pass: &mut Pass) {
-    let r = crate::ask::sys::run(
+    let r = crate::child::run(
         &["sh", "-c", "exec fleet-triage triage 2>&1"],
-        &crate::ask::sys::Opt {
+        &crate::child::Opt {
             env: &[("AGENTCTL_NAME", "fleet-bench")],
-            ..crate::ask::sys::Opt::quiet()
+            ..crate::child::Opt::quiet()
         },
     );
     if !r.ok() {

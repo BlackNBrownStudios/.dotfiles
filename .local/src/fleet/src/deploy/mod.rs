@@ -113,7 +113,7 @@ thread_local! {
 pub fn real(p: impl AsRef<Path>) -> String {
     #[cfg(test)]
     REAL_CALLS.with(|n| n.set(n.get() + 1));
-    crate::acct::link::readlink_f(p.as_ref())
+    crate::fs_path::readlink_f(p.as_ref())
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
@@ -130,17 +130,6 @@ pub fn phys_dir(dir: impl AsRef<Path>) -> Option<String> {
         .ok()
         .filter(|p| p.is_dir())
         .map(|p| p.to_string_lossy().into_owned())
-}
-
-/// `[ -L p ]`.
-pub fn is_link(p: impl AsRef<Path>) -> bool {
-    std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
-}
-
-/// `[ -e p ] || [ -L p ]`: something is there, a dangling link included.
-pub fn present(p: impl AsRef<Path>) -> bool {
-    let p = p.as_ref();
-    p.exists() || is_link(p)
 }
 
 /// `readlink p`: the link's text, None for no link.
