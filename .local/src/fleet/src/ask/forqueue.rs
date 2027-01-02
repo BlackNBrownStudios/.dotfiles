@@ -156,6 +156,11 @@ pub(crate) fn ask_post(p: &Post) -> Result<String, String> {
     }
 }
 
+/// `agent-ask drop <id> <why>`, run in this process: whether it took.
+pub(crate) fn drop_ask(id: &str, why: &str) -> bool {
+    super::TOOL.call(&["drop", id, why]).run().rc == 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

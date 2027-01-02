@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use super::Facts;
 use crate::ask::answer::approve_said;
 use crate::ask::cli::human_answer;
-use crate::ask::forqueue::{ask_post, board_of};
+use crate::ask::forqueue::{ask_post, board_of, drop_ask};
 use crate::dispatch_constants::map_path;
 use crate::queue::asks;
 use crate::queue::asktool::Post;
@@ -127,10 +127,4 @@ fn force_ask(
         drop_ask(old, &format!("PR {pr} is asked at {h} now: ask {id}"));
     }
     Ok(id)
-}
-
-/// `agent-ask drop <id> <why>`, run in this process. One it refuses stays pending, and forces nothing: the
-/// item names another ask, or none.
-fn drop_ask(id: &str, why: &str) {
-    crate::ask::TOOL.call(&["drop", id, why]).run();
 }

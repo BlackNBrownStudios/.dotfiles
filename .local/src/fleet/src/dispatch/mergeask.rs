@@ -15,7 +15,7 @@ use super::op::{item, Ops};
 use super::parked::Read;
 use super::prtree::{NoTree, Tree};
 use super::sys::logline;
-use crate::ask::forqueue::{ask_post, board_of, posting};
+use crate::ask::forqueue::{ask_post, board_of, drop_ask, posting};
 use crate::queue::asks;
 use crate::queue::asktool::Post;
 use crate::row_tags::human_approves;
@@ -225,11 +225,6 @@ pub(super) fn ask_drop(id: &str, why: &str) {
     if !drop_ask(id, why) {
         logline(&format!("ask {id}: not cancelled ({why})"));
     }
-}
-
-/// `agent-ask drop <id> <why>`, run in this process: whether it took.
-fn drop_ask(id: &str, why: &str) -> bool {
-    crate::ask::TOOL.call(&["drop", id, why]).run().rc == 0
 }
 
 /// pr_open_at_filing: the item's PR, read live now, is still open at `head`. A PR can merge between
