@@ -5,10 +5,11 @@ use super::{repo_key, Graph, Pr};
 
 /// The PR a ref to `repo` means, of `same`: the PRs with its number in repos of its [`repo_key`].
 /// A repo moved to another forge has one on each, and the ref's own spelling says which: the
-/// store's name for the repo, with or without its host.
+/// store's name for the repo, else that name without its host.
 fn named_pr<'p>(same: impl Iterator<Item = &'p Pr>, repo: &str) -> Option<&'p Pr> {
     same.max_by_key(|p| {
-        p.repo == repo || p.repo.split_once('/').is_some_and(|(_, tail)| tail == repo)
+        let tail = p.repo.split_once('/').map(|(_, t)| t);
+        (p.repo == repo, tail == Some(repo))
     })
 }
 
@@ -38,17 +39,25 @@ impl Graph<'_> {
         )
     }
 
-    /// The PR a release's number `n` means. The line names the repo where it is now and the number
-    /// is from where the PR merged, so it is the last one merged by the release's time `at`; with
-    /// none (a tag dated by its commit is a moment older than the merge), the first merged after.
-    pub(super) fn shipped_pr(&self, repo: &str, n: u64, at: Option<i64>) -> Option<&Pr> {
+    /// The PR number `n` means in a release of commit `sha` made `at`. The line names the repo
+    /// where it is now and the number is from where the PR merged, so it is the one merged as
+    /// `sha` (a tag dated by its commit is a moment older than that merge), else the last one
+    /// merged by `at`, else the first merged after.
+    pub(super) fn shipped_pr(
+        &self,
+        repo: &str,
+        n: u64,
+        sha: Option<&str>,
+        at: Option<i64>,
+    ) -> Option<&Pr> {
         let Some(at) = at else {
             return named_pr(self.numbered(repo, n), repo);
         };
         self.numbered(repo, n)
             .min_by_key(|p| match p.landed_at().and_then(crate::fleet::ts) {
-                Some(t) => (u8::from(t > at), (at - t).abs()),
-                None => (2, 0),
+                Some(_) if sha.is_some() && p.merge_sha.as_deref() == sha => (0, 0),
+                Some(t) => (1 + u8::from(t > at), (at - t).abs()),
+                None => (3, 0),
             })
     }
 }
@@ -97,7 +106,7 @@ mod tests {
             d.join("git.example.com__acme__app.jsonl"),
             [
                 r#"{"repo":"git.example.com/acme/app","number":5,"state":"OPEN","author":"kb","updated_at":"2027-01-02T10:49:16Z"}"#,
-                r#"{"repo":"git.example.com/acme/app","number":6,"state":"MERGED","author":"kb","updated_at":"2027-01-02T11:00:00Z","merged_at":"2027-01-02T11:00:00Z"}"#,
+                r#"{"repo":"git.example.com/acme/app","number":6,"state":"MERGED","author":"kb","updated_at":"2027-01-02T11:00:00Z","merged_at":"2027-01-02T11:00:00Z","merge_sha":"f6"}"#,
             ]
             .join("\n"),
         )
@@ -120,6 +129,14 @@ mod tests {
             Some("git.example.com/acme/app")
         );
         assert_eq!(of("Acme/other"), None);
+        // The old forge's own spelling wins over the new one's without its host.
+        let lower = ["acme/app", "git.example.com/acme/app"].map(|repo| Pr {
+            repo: repo.into(),
+            number: 6,
+            ..Default::default()
+        });
+        let hit = find_pr(&lower, "acme/app", 6).map(|p| p.repo.as_str());
+        assert_eq!(hit, Some("acme/app"));
     }
 
     #[test]
@@ -130,7 +147,9 @@ mod tests {
         let at = |s: &str| crate::fleet::ts(s).unwrap();
         let mut before = tag("v0.2.1", at("2026-12-18T03:24:56Z"));
         before.prs = vec![5, 6];
-        let mut after = tag("v0.2.2", at("2027-01-02T12:00:00Z"));
+        // Dated by its commit, seconds before the forge records the merge.
+        let mut after = tag("v0.2.2", at("2027-01-02T10:59:55Z"));
+        after.sha = Some("f6".into());
         after.prs = vec![6];
         let line = Line {
             kind: "release".into(),

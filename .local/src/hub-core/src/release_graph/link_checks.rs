@@ -362,7 +362,7 @@ impl Graph<'_> {
     fn unrowed_prs(&self, p: &str, t: &Tag, repo: &str, since: i64) -> Vec<String> {
         let mut out = vec![];
         for n in &t.prs {
-            let Some(pr) = self.shipped_pr(repo, *n, t.at) else {
+            let Some(pr) = self.shipped_pr(repo, *n, t.sha.as_deref(), t.at) else {
                 continue;
             };
             // A PR landed before the date is history nobody recorded, never a red.

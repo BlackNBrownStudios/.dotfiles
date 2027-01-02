@@ -827,12 +827,13 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// release -> rows: the board rows of the items that name the PRs of a release made `at`.
-    fn rows(&self, repo: Option<&str>, prs: &[u64], at: Option<i64>) -> Vec<String> {
+    /// release -> rows: the board rows of the items that name release `s`'s PRs.
+    fn rows(&self, repo: Option<&str>, s: &Shipment) -> Vec<String> {
         let mut out: Vec<String> = vec![];
         let Some(repo) = repo else { return out };
-        for n in prs {
-            let repo = self.shipped_pr(repo, *n, at).map_or(repo, |p| &p.repo);
+        for n in &s.prs {
+            let pr = self.shipped_pr(repo, *n, s.sha.as_deref(), s.at);
+            let repo = pr.map_or(repo, |p| &p.repo);
             for (p, id) in self.pr_rows(repo, *n) {
                 let row = format!("{p}:{id}");
                 if !out.contains(&row) {
@@ -850,7 +851,7 @@ impl<'a> Graph<'a> {
         };
         let mut h = history(line, channels);
         for s in &mut h {
-            s.row_ids = self.rows(line.repo.as_deref(), &s.prs, s.at);
+            s.row_ids = self.rows(line.repo.as_deref(), s);
             s.rows_text = Shown::note_kept(&if !s.row_ids.is_empty() {
                 cell(s.row_ids.iter().map(|r| {
                     r.split_once(':')
