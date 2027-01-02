@@ -24,9 +24,8 @@ pub(super) fn backfill_days(p: &Profile, done: &BTreeSet<Day>, floor: Option<Day
     let (Some(floor), Some(first)) = (floor, first_source_day(p)) else {
         return Vec::new();
     };
-    first
-        .iter_days()
-        .take_while(|d| *d < floor)
+    (0..day::between(first, floor))
+        .map(|n| day::add(first, n))
         .filter(|d| !done.contains(d))
         .collect()
 }
@@ -89,9 +88,8 @@ pub(super) fn first_source_day(p: &Profile) -> Option<Day> {
 pub(super) fn owed_days(done: &BTreeSet<Day>, floor: Option<Day>, today: Day) -> Vec<Day> {
     let yesterday = day::add(today, -1);
     let first = floor.unwrap_or(yesterday).min(yesterday);
-    first
-        .iter_days()
-        .take_while(|d| *d <= yesterday)
+    (0..=day::between(first, yesterday))
+        .map(|n| day::add(first, n))
         .filter(|d| !done.contains(d))
         .collect()
 }

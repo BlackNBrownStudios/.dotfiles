@@ -407,7 +407,7 @@ enum Unread {
 
 /// `pipeline --check <kind>`: one line and exit 1 when the queue's flow is off: while the mix is on,
 /// a class of service starved (agent-queue mix; off, nothing balances the classes), or a queued item a
-/// reap step would return to its board row (dispatch/heldrows.rs, the one selection the reap and
+/// reap step would return to its board row (queue/heldrows.rs, the one selection the reap and
 /// starved read, so the watch never counts a hold no reap step moves), or an urgent or high chain
 /// whose handoff p90 over 24h is past an hour (counting only handoffs whose successor started after
 /// the watch's fix watermark, so a merged fix clears it at once; ar-9864), or an active item no

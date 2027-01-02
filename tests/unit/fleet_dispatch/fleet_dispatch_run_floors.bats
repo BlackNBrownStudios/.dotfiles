@@ -181,8 +181,21 @@ pace_shut() {
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   refute_output --partial 'started queue item r1'
-  # NEGATIVE CONTROL: with room for a session here, the red starts here, never on the worker.
+  # With that room, the red still waits for an account under its weekly pace, and for fleet-assess.
   printf 'MemTotal: 10485760 kB\nMemAvailable: 3670016 kB\n' > "$DISPATCH_MEMINFO"
+  acct main:pace
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'over its weekly pace'
+  refute_output --partial 'started queue item r1'
+  acct main:ok
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'fleet-assess says HOLD'
+  refute_output --partial 'started queue item r1'
+  stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  # NEGATIVE CONTROL: with room for a session here, the red starts here, never on the worker.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started queue item r1'

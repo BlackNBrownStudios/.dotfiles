@@ -202,10 +202,10 @@ fj_page() { local IFS=,; printf '{"total_count":0,"workflow_runs":[%s]}' "$*"; }
 
 fj_serve() { cat > "$FJD/$(echo "repos/o/fj/actions/tasks?limit=50&page=$1" | tr '/?&=' '____')"; }
 
-# fj_run <run> <stopped> [status]: serves o/fj's actions/runs?run_number=<run>
+# fj_run <run> <stopped> [status]: serves o/fj's actions/runs?run_number=<run>&page=1
 fj_run() {
   printf '{"total_count":1,"workflow_runs":[{"index_in_repo":%s,"status":"%s","stopped":"%s"}]}' "$1" "${3:-success}" "$2" \
-    > "$FJD/$(echo "repos/o/fj/actions/runs?run_number=$1" | tr '/?&=' '____')"
+    > "$FJD/$(echo "repos/o/fj/actions/runs?run_number=$1&page=1" | tr '/?&=' '____')"
 }
 
 # feed <cursor> <epoch> <next> <more> <records json> [<run json>...]: one page of the exporter feed,

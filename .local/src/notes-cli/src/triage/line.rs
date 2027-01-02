@@ -754,9 +754,18 @@ fn post_project_ask(first: &str, why: &str, context: &str, projects: &[String], 
     post_ask(first, &opts, first, why, &context, q)
 }
 
-/// `agent-ask post` of an approval the sweep resumes with `--answer`. Not this runner's session or
-/// pane: the ask is the lines', and the runner must not read as blocked on it.
+/// Who the ask is from. Never the runner's own name: a runner with a pending ask under its name reads
+/// as blocked on it (fleet `proof.rs`).
+const ASKER: &str = "inbox-triage-ask";
+
+/// `agent-ask post` of an approval the sweep resumes with `--answer`.
 pub(super) fn post_ask(p: &str, opts: &str, rec: &str, why: &str, context: &str, q: &str) -> Out {
+    run_cmd(&mut ask_cmd(p, opts, rec, why, context, q), None)
+}
+
+/// Not this runner's session or pane: the ask is the lines', and the runner must not read as blocked
+/// on it.
+fn ask_cmd(p: &str, opts: &str, rec: &str, why: &str, context: &str, q: &str) -> Command {
     let mut c = Command::new("agent-ask");
     c.env_remove("CLAUDE_CODE_SESSION_ID")
         .env_remove("TMUX")
@@ -772,8 +781,9 @@ pub(super) fn post_ask(p: &str, opts: &str, rec: &str, why: &str, context: &str,
         opts,
     ]);
     c.args(["--recommend", rec, "--why", why, "--context", context]);
+    c.args(["--agent", ASKER]);
     c.args(["--resume", "run:notes inbox-triage --answer", "--", q]);
-    run_cmd(&mut c, None)
+    c
 }
 
 /// The answer between INBOX-ANSWER-START and -END, cleaned to printable lines of 300 characters,
@@ -796,6 +806,14 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn an_ask_names_its_poster_and_never_the_runner() {
+        let c = ask_cmd("demo", "a=b", "a", "why", "context", "q?");
+        let args: Vec<_> = c.get_args().collect();
+        assert!(args.windows(2).any(|w| w == ["--agent", ASKER]));
+        assert_ne!(ASKER, super::super::NAME);
     }
 
     #[test]

@@ -26,6 +26,10 @@ pub fn split_row_prefix(text: &str) -> Option<&str> {
     row_prefix(text).map(|(_, _, title)| title)
 }
 
+/// What the title of release-cut's release PR row starts with. release-cut writes it and the notes
+/// intake gate knows the row by it, so both read this one.
+pub const RELEASE_PREPARE: &str = "run(release): prepare ";
+
 /// A row line's `(type, area)`, when its text (hashtags aside) opens with a well-formed
 /// `type(area): `.
 pub fn row_type_area(line: &str) -> Option<(String, String)> {
