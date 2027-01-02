@@ -223,6 +223,41 @@ allowed() { assert_success; assert_output ''; }
   done
 }
 
+@test "a gh short option gets one verdict attached to its value or apart from it (ar-13593)" {
+  # other is a clone whose origin has no v0.5.2, so -R decides the release verdict
+  g init --bare -b main "$T/other.git"
+  g init -b main "$T/other"
+  g -C "$T/other" remote add origin "$T/other.git"
+  printf '{"paths": {"%s": "game", "%s": "other"}}' "$T/game" "$T/other" >"$T/project-map.json"
+  local pair spaced
+  for pair in 'gh secret set X -e prod|gh secret set X -eprod' 'gh secret set X -e prod|gh secret set X -e=prod' \
+              'gh secret set X -u -e prod|gh secret set X -ueprod' 'gh secret delete X -e prod|gh secret delete X -eprod' \
+              'gh variable set X -e prod -b 1|gh variable set X -eprod -b1' 'gh -e prod secret set X|gh -eprod secret set X' \
+              'gh release create v0.5.2 -R o/other|gh release create v0.5.2 -Ro/other' \
+              'gh release create v0.5.2 -R o/other|gh release create v0.5.2 -R=o/other' \
+              'gh release create v0.5.2 -d -R o/other|gh release create v0.5.2 -dRo/other' \
+              'gh -R o/other release create v0.5.2|gh -Ro/other release create v0.5.2' \
+              'gh release create -n -t v9.9.9|gh release create -n-t v9.9.9' \
+              'gh workflow run release.yml -R o/other -f tag=v0.5.2|gh workflow run release.yml -Ro/other -ftag=v0.5.2' \
+              'gh repo deploy-key -t x add k.pub|gh repo deploy-key -tx add k.pub' \
+              'gh api repos/o/game/git/tags -f tag=v0.5.5 -f object=abc|gh api repos/o/game/git/tags -ftag=v0.5.5 -fobject=abc'; do
+    run at "$T/game" "${pair%%|*}"
+    denied
+    spaced="$output"
+    run at "$T/game" "${pair#*|}"
+    denied
+    assert_output "$spaced"
+  done
+  # the same letters inside another option's value, or naming a repo that has the tag, stay allowed
+  for pair in 'gh release create v0.5.2 -R o/game|gh release create v0.5.2 -Ro/game' \
+              'gh secret set X -b prod -R o/r|gh secret set X -bprod -Ro/r' 'gh secret set X -b xe|gh secret set X -bxe'; do
+    run at "$T/game" "${pair%%|*}"
+    allowed
+    run at "$T/game" "${pair#*|}"
+    allowed
+  done
+}
+
 @test "negative control: ordinary pushes, tags and reruns pass" {
   local c
   for c in 'git push origin HEAD' 'git push -u origin feat/x' 'git push origin fix-v1.2-bug' 'git tag -l "v*"' 'git tag --contains HEAD' \

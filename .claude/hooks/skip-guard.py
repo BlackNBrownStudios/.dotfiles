@@ -154,7 +154,7 @@ def posts_status(argv):
 
 def applies_label(argv, label):
     """True when a gh argv applies label (any case: GitHub label names are case-insensitive): an
-    edit's --add-label, a create's --label or -l (also attached, `-lname`), or a `gh api` write on a
+    edit's --add-label, a create's --label or -l (attached or not: gh_args), or a `gh api` write on a
     labels path that names it or reads its body unseen (api_write)."""
     words, label = FORGE.gh_words(argv), label.casefold()
     if words[:1] == ["api"]:
@@ -162,14 +162,12 @@ def applies_label(argv, label):
     if words[:1] not in (["pr"], ["issue"]) or words[1:2] not in (["edit"], ["create"]):
         return False
     flags = ("--add-label",) if words[1] == "edit" else ("--label", "-l")
-    it = iter(argv[1:])
+    it = iter(FORGE.gh_args(argv)[1:])
     for a in it:
         if a in flags:
             value = next(it, "")
         elif a.startswith(tuple(f + "=" for f in flags)):
             value = a.split("=", 1)[1]
-        elif "-l" in flags and a.startswith("-l") and not a.startswith("--"):
-            value = a[2:]
         else:
             continue
         if label in (v.strip().casefold() for v in value.split(",")):
