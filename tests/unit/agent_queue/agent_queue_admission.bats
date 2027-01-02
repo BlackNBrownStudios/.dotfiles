@@ -39,15 +39,15 @@ KNOWN=(
 )
 
 # calls <root> -> "<file>\t<line>\t<text>" for each line under <root>/.local/bin, or in a split tool's folder
-# (<root>/.local/src/<tool>/<tool> and its lib/; grep -r skips the bin symlink) or in the Rust fleet crate
-# (<root>/.local/src/fleet/src, whose argv arrays the JSON-argv form matches), that runs an add: the
+# (<root>/.local/src/<tool>/<tool> and its lib/; grep -r skips the bin symlink) or in the Rust fleet and
+# fleet-store crates (<root>/.local/src/<crate>/src, whose argv arrays the JSON-argv form matches), that runs an add: the
 # command at the start of a line, after $( or |, after env assignments, or as a JSON argv. Prose
 # naming it (a die message, a brief) and agent-queue itself are not callers.
 calls() {
   local d="$1/.local/bin" ds=("$1/.local/bin") l
   [ -d "$d" ] || return 0
   for l in "$1"/.local/src/*/lib; do [ -d "$l" ] && ds+=("$l" "${l%/lib}/$(basename "${l%/lib}")"); done
-  [ -d "$1/.local/src/fleet/src" ] && ds+=("$1/.local/src/fleet/src")
+  for l in fleet fleet-store; do [ -d "$1/.local/src/$l/src" ] && ds+=("$1/.local/src/$l/src"); done
   grep -rnE '(^[[:space:]]*|\$\(|\|[[:space:]]*|[A-Z_]+=[^[:space:]]+[[:space:]]+)agent-queue add|"agent-queue", *"add"|\$[A-Z_]*QUEUE_CMD add' "${ds[@]}" 2>/dev/null \
     | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(#|//)' \
     | sed -E 's/^([^:]+):([0-9]+):/\1\t\2\t/' \

@@ -132,6 +132,7 @@
 .local/src/agent-web    .local/src/clippy.toml
 .local/src/fleet        .local/src/clippy.toml
 .local/src/fleet-base   .local/src/clippy.toml
+.local/src/fleet-store  .local/src/clippy.toml
 .local/src/hub-core     .local/src/clippy.toml
 .local/src/hub-core    .local/src/schedules-sync/schedules_sync/config.py
 .local/src/hub-tui      .local/src/clippy.toml

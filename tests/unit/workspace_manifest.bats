@@ -67,3 +67,47 @@ tool: takes no workspace lint level, so it sets [lints] workspace = true
 workspace: no member takes old
 OUT
 }
+
+# unlinted SRC INPUTS -> one line per member whose clippy.toml has no row in INPUTS (tests/rust-inputs.txt), so a change
+# to that file would lint every crate but it: the workspace's for fleet-base and the crates on it, agent-core's for the
+# rest (agent-core holds its own). Exit 1 when it printed any.
+unlinted() {
+  python3 -I - "$1" "$2" <<'PY'
+import pathlib, sys, tomllib
+
+src = pathlib.Path(sys.argv[1])
+rows = {tuple(l.split()) for l in pathlib.Path(sys.argv[2]).read_text().splitlines() if l and not l.startswith("#")}
+load = lambda p: tomllib.loads(p.read_text())
+out = []
+for m in load(src / "Cargo.toml")["workspace"]["members"]:
+    man = load(src / m / "Cargo.toml")
+    on_base = m == "fleet-base" or any("fleet-base" in man.get(f"{k}dependencies", {}) for k in ("", "dev-", "build-"))
+    want = (f".local/src/{m}", ".local/src/clippy.toml" if on_base else ".local/src/agent-core/clippy.toml")
+    if m != "agent-core" and want not in rows:
+        out.append(" ".join(want))
+print("\n".join(out), end="")
+sys.exit(bool(out))
+PY
+}
+
+@test "every member is linted again when its clippy.toml changes" {
+  run unlinted "$ROOT/.local/src" "$ROOT/tests/rust-inputs.txt"
+  assert_success
+  assert_output ''
+}
+
+@test "negative control: a crate on fleet-base, or off it, with no clippy.toml row is named" {
+  local src="$BATS_TEST_TMPDIR/src"
+  mkdir -p "$src/fleet-base" "$src/on" "$src/off"
+  printf '[workspace]\nmembers = ["fleet-base", "on", "off"]\n' >"$src/Cargo.toml"
+  : >"$src/fleet-base/Cargo.toml"
+  printf '[dependencies]\nfleet-base = { path = "../fleet-base" }\n' >"$src/on/Cargo.toml"
+  : >"$src/off/Cargo.toml"
+  printf '.local/src/fleet-base .local/src/clippy.toml\n' >"$src/rows"
+  run unlinted "$src" "$src/rows"
+  assert_failure
+  assert_output - <<'OUT'
+.local/src/on .local/src/clippy.toml
+.local/src/off .local/src/agent-core/clippy.toml
+OUT
+}
