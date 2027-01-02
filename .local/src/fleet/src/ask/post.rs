@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod session_form;
-use session_form::{session_approval, session_recommend};
+use session_form::{human_yes_kind, session_approval, session_recommend};
 
 /// The judge step's "go on": the ask is still the human's, so deliver it.
 const GO_ON: i32 = 10; // mechanism: the bash post's continue code
@@ -1133,12 +1133,7 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
     one_per_session(env, &p.owner, &p.blocker)?;
     settle_kind(env, &mut p, &all)?;
     check_recommend(&p.options, &p.recommend, &p.why)?;
-    if p.human_yes && p.kind != "approval" {
-        return no(
-            "post: --human-yes is for --kind approval: the judge answers a question or a gate",
-            EX_BAD_CALL,
-        );
-    }
+    human_yes_kind(&p)?;
     machine_wait(&p)?;
     session_recommend(&p)?;
     post_check(env, &mut p)?;
