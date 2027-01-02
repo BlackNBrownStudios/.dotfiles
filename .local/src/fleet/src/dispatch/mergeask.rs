@@ -251,7 +251,6 @@ pub(super) fn short(head: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fleet_base::json::parse;
 
     #[test]
     fn every_row_of_the_human_merges_pr_table() {
