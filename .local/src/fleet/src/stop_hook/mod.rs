@@ -6,13 +6,14 @@
 //!
 //! The git check runs only when this session changed files (stop-session-changes.py), or, with no
 //! session id, when the tree is dirty. The post steps run every Stop: register, sync-plans,
-//! empty-wakes, regen-anchor, ask-filed, coord-watch, session-spend, item-open, self-close, and last
-//! wind-down, which a block holds for the next Stop and a failed check defers.
+//! empty-wakes, regen-anchor, ask-filed, coord-watch, session-spend, item-open, placed, self-close, and
+//! last wind-down, which a block holds for the next Stop and a failed check defers.
 //!
 //! `stop_hook_active` (Claude re-running the hook after a block) ends it at once, unless this
 //! session armed a wind-down: that retry runs only the wind-down step, so the teardown still fires.
 
 mod git_check;
+mod placed;
 pub(crate) mod plans;
 mod spend;
 mod waits;
@@ -38,6 +39,9 @@ pub(crate) struct Stop {
     pub(crate) item: String,
     pub(crate) project: String,
     pub(crate) at: Roots,
+    /// The git check or an earlier step blocked this Stop, so a later block never reaches the session: a
+    /// step that tells it something once keeps that for the next Stop.
+    pub(crate) held: bool,
     log: Option<File>,
 }
 
@@ -55,6 +59,10 @@ pub(crate) struct Roots {
     pub(crate) marks: PathBuf,
     /// coord-watch's marks.
     pub(crate) coord: PathBuf,
+    /// The chain event log, which names the session that filed each task.
+    pub(crate) events: PathBuf,
+    /// placed's marks: what each session filed and was told.
+    pub(crate) placed: PathBuf,
 }
 
 impl Roots {
@@ -66,6 +74,8 @@ impl Roots {
             spin: agent_core::store::path("spin-down"),
             marks: agent_core::paths::state_home().join("self-close"),
             coord: crate::coord_watch::state_dir(),
+            events: crate::queue::whereis::events_log(),
+            placed: agent_core::paths::state_home().join("placed"),
         }
     }
 }
@@ -80,6 +90,7 @@ impl Stop {
             item: fleet_base::var("AGENT_QUEUE_ITEM"),
             project,
             at,
+            held: false,
             log: None,
             p,
         }
@@ -193,6 +204,8 @@ fn finish(
     post: fn(&mut Stop, bool, bool),
 ) -> i32 {
     let failed = changed(stop, cwd) && !git_check::run(stop);
+    // Exit 2 shows the session stderr alone, so a post step's block on stdout is lost.
+    stop.held = failed;
     if !checks_only {
         post(stop, armed, failed);
     }
@@ -241,7 +254,7 @@ fn post(stop: &mut Stop, armed: bool, failed: bool) {
             stop.note(&format!("register: {e}"));
         }
         plans::sync(stop);
-        let steps: [(&str, Step); 7] = [
+        let steps: [(&str, Step); 8] = [
             ("empty-wakes", |s| match s.attended {
                 true => crate::sessions::empty_wakes::check(&s.p),
                 false => None,
@@ -251,6 +264,7 @@ fn post(stop: &mut Stop, armed: bool, failed: bool) {
             ("coord-watch", waits::coord_watch),
             ("session-spend", spend::run),
             ("item-open", waits::item_open),
+            ("placed", placed::run),
             ("self-close", waits::self_close),
         ];
         for (name, step) in steps {
@@ -259,7 +273,10 @@ fn post(stop: &mut Stop, armed: bool, failed: bool) {
                 Some(_) => stop.note(&format!(
                     "{name} also blocked; the first block stands: {reason}"
                 )),
-                None => first = Some(reason),
+                None => {
+                    stop.held = true;
+                    first = Some(reason);
+                }
             }
         }
     }

@@ -119,5 +119,5 @@ pub mod takes;
 pub mod tallies;
 pub mod waiting;
 pub(crate) mod waitpath;
-mod whereis;
+pub(crate) mod whereis;
 pub mod writers;

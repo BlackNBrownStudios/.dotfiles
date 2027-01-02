@@ -16,6 +16,8 @@ pub(crate) fn stop_at(dir: &Path, extra: &str) -> Stop {
         spin: dir.join("spin"),
         marks: dir.join("marks"),
         coord: dir.join("coord"),
+        events: dir.join("ingest.jsonl"),
+        placed: dir.join("placed"),
     };
     Stop::new(&payload, "demo".into(), at)
 }
@@ -130,7 +132,11 @@ fn sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 
 thread_local!(static POSTED: std::cell::Cell<Option<(bool, bool)>> = const { std::cell::Cell::new(None) });
 
-fn posted(_: &mut Stop, armed: bool, failed: bool) {
+fn posted(stop: &mut Stop, armed: bool, failed: bool) {
+    assert_eq!(
+        stop.held, failed,
+        "a failed check holds what a step tells once"
+    );
     POSTED.with(|p| p.set(Some((armed, failed))));
 }
 

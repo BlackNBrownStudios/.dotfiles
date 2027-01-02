@@ -131,6 +131,7 @@ pub(super) fn self_close(stop: &mut Stop) -> Verdict {
     let marks = stop.at.marks.clone();
     if i.is_empty()
         || !stop.attended
+        || stop.held
         || stop.at.spin.join(format!("{sid}.request")).is_file()
         || marks.join(&sid).exists()
     {
