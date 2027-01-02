@@ -283,6 +283,7 @@ mod tests {
         let own = [
             "Phase 13b of the plan /p/first.md: move it",
             "goal: its first goal, merged as the plan lays out",
+            "check: the plan's Phases checklist ticks phase 13b with the PR that landed it, and its checks ran green",
             "goal: written by hand",
         ];
         let mark = planscan::taken_mark(&[]);
