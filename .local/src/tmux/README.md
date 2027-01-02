@@ -41,9 +41,8 @@ the git branch on every prompt, so a name-based marker never survives.
   `x` clear, `l` list. It is a native one-shot key table, so one key and you
   are back to normal.
 - Status bar shows `*` for important and `+` for pinned.
-- `Prefix+w` is the window chooser with a tag column, then each session's stage and labels
-  (`../fleet/docs/fleet-state.md`, "Labels and stages on screen"); `Prefix+C-w` filters to tagged or
-  labelled windows only.
+- `Prefix+w` (or `Prefix+C-w`) is the window chooser with a tag column, then each session's stage and labels
+  (`../fleet/docs/fleet-state.md`, "Labels and stages on screen").
 - `tmux-tags pick` is an fzf picker over **every** window where you tag the row **under
   the cursor**: `C-i` important, `C-p` pinned, `C-a` agent, `C-x` clear, `Enter`
   jumps. The list reloads in place so the tag column updates as you go.
@@ -158,7 +157,7 @@ containing a space cannot be expressed there (such a line is skipped).
 
 | Server | Sessions | Lands on |
 |---|---|---|
-| `hub` - personal | **hub** (+ window `board`: hub, and window `shepherd`, the fleet lead's pass, which `fleet-shepherd run` owns and replaces in place), dotfiles, home-config, platform and unity-core-playground (on demand): main checkouts only | today's daily note |
+| `hub` - personal | **hub** (+ windows `board`: hub, on demand, and `shepherd`, the fleet lead's pass, which `fleet-shepherd run` replaces in place); on demand dotfiles, home-config, platform and unity-core-playground: main checkouts only | today's daily note |
 | `lab` - agents | every worktree session, `<repo>-agent-N`, started by hand or by `fleet-dispatch` | no landing page: root resumes the last worktree session |
 | `work` - client work | declared in the private overlay | that client's project index |
 
@@ -192,7 +191,7 @@ path from vanishing silently.
 
 #### Which world a directory belongs to
 
-The manifests are also the **routing table**, and `tmux-world` (`fleet/src/tmx/worlds.rs`) is the one reader every opener calls. Which world gets what, how to add a repo, and the list of openers: [`.config/tmux-servers/README.md`](../../.config/tmux-servers/README.md). Pick a directory and you land in its world, hopping servers if that is where it lives:
+The manifests are also the **routing table**, and `tmux-world` (`fleet/src/tmx/worlds.rs`) is the one reader every opener calls. Which world gets what, how to add a repo, and the list of openers: [`.config/tmux-servers/README.md`](../../../.config/tmux-servers/README.md). Pick a directory and you land in its world, hopping servers if that is where it lives:
 
 | Picked | Goes to | Because |
 |---|---|---|

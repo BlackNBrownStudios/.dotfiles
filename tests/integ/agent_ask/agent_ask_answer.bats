@@ -67,6 +67,37 @@ load 'common'
   relay_fixture typed "wait on $id" "something else"
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --quote "wait on $id" --by human "$id" wait
   assert_success
+  # A judge human-only mark requires the same id proof as the text-based human floor (ar-13561).
+  id="$(post demo 'apply the recommendation?')"
+  printf 'judge_human_only: true\n' >> "$(ask_file "$id")"
+  relay_fixture typed 'only show me the ones that need me' 'The current list is ready.'
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'only show me the ones that need me' "$id" yes
+  assert_failure 1
+  assert_output --partial 'is in neither what the human was shown nor their words'
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  refute_output --partial 'relayed_by:'
+  id="$(post demo 'try the reversible change?')"
+  printf 'judge_human_only: false\n' >> "$(ask_file "$id")"
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'only show me the ones that need me' "$id" yes
+  assert_success
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'; assert_line 'answered_by: human'
+  local proof
+  for proof in shown typed; do
+    id="$(post demo 'apply the recommendation?')"
+    printf 'judge_human_only: true\n' >> "$(ask_file "$id")"
+    if [ "$proof" = shown ]; then
+      relay_fixture answer 'yes' "Ask $id: apply the recommendation?"
+    else
+      relay_fixture typed "yes to $id" 'The current list is ready.'
+    fi
+    run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote yes "$id" yes
+    assert_success
+    run "$AGENT_ASK" show "$id"
+    assert_line 'status: answered'; assert_line 'answered_by: human'
+    assert_line 'relayed_by: sid-r'
+  done
 }
 
 @test "said: the human's words in this attended session pass; other words, a dispatched session or none fail (ar-6059)" {
@@ -103,7 +134,7 @@ load 'common'
   # A reply naming no option, a word that only contains one, or both options records no answer,
   # but still takes the ask off the list: 2026-11-06 "I already clicked that" left one pending.
   for msg in "sorry i already clicked that" "ok how many phases left?" "go now or later, you pick"; do
-    b="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" 'run the cleanup now?')"
+    b="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --no-recommend knowledge --project demo --options "$opts" 'run the cleanup now?')"
     run --separate-stderr "$AGENT_ASK" settle-session sid-1 answered "$msg"
     assert_output --partial "ask $b ("
     assert_output --partial "was cancelled"
@@ -114,21 +145,21 @@ load 'common'
   done
   # A one-letter option is named only as a token of its own: "a" before a word is the article.
   for msg in "found a new problem first" "A different plan, then" "a or b, whichever"; do
-    c="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options 'a=yes|b=no' 'three?')"
+    c="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --no-recommend knowledge --project demo --options 'a=yes|b=no' 'three?')"
     "$AGENT_ASK" settle-session sid-1 answered "$msg"
     run "$AGENT_ASK" show "$c"
     assert_line 'status: cancelled'
   done
   for msg in "B, it is a better fit" "go with b" "b (a is out of date)"; do
-    c="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options 'a=yes|b=no' 'four?')"
+    c="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --no-recommend knowledge --project demo --options 'a=yes|b=no' 'four?')"
     "$AGENT_ASK" settle-session sid-1 answered "$msg"
     run "$AGENT_ASK" show "$c"
     assert_line 'answer: b'
   done
   # A board's typed-in answer settles nothing: `answer` already closed its ask (2026-11-05 it
   # stamped "a" on every other ask of the session).
-  c="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options 'a=yes|b=no' 'one?')"
-  d="$(CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" post --project demo --options 'a=yes|b=no' 'two?')"
+  c="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --no-recommend knowledge --project demo --options 'a=yes|b=no' 'one?')"
+  d="$(CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" post --no-recommend knowledge --project demo --options 'a=yes|b=no' 'two?')"
   sed -i 's/^claude_session: .*/claude_session: sid-1/' "$HOME/.agent/asks/demo/$d.md"
   "$AGENT_ASK" answer "$c" a 2>/dev/null
   "$AGENT_ASK" settle-session sid-1 answered "Answer to ask $c: a"
@@ -285,7 +316,7 @@ load 'common'
     assert_line 'answer: '
   done
   # An ask with no recommend records no answer.
-  id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" 'drop the duplicate?')"
+  id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --no-recommend knowledge --project demo --options "$opts" 'drop the duplicate?')"
   "$AGENT_ASK" settle-session sid-1 answered "why ask me, do it" >/dev/null
   run "$AGENT_ASK" show "$id"
   assert_line 'status: cancelled'
@@ -297,9 +328,11 @@ load 'common'
 @test "settle-session: an ask a queue item waits on stays pending on a reply that names no option" {
   local opts='go=run it now|later=run it later' a b
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
-  a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" 'start the next phase?')"
+  a="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --no-recommend knowledge --project demo --options "$opts" 'start the next phase?')"
   AQ="$AGENT_ASK_QUEUE_CMD" legacy next-phase "tags: tier3 ask:$a=go+later" --project demo "the next phase" >/dev/null
-  "$AGENT_ASK" settle-session sid-1 answered "ok thanks, can you wind down"
+  run "$AGENT_ASK" settle-session sid-1 answered "ok thanks, can you wind down"
+  assert_output --partial "ask $a (\"start the next phase?\") stays pending: a queue item waits on its answer"
+  assert_output --partial "agent-ask answer --by human --quote '<their words>' $a <one of: go, later>"
   run "$AGENT_ASK" show "$a"
   assert_line 'status: pending'
   # Naming an option still answers it.
@@ -307,7 +340,7 @@ load 'common'
   run "$AGENT_ASK" show "$a"
   assert_line 'answer: go'
   # Negative control: an item done with it no longer holds it, so the reply cancels as before.
-  b="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" 'and the one after?')"
+  b="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --no-recommend knowledge --project demo --options "$opts" 'and the one after?')"
   AQ="$AGENT_ASK_QUEUE_CMD" legacy old "tags: ask:$b=go" --project demo "an old phase" >/dev/null
   "$AGENT_ASK_QUEUE_CMD" move old done --status cancelled >/dev/null
   "$AGENT_ASK" settle-session sid-1 answered "ok thanks"
@@ -364,7 +397,7 @@ load 'common'
 
 # set_ask <question>: a pending ask whose option off sets pace.PACE_SLACK_PCT to 0.
 set_ask() {
-  "$AGENT_ASK" post --project demo --options 'off=stop release rows|keep=leave them on' \
+  "$AGENT_ASK" post --no-recommend knowledge --project demo --options 'off=stop release rows|keep=leave them on' \
     --set 'pace.PACE_SLACK_PCT=0|' "$1"
 }
 

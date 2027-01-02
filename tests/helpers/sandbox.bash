@@ -40,18 +40,13 @@ NOTES_ROLL="$REPO_ROOT/.local/bin/notes-roll"
 # The REAL agentctl, by path. `agentctl` on PATH is a stub (fleet-view's mutation verbs are
 # asserted through it), so a test of agentctl's own contract must not go through PATH.
 AGENTCTL_BIN="$REPO_ROOT/.local/bin/agentctl"
-# The shared lab-feed parser, same reason again. Its other consumer lives in the private
-# overlay (lab-sync's regen-project-index.sh), so this suite is where the grammar is pinned.
-LAB_FEED_LIB="$REPO_ROOT/.local/lib/lab-feed.sh"
-# The shared AUTO-block splicer, same reason again.
-MD_SPLICE_LIB="$REPO_ROOT/.local/lib/md-splice.sh"
 # The chain event writer agent-queue, fleet-dispatch and agent-land share, same reason again.
 CHAIN_EVENT_LIB="$REPO_ROOT/.local/lib/chain-event.sh"
 # No suite reads the real roster: a test
 # that wants workers writes its own inventory and points FLEET_INVENTORY at it.
 FLEET_INVENTORY=/nonexistent/fleet-inventory.yml
 unset FLEET_HOSTS_JSON
-export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB FLEET_INVENTORY
+export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN CHAIN_EVENT_LIB FLEET_INVENTORY
 
 # store-sync --bg forks with setsid, out of the test's process tree, so a fork outlives its bats run
 # (ar-4050): every sync runs in the foreground, and store_sync.bats tests the fork with =0. A suite
@@ -368,7 +363,7 @@ sandbox_stubs() {
   sandbox_split_tool agent-ask shared
   # ask-resume too (P8): `agent-ask answer` runs it by name, and the tests drive it by name.
   sandbox_split_tool ask-resume shared
-  # agent-core is the shared verbs the bash libs call (proof, live sessions, transcripts, the state doc, the roster), found on PATH like agent-ask; the project registry verbs (`agent-core project`) are among them.
+  # agent-core is the shared verbs bash calls (proof, live sessions, transcripts, the state doc, the roster), found on PATH like agent-ask; the project registry verbs (`agent-core project`) are among them.
   sandbox_split_tool agent-core shared
   # fleet-host-run is a command on a fleet worker; a test that needs one stubs `ssh` (helpers/fleet_ssh.bash).
   sandbox_split_tool fleet-host-run shared
@@ -422,12 +417,6 @@ sandbox_deployed() {
   # fleet-view's four data roots. They already default under $HOME, so the HOME redirect in sandbox_home
   # relocates them for free; they are exported explicitly anyway so a test can point
   # one at an empty dir to exercise the "nothing here" branch without touching the others.
-  # Mirror the DEPLOYED lib path. Several subjects source ~/.local/lib/*.sh directly
-  # (agent-proof.sh has no env override and is sourced by five runners), and
-  # sandbox_init rewrites $HOME -- so without this the source silently no-ops and a
-  # test asserting on proof output sees an empty file rather than a failure.
-  mkdir -p "$HOME/.local/lib"
-  ln -sfn "$REPO_ROOT/.local/lib/"{agent-proof,lab-feed,md-splice,agent-store}.sh "$HOME/.local/lib/"
 
   export AGENTCTL_CONF_DIR="$HOME/.config/agentctl/agents"
   export AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"

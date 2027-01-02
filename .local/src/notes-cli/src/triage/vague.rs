@@ -651,4 +651,82 @@ mod tests {
         assert_eq!(late.vague_wake(), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    fn held(from: &str, text: &str, why: &str) -> (String, String, String) {
+        (from.into(), text.into(), why.into())
+    }
+
+    #[test]
+    fn the_ask_numbers_each_line_and_cuts_a_long_one() {
+        let long = |n| "x".repeat(n);
+        let got = vague_entries(&[held("p", "a", "no verb"), held("outbox", &long(100), "")]);
+        let want = format!("1. [p] a (no verb); 2. [outbox] {}", long(100));
+        assert_eq!(got, want);
+        let got = vague_entries(&[held("p", &long(101), &long(70))]);
+        let want = format!("1. [p] {}... ({})", long(97), long(60));
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_skipped_line_is_dropped_held_or_left_by_who_wrote_it_and_why() {
+        let mut p = Pass {
+            dry: true,
+            ..Default::default()
+        };
+        let mut left = Vec::new();
+        let mut skip = |p: &mut Pass, text: &str, class: &str| {
+            let l = Line {
+                from: "p".into(),
+                text: text.into(),
+                ..Default::default()
+            };
+            let mut leave = |_: &mut Pass, why: &str| left.push(why.to_string());
+            assert!(p.route_skip(&l, "how", class, "why", &mut leave));
+            (p.dropped, p.vague.len())
+        };
+        assert_eq!(skip(&mut p, "#from/s1 done", "vague"), (1, 0));
+        assert_eq!(skip(&mut p, "the thing", "vague"), (1, 1));
+        assert_eq!(skip(&mut p, "the thing", "vague"), (1, 1)); // asked about once
+        assert_eq!(skip(&mut p, "the other", "vague"), (1, 2));
+        assert_eq!(skip(&mut p, "a note", ""), (1, 2));
+        assert_eq!(left, ["why"]);
+        assert!(p.vague_post());
+        assert_eq!(p.asked, 1); // one ask for both
+    }
+
+    #[test]
+    fn a_sweep_with_no_vague_line_asks_nothing() {
+        let mut p = Pass::default();
+        assert!(p.vague_post());
+        assert_eq!(p.asked, 0);
+    }
+
+    #[test]
+    fn an_asks_lines_are_its_own_and_go_to_the_ask_that_took_them_over() {
+        let dir = std::env::temp_dir().join(format!("triage-vague-own-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ev = |to: &str, why: &str, text: &str| {
+            let e = serde_json::json!({"ts": "2026-12-01T00:00:00Z", "action": "asked", "from": "p", "to": to, "text": text, "why": why});
+            format!("{e}\n")
+        };
+        let events = [
+            ev("vague", "a-1", "x"),
+            ev("", "a-3", "which project"),
+            ev("vague", "a-2", "x"),
+        ];
+        let p = Pass {
+            record: dir.join("ingest.jsonl"),
+            ..Default::default()
+        };
+        std::fs::write(&p.record, events.concat()).unwrap();
+        let of = |id| {
+            let r = p.vague_records(id).into_iter();
+            r.map(|a| (a.id, a.index, a.open)).collect::<Vec<_>>()
+        };
+        let (old, new) = (("a-1".to_string(), 1, false), ("a-2".to_string(), 1, true));
+        assert_eq!(of(None), [old, new.clone()]);
+        assert_eq!(of(Some("a-2")), [new]);
+        assert!(of(Some("a-3")).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

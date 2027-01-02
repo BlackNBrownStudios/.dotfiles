@@ -5,6 +5,7 @@
 
 use crate::table::{Row, Sum, Summary, Val, View};
 use agent_core::fmt::usd_est;
+use fleet_base::clock;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -271,7 +272,7 @@ fn chart(all: &[Day], newest: &str) -> Vec<Bar> {
         .rev()
         .map(|back| {
             let n = end - back;
-            let date = date_of(n);
+            let date = clock::day_of(n);
             let bar_label = date.get(5..).unwrap_or(&date).to_string();
             match by.get(&n).filter(|d| d.usd > 0.0) {
                 Some(d) => Bar {
@@ -800,13 +801,6 @@ fn name(s: &Sess) -> String {
     .unwrap_or_else(|| s.sid.chars().take(8).collect())
 }
 
-/// `YYYY-MM-DD` for a `day_number`.
-fn date_of(n: i64) -> String {
-    (chrono::NaiveDate::default() + chrono::Duration::days(n))
-        .format("%Y-%m-%d")
-        .to_string()
-}
-
 /// Year or month rows, newest first, each against the calendar period before it by $/day; a period
 /// after one with no priced day is set against nothing.
 fn rollup(days: &[Day], kind: &'static str, len: usize) -> Vec<Period> {
@@ -964,12 +958,7 @@ pub(crate) fn month_name(ym: &str) -> String {
 
 /// Days since the epoch for `YYYY-MM-DD`; a malformed date is day 0.
 fn day_number(date: &str) -> i64 {
-    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
-        .map(|d| {
-            d.signed_duration_since(chrono::NaiveDate::default())
-                .num_days()
-        })
-        .unwrap_or(0)
+    clock::day_num(date).unwrap_or(0)
 }
 
 #[cfg(test)]

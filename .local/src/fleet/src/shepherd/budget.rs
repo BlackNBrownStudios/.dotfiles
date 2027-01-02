@@ -103,16 +103,10 @@ struct Checkpoint<'a> {
 
 /// One dispatched row: its checkpoint, if it passed a new one or one is pending.
 fn budget_row(ctx: &Ctx, costs: &Value, r: &Value, dispatch: &str) {
-    // `sub("^[^:]*: "; "")`: the slug after its `<project>: ` head.
-    let slug = match dispatch.split_once(": ") {
-        Some((head, rest)) if !head.contains(':') => rest,
-        _ => dispatch,
-    };
+    let slug = slug_of(dispatch);
     let Some(item) = show(slug) else { return };
     let (size, cap) = size_of(s(item.at("task")));
-    let u = item_spend(costs, &item, r);
-    let usd = num((u * 100.0).round() / 100.0);
-    let n = (u / f64::from(cap)).floor() as i64;
+    let (usd, n) = spent(item_spend(costs, &item, r), cap);
     let (had, st) = budget_had(&sys::slurp(&ctx.ledger.join(".budget")), slug);
     let c = Checkpoint {
         slug,
@@ -123,27 +117,58 @@ fn budget_row(ctx: &Ctx, costs: &Value, r: &Value, dispatch: &str) {
         pending: st == "pending",
     };
     let (target, bucket, why) = (c.target, c.bucket, &c.why);
-    if !c.pending {
-        if n <= had {
-            return;
+    match checkpoint_act(&c, had, ctx.budget_extend) {
+        Act::Pass => {}
+        Act::Extend => {
+            let line = format!(
+                "budget: {target} ({why}), still working: carries on to {}x",
+                n + 1
+            );
+            budget_mark(ctx, slug, n, "extended", &line);
         }
-        match bucket {
-            "WORKING" if n < ctx.budget_extend => {
-                let line = format!(
-                    "budget: {target} ({why}), still working: carries on to {}x",
-                    n + 1
-                );
-                return budget_mark(ctx, slug, n, "extended", &line);
-            }
-            "WORKING" | "STALLED" => {}
-            _ => {
-                let line =
-                    format!("budget: {target} ({why}), {bucket}: not parked, it is not spending");
-                return budget_mark(ctx, slug, n, "left", &line);
-            }
+        Act::Leave => {
+            let line =
+                format!("budget: {target} ({why}), {bucket}: not parked, it is not spending");
+            budget_mark(ctx, slug, n, "left", &line);
         }
+        Act::Park => budget_park(ctx, &c),
     }
-    budget_park(ctx, &c);
+}
+
+/// The slug after a dispatch's `<project>: ` head, `sub("^[^:]*: "; "")`.
+fn slug_of(dispatch: &str) -> &str {
+    match dispatch.split_once(": ") {
+        Some((head, rest)) if !head.contains(':') => rest,
+        _ => dispatch,
+    }
+}
+
+/// Dollars as the log shows them, in whole cents, and how many whole budgets of `cap` they are.
+fn spent(u: f64, cap: u32) -> (String, i64) {
+    (
+        num((u * 100.0).round() / 100.0),
+        (u / f64::from(cap)).floor() as i64,
+    )
+}
+
+/// What a row at a checkpoint gets, `had` being the last one handled for its item.
+#[derive(Debug, PartialEq)]
+enum Act {
+    Pass,
+    Extend,
+    Leave,
+    Park,
+}
+
+/// Each checkpoint is acted on once, a pending park until it lands.
+fn checkpoint_act(c: &Checkpoint, had: i64, extend: i64) -> Act {
+    match c.bucket {
+        _ if c.pending => Act::Park,
+        _ if c.n <= had => Act::Pass,
+        "WORKING" if c.n < extend => Act::Extend,
+        "WORKING" | "STALLED" => Act::Park,
+        _ => Act::Leave,
+    }
 }
 
 /// Park the session at its checkpoint, paging once; a busy turn leaves it pending.
@@ -346,6 +371,9 @@ fn pr_park_mark(ctx: &Ctx, sid: &str, reff: &str, state: &str, line: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shepherd::cli::tests::ctx;
+    use fleet_base::json::parse;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn pr_park_rows_take_a_quiet_own_session_on_a_pending_pr() {
@@ -372,5 +400,119 @@ mod tests {
         assert!(rows(r#","idle_min":5"#).is_empty());
         assert!(rows(r#","labels":["stay"]"#).is_empty());
         assert!(rows(r#","bucket":"CHAT""#).is_empty());
+    }
+
+    #[test]
+    fn a_budget_follows_the_size_tag() {
+        assert_eq!(size_of("x #size/s"), ("s", 12));
+        assert_eq!(size_of("x #size/M"), ("m", 25));
+        assert_eq!(size_of("x #size/l"), ("l", 50));
+        assert_eq!(size_of("x #size/xl"), ("unsized", 25));
+        assert_eq!(size_of("x"), ("unsized", 25));
+    }
+
+    #[test]
+    fn a_dispatch_names_its_slug_after_one_project_head() {
+        assert_eq!(slug_of("dotfiles: ar-1"), "ar-1");
+        assert_eq!(slug_of("dotfiles: fix: a"), "fix: a");
+        assert_eq!(slug_of("ar-1"), "ar-1");
+        assert_eq!(slug_of("a:b: c"), "a:b: c");
+    }
+
+    #[test]
+    fn a_session_shared_by_the_item_and_its_row_is_counted_once() {
+        let costs = parse(r#"{"a":1.5,"b":2,"c":40}"#).unwrap();
+        let item = parse(r#"{"sessions":"a b gone"}"#).unwrap();
+        let spend = |sid: &str| {
+            let r = parse(&format!(r#"{{"session_id":"{sid}"}}"#)).unwrap();
+            item_spend(&costs, &item, &r)
+        };
+        assert_eq!(spend("b"), 3.5);
+        assert_eq!(spend("c"), 43.5);
+    }
+
+    #[test]
+    fn spend_is_shown_in_cents_and_counted_in_whole_budgets() {
+        assert_eq!(spent(24.996, 25), ("25".into(), 0));
+        assert_eq!(spent(25.0, 25), ("25".into(), 1));
+        assert_eq!(spent(61.256, 12), ("61.26".into(), 5));
+    }
+
+    fn at<'a>(bucket: &'a str, n: i64, pending: bool) -> Checkpoint<'a> {
+        Checkpoint {
+            slug: "x",
+            target: "hub/d:1",
+            bucket,
+            n,
+            why: String::new(),
+            pending,
+        }
+    }
+
+    #[test]
+    fn a_checkpoint_is_handled_once_and_work_is_extended_before_it_is_parked() {
+        let act = |bucket, n, had| checkpoint_act(&at(bucket, n, false), had, 3);
+        assert_eq!(act("WORKING", 0, 0), Act::Pass);
+        assert_eq!(act("STALLED", 2, 2), Act::Pass, "handled already");
+        assert_eq!(act("WORKING", 2, 1), Act::Extend);
+        assert_eq!(act("WORKING", 3, 2), Act::Park, "past its extensions");
+        assert_eq!(act("STALLED", 1, 0), Act::Park);
+        for b in ["NEEDS", "DONE", "CHAT"] {
+            assert_eq!(act(b, 5, 0), Act::Leave, "{b} is not spending");
+        }
+        assert_eq!(
+            checkpoint_act(&at("WORKING", 1, true), 1, 3),
+            Act::Park,
+            "a pending park is retried"
+        );
+    }
+
+    #[test]
+    fn a_park_refused_mid_turn_is_busy() {
+        assert!(busy("refused: busy mid-turn"));
+        assert!(busy("2 background shells"));
+        assert!(!busy("no such session"));
+    }
+
+    #[test]
+    fn a_checkpoint_replaces_the_items_last_one_only() {
+        let s = Scratch::new("shep-budget");
+        let c = ctx(&s.0);
+        std::fs::create_dir_all(&c.ledger).unwrap();
+        let file = c.ledger.join(".budget");
+        std::fs::write(&file, "x\t1\textended\nxy\t4\tparked\n").unwrap();
+        assert_eq!(budget_had(&sys::slurp(&file), "x"), (1, "extended".into()));
+        budget_mark(&c, "x", 2, "pending", "budget: a line");
+        let text = sys::slurp(&file);
+        assert_eq!(text, "xy\t4\tparked\nx\t2\tpending\n");
+        assert_eq!(budget_had(&text, "x"), (2, "pending".into()));
+        assert_eq!(budget_had(&text, "z"), (0, "-".into()));
+        assert_eq!(budget_had("x\t1\ta\nx\t3\t\n", "x"), (3, "-".into()));
+        assert!(crate::shepherd::ledger::log_text(&c.ledger).contains("budget: a line"));
+    }
+
+    #[test]
+    fn a_waited_pr_is_the_rows_repo_or_the_items_own_of_that_number() {
+        let item = parse(r#"{"open_pr":"kb/a#17 junk#7","pr":"kb/b#7 kb/c#8"}"#).unwrap();
+        assert_eq!(pr_reff(&item, "kb/r", "9"), "kb/r#9");
+        assert_eq!(pr_reff(&item, "-", "7"), "kb/b#7");
+        assert_eq!(pr_reff(&item, "-", "17"), "kb/a#17");
+        assert_eq!(pr_reff(&item, "-", "5"), "");
+    }
+
+    #[test]
+    fn a_pr_parks_state_is_its_sessions_on_that_pr_until_it_parks() {
+        let s = Scratch::new("shep-prpark");
+        let c = ctx(&s.0);
+        std::fs::create_dir_all(&c.ledger).unwrap();
+        let file = c.ledger.join(".pr-park");
+        std::fs::write(&file, "s1\tkb/r#1\tleft\ns2\tkb/r#1\tpending\n").unwrap();
+        let st = |sid: &str, reff: &str| pr_park_state(&sys::slurp(&file), sid, reff);
+        assert_eq!(st("s1", "kb/r#1"), "left");
+        assert_eq!(st("s1", "kb/r#2"), "");
+        pr_park_mark(&c, "s1", "kb/r#1", "pending", "l");
+        assert_eq!(st("s1", "kb/r#1"), "pending");
+        pr_park_mark(&c, "s1", "kb/r#1", "-", "l");
+        assert_eq!(sys::slurp(&file), "s2\tkb/r#1\tpending\n");
     }
 }

@@ -171,7 +171,7 @@ impl Cache {
         );
         let read = move || {
             let fixes = rows.and_then(|r| (*r).clone()).map(reds::split);
-            alerts::read(&answer.0, fixes, chrono::Utc::now().timestamp())
+            alerts::read(&answer.0, fixes, agent_core::now())
         };
         let a = self.joined.get(key, read).await?;
         self.landed(started, &a);
@@ -297,7 +297,11 @@ fn render(
     q: &HashMap<String, String>,
 ) -> String {
     let err = pending.err().map(String::as_str);
-    let o = page::Opts::of(q, pending.map(Vec::as_slice).map_err(String::as_str), now());
+    let o = page::Opts::of(
+        q,
+        pending.map(Vec::as_slice).map_err(String::as_str),
+        agent_core::now(),
+    );
     serde_json::to_string(&Body {
         at: a.at,
         level: a.level,
@@ -308,10 +312,6 @@ fn render(
         page: page::page_of(a, &o, hub_core::layout::sections("alerts")),
     })
     .unwrap_or_else(|e| failed(&["rows"], e.to_string()))
-}
-
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
 }
 
 #[cfg(test)]

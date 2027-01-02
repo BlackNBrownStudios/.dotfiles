@@ -19,8 +19,6 @@ setup() {
   ln -s ../src/target/release/agentctl-docs-cleanup "$BIN/agentctl-docs-cleanup"
   sandbox_share_built "$BATS_TEST_DIRNAME/../../.local/bin/lessons" "$BIN/lessons"
   cp "$BATS_TEST_DIRNAME/../../.local/bin/docs-renamed-paths" "$BIN/"
-  # The lessons copy resolves its store through the repo's helper (agent-store.sh), linked where it looks.
-  ln -s "$BATS_TEST_DIRNAME/../../.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"
   # shape-grow is a stub. --stock: STOCK_OUT is its answer, STOCK_RC its exit, and it records its arguments.
   # --docs: DOCS_OUT_<mirror> (`-` reads `_`) is the list of the mirror it names last, DOCS_RC its exit.
   cat > "$BIN/shape-grow" <<'STUB'

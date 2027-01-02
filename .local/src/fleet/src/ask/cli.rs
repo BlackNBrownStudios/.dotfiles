@@ -241,6 +241,17 @@ pub(crate) fn human_answer(root: &Path, id: &str) -> Option<String> {
     by_human(&ask).then(|| ask.get("answer").to_string())
 }
 
+/// The option the human's standing answer on ask `id` picks, their answer over the judge's included.
+/// None for an ask they have not answered, an answer that picks none, or one that cannot be read.
+pub(crate) fn human_pick(root: &Path, id: &str) -> Option<String> {
+    let (_, ask) = ask_named(root, &[id.to_string()], "decision").ok()?;
+    let (said, by) = standing_answer(&ask);
+    if ask.get("status") != "answered" || by != "human" {
+        return None;
+    }
+    super::reply::picked_option(ask.get("options"), said)
+}
+
 fn by_human(ask: &Ask) -> bool {
     ask.get("status") == "answered" && matches!(ask.get("answered_by"), "" | "human")
 }
@@ -523,6 +534,7 @@ const STORE_VERBS: &[&str] = &[
     "unpark",
     "recommend",
     "line",
+    "unline",
     "judge",
     "precedents",
     "standing",

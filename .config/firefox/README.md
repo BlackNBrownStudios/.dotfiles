@@ -114,13 +114,14 @@ Tests: `tests/unit/tab_keeper.bats` runs the rule tests in `tests/tab-keeper/`, 
 
 ## Hardware acceleration (VA-API)
 
-Four prefs in `user.js` enable GPU video decode + zero-copy compositing:
+Five locked prefs in `policies.json` (`Preferences`) enable GPU video decode + zero-copy compositing:
 
 | Pref | Effect |
 |---|---|
 | `media.ffmpeg.vaapi.enabled` | Route ffmpeg video decode through VA-API (the load-bearing one) |
 | `media.hardware-video-decoding.force-enabled` | Bypass Firefox's HW-decode blocklist/probe |
 | `gfx.webrender.all` | Force WebRender GPU compositor on all surfaces |
+| `gfx.webrender.compositor` | Let WebRender use the native compositor |
 | `widget.dmabuf.force-enabled` | Force DMA-BUF zero-copy buffer sharing (Wayland) |
 
 ### Required system packages

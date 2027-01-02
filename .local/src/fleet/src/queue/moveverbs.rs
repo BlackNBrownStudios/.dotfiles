@@ -38,7 +38,7 @@ use std::process::{Command, Stdio};
 const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state] [--plan file]";
 /// The exit of a move whose `--if` state no longer holds: the caller read the item a moment ago, and it
 /// moved on since.
-const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers read
+pub(super) const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract the callers of move --if and drop --if read
 /// A store op's exit as the wrapper's store_rc ended the verb: a busy lock keeps its 75, any other is 1.
 pub(super) fn fatal(rc: i32) -> i32 {
     if rc == EX_TEMPFAIL {
@@ -117,6 +117,14 @@ impl Ends {
             returns: list("RETURN_CLASSES"),
             land_stops: list("LAND_STOPS"),
         }
+    }
+
+    /// The lists of this checkout, for a reader with no queue `Setting`.
+    pub(crate) fn local() -> Result<Ends, String> {
+        let p = fleet_base::checkout::local()?.join("lib/end-reasons.conf");
+        std::fs::read_to_string(&p)
+            .map(|t| Ends::parse(&t))
+            .map_err(|e| format!("cannot read {}: {e}", p.display()))
     }
 
     pub(super) fn read(s: &Setting) -> Result<Ends, i32> {
@@ -694,12 +702,13 @@ fn state_write(s: &Setting, m: &Move, f: &Path, why: &str, ends: &Ends) -> Resul
     Ok(end)
 }
 
-/// A start's writes: `started` once, the plan phases found again, and the last run's end, place and hold
-/// tags gone (a new run has not ended yet; a place, ar-8246, ends with the start).
+/// A start's writes: `started` once, the factory stamp (factorystamp), the plan phases found again, and the
+/// last run's end, place and hold tags gone (a new run has not ended yet; a place, ar-8246, ends with the start).
 fn start_write(s: &Setting, f: &Path, now: &str) -> Result<(), i32> {
     if store::field(f, "started").is_empty() {
         write(f, &[pair("started", now)], &[])?;
     }
+    super::factorystamp::stamp(f)?;
     phases_resolve(s, &f.to_string_lossy(), false)?;
     match start_holds(&store::field(f, "tags")) {
         Some((desk, tags)) if tags.is_empty() => write(

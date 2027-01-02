@@ -8,7 +8,7 @@
 
 use super::op::Ops;
 use super::place::Table;
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::dispatch_constants::DISPATCH_REAP_GRACE;
 use crate::hosts::{self, lease_held, SSH_LOST};
 use crate::triage_files;

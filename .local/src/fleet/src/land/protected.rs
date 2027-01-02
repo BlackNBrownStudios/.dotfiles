@@ -8,8 +8,10 @@
 //!   nothing merges: exit 3 when it is the human's turn, 1 when the gate could not run.
 
 use super::cli::NO_ANSWER;
-use super::pr::PR_FLAGS;
+use super::gate::ctx::told;
+use super::pr::{self, Pr, PR_FLAGS};
 use crate::ask::consent::{self, Change, Refused};
+use crate::land::body::git;
 use fleet_base::call::{emit, Call};
 
 /// The flags the op takes.
@@ -22,9 +24,9 @@ const HUMANS_TURN: i32 = 3; // mechanism: an exit code apart from NO_ANSWER and 
 
 /// The protected-file gate on a PR, as the landing names it.
 pub(super) struct Ask<'a> {
-    /// The PR's number and `O/R#N`.
-    pub(super) pr: &'a str,
-    pub(super) pr_ref: &'a str,
+    /// The PR as `--pr --repo --fj --pr-ref` name it, and the landing's token, which reads its title on Forgejo.
+    pub(super) of: [&'a str; 4],
+    pub(super) token: &'a str,
     pub(super) base: &'a str,
     pub(super) remote: &'a str,
     /// The landing's item and its project, which the ask names.
@@ -35,24 +37,30 @@ pub(super) struct Ask<'a> {
 }
 
 fn gate(a: &Ask) -> Result<String, Refused> {
+    let [n, _, _, pr] = a.of;
     let base = format!("{}/{}", a.remote, a.base);
     let (range, hits) = consent::touched(a.list, &base)?;
     let Some(first) = hits.first() else {
-        consent::settled(a.pr_ref, a.item);
+        consent::settled(pr, a.item);
         return Ok("protected: no protected file changed".to_string());
     };
-    let what = format!("#{} changes {}", a.pr, hits.join(" "));
+    let what = format!("#{n} changes {}", hits.join(" "));
     let diff = consent::change(&range, &hits).map_err(|why| format!("{what}: {why}"))?;
     let name = first.rsplit('/').next().unwrap_or(first);
-    let pr = a.pr_ref;
+    // run at the PR's head (module doc), so HEAD is the commit a yes approves
+    let head =
+        git(&["rev-parse", "HEAD"]).map_err(|e| format!("{what}: git rev-parse HEAD: {e}"))?;
+    let title = || told(pr::view(&Pr::new(a.of), a.token, "title", ".title"));
     // gate: al-protected-gate
     consent::approved(&Change {
         what: &what,
         of: pr,
-        question: &consent::question(pr, name),
+        title: &title,
+        name,
         item: a.item,
         project: a.project,
         diff: &diff,
+        head: head.trim(),
     })
     .map(|id| format!("protected: {what}, and the human approved it (ask {id})"))
 }
@@ -74,8 +82,8 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     super::cli::words(c, 0)?;
     let flag = |k: &str| c.flag(k).unwrap_or("");
     Ok(answer(&Ask {
-        pr: flag("--pr"),
-        pr_ref: flag("--pr-ref"),
+        of: ["--pr", "--repo", "--fj", "--pr-ref"].map(flag),
+        token: "",
         base: flag("--base"),
         remote: flag("--remote"),
         item: flag("--item"),

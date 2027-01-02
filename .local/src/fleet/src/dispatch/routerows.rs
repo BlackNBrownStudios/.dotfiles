@@ -28,7 +28,7 @@ use super::op::Ops;
 use super::promote::{self, Rules};
 use super::sheet::{self, Page, Sheets};
 use super::{adopt, feed, key_text, movedgates, sys};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use fleet_base::call::{emit, need, say};
 use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
@@ -294,7 +294,7 @@ impl Run {
                     project: p,
                 };
                 self.sheets
-                    .join(at, id, &m.rec, &text, &self.board, &m.dead)
+                    .join(at, id, &m.rec, &text, &m.dead)
                     .then_some(())
                     .ok_or(format!("{p} {id} did not join its board's decision sheet"))
             }

@@ -65,9 +65,9 @@ for d in /sys/bus/hid/devices/0003:0B05:19B6.*; do echo $(basename $d) | sudo te
 
 Hyprland can disable one input device (`device { name = ..., enabled = false }`), but here it cannot tell the laptop keyboard from the Corne. keyd (`/etc/keyd/default.conf`, from `.config/keyd/default.conf`) grabs every keyboard (`[ids] *`) to map F12 to the Super layer, and hands Hyprland one merged "keyd virtual keyboard". Disabling that disables every keyboard keyd grabbed. Unbinding happens below keyd, at the kernel driver, so it works whatever keyd or the compositor does. keyd notices the device leaving and coming back on its own.
 
-### Why there is no keybind
+### Why it has no keybind
 
-`off` and `on` need sudo, and a keybind has no terminal to type the password into. Binding it would need a passwordless sudoers rule for writing those sysfs files, which was not set up. Run it from a terminal.
+`off` and `on` need sudo, and a keybind has no terminal to type the password into. Binding it would need a passwordless sudoers rule for writing those sysfs files, which is not set up. Run it from a terminal. `Super+Shift+K` is a different tool: `toggle-laptop-keyboard.sh` in the Hyprland scripts, which turns off only the Razer laptop's keyboard (`razer-razer-blade-keyboard`) through Hyprland and needs no sudo.
 
 ## Side effects while it is off
 

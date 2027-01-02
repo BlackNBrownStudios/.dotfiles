@@ -71,7 +71,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "^([^ :]+: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in [^:]+: .*#from/fleet-bench |HEAD is now at |[^ :]+: line [0-9]+: warning: )",
     ),
     // reds: days of red fixes the report and its KPIs read
-    ("REDS_DAYS", "7"), // set-by: a hand run or a test names another window
+    ("REDS_DAYS", crate::red_fix::DAYS), // set-by: a hand run or a test names another window
     // triage: given --since <date>
     ("TRIAGE_ITEMS_CMD", "queue_view --state all"),
     // triage: given the epoch, the cc:red_now items that stayed red
@@ -421,7 +421,7 @@ pub fn room_log() -> String {
     })
 }
 
-/// The intake runner's agent-proof state: its hold and activity.log (pipeline/ingest.rs `intake`).
+/// The intake runner's `agent-core proof` state: its hold and activity.log (pipeline/ingest.rs `intake`).
 pub fn intake_dir() -> String {
     env_or("BENCH_INTAKE_DIR", || agentctl_state("inbox-triage"))
 }
@@ -453,7 +453,7 @@ pub const BOARD_SHIP_DAYS: &str = "7";
 /// The fields the models report reads of the done items (`agent-queue list --keys`). A month of done items is
 /// 14k records of 50 keys, 126M with the body cut and 52M with these. A key a reader comes to read goes in its
 /// list, or it reads the item without it.
-pub const DONE_KEYS_MODELS: &str = "agent,ask,branch,by,canary,cost_usd,effort,end_reason,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type";
+pub const DONE_KEYS_MODELS: &str = "agent,ask,branch,by,canary,cost_usd,effort,end_reason,factory,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type";
 
 /// The fields the sizes and lead reads keep of the done items: one list, so the two share one read.
 pub const DONE_KEYS_SIZES: &str =
@@ -508,11 +508,6 @@ pub fn whole(key: &str) -> Result<i64, String> {
     v.trim()
         .parse()
         .map_err(|_| format!("{key} is {v:?}, not a whole number"))
-}
-
-/// Sentinel's fix watermark (`SENTINEL_SINCE`) when it is an epoch, else 0.
-pub fn fix_since() -> i64 {
-    env_epoch("SENTINEL_SINCE")
 }
 
 /// The bench store (`FLEET_BENCH_DIR`, else `<store>/bench`): the progress samples and the estimates.

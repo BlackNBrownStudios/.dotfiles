@@ -251,6 +251,11 @@ pub fn now() -> i64 {
         .unwrap_or_else(fleet_base::clock::now)
 }
 
+/// Whether `secs` is under `min` minutes: a thing that old still holds.
+pub fn within(secs: i64, min: i64) -> bool {
+    secs < min * 60
+}
+
 /// Seconds since the file was last written, `None` when it cannot be read.
 pub fn age_secs(p: &Path) -> Option<i64> {
     let m = std::fs::metadata(p).ok()?.modified().ok()?;
@@ -304,5 +309,35 @@ mod tests {
         assert_eq!(o.out, "a\nb");
         assert_eq!(run_both(cmd(&["/no/such/tool"])).rc, 127);
         assert_eq!(run(cmd(&["sh", "-c", "echo out; echo err >&2"])).out, "out");
+    }
+
+    #[test]
+    fn a_window_is_open_until_its_whole_minutes_have_passed() {
+        assert!(within(299, 5));
+        assert!(!within(300, 5));
+        assert!(!within(0, 0));
+    }
+
+    #[test]
+    fn a_pane_is_shown_only_as_the_active_window_of_an_attached_session() {
+        let st = |out: &str| {
+            let p = parse_pane_state(out);
+            (p.in_mode, p.shown, p.fg)
+        };
+        assert_eq!(st("0 1 1 claude"), (false, true, "claude".into()));
+        assert_eq!(st("1 0 1 zsh"), (true, false, "zsh".into()));
+        assert_eq!(st("0 1 0 zsh"), (false, false, "zsh".into()));
+        assert_eq!(st(""), (true, true, String::new()), "unread: leave it be");
+    }
+
+    #[test]
+    fn a_files_age_is_counted_from_its_last_write() {
+        let d = fleet_base::test_util::Scratch::new("shep-age");
+        let p = d.0.join("f");
+        assert_eq!(age_secs(&p), None);
+        let f = std::fs::File::create(&p).unwrap();
+        f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(600))
+            .unwrap();
+        assert!(age_secs(&p).is_some_and(|a| a >= 600));
     }
 }

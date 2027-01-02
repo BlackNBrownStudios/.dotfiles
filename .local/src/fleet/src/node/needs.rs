@@ -763,7 +763,7 @@ pub(crate) fn lease_files(c: &Ctx) -> Vec<(String, String)> {
 }
 
 /// One line per key file above that is missing or empty, and one when forgejo-token finds no token (it
-/// reads FORGEJO_TOKEN, a worker's file, then rbw, so a file check would read the workstation as lacking one).
+/// reads FORGEJO_TOKEN, then the file, so a file check would miss the env).
 fn file_needs(c: &Ctx) -> Vec<String> {
     let mut v: Vec<String> = lease_files(c)
         .into_iter()
@@ -778,7 +778,7 @@ fn file_needs(c: &Ctx) -> Vec<String> {
         })
         .collect();
     if !ok(&[&c.bin("forgejo-token")], 30) {
-        v.push("forgejo-token finds no Forgejo token: schedules-sync and the PR scans read Forgejo with it (a worker's is written by home-config role fleet-worker, the workstation's is in rbw)".into());
+        v.push("forgejo-token finds no Forgejo token: schedules-sync and the PR scans read Forgejo with it (home-config role fleet-worker writes it)".into());
     }
     v
 }

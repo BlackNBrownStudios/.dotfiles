@@ -1,6 +1,36 @@
+//! The gate, run and record of an `--outage` land, and who may ask for one. `run/args.rs` holds that the refusal comes
+//! before any of them.
+
 use agent_core::git_fixture::git as sh;
 
 use super::*;
+
+/// Only a session the human opened may ask: an item dispatch, an ask or a resume started is refused even where the
+/// caller reads human, and so is any other caller.
+#[test]
+fn only_a_session_the_human_opened_may_land_past_the_gate() {
+    let refusal = |kind: &str, origin: &str| {
+        let caller = crate::store::caller::Caller::parse(&format!(r#"{{"kind":"{kind}"}}"#));
+        crate::land::run::not_human(true, "it", origin, &caller)
+    };
+    for origin in ["", "hand"] {
+        assert_eq!(refusal("human", origin), None, "{origin}");
+    }
+    for (kind, origin) in [
+        ("human", "dispatch"),
+        ("human", "ask"),
+        ("human", "resume"),
+        ("agent", ""),
+        ("agent", "hand"),
+    ] {
+        let why = refusal(kind, origin).unwrap_or_default();
+        assert!(
+            why.starts_with("--outage is the human's"),
+            "{kind} {origin}: {why}"
+        );
+        assert!(why.contains("so nothing merged"), "{why}");
+    }
+}
 
 #[test]
 fn only_an_actions_or_webhooks_incident_is_an_outage() {
@@ -458,4 +488,42 @@ fn the_dry_run_line_names_the_gate_and_the_worker_command_and_runs_neither() {
     ] {
         assert!(line.contains(part), "{part}\n{line}");
     }
+}
+
+#[test]
+fn a_base_that_names_no_runnable_test_pick_has_no_outage_run() {
+    let t = fleet_base::test_util::Scratch::new("outage-pick");
+    let top = t.0.display().to_string();
+    sh(&t.0, &["init", "-q", "-b", "main"]);
+    let based = |steps: &str| {
+        write(&t.0.join(REPO_FILE), steps);
+        sh(&t.0, &["add", "-A"]);
+        sh(&t.0, &["commit", "-qm", "base"]);
+        sh(&t.0, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    };
+    let asked = || {
+        let s = Script::new();
+        s.ok("git rev-parse --show-toplevel", &top)
+            .ok("git merge-base HEAD origin/main", "mb")
+            .ok("pick unit mb", "tests/unit/a.bats")
+            .ok("pick ", "");
+        pick(&pr42(), "origin", "main")
+    };
+    let none = Err(format!(
+        "{top} has no test pick ({REPO_FILE} on origin/main), so no outage run can stand in for its CI"
+    ));
+    based("setup tests/bootstrap.sh\n");
+    assert_eq!(asked(), none);
+    write(&t.0.join("pick"), "#!/bin/sh\n");
+    based("setup tests/bootstrap.sh\npick pick\n");
+    assert_eq!(asked(), none, "a pick that is not executable");
+    agent_core::exec_stub::write_exec(&t.0.join("pick"), "#!/bin/sh\n");
+    assert_eq!(asked(), Ok("tests/unit/a.bats".into()));
+}
+
+#[test]
+fn a_gate_that_stands_answers_no() {
+    let s = Script::new();
+    s.ok(STATUS, r#"[{"state":"ok","incidents":[]}]"#);
+    assert_eq!(answer_gate(&pr42(), "main", "", "", ""), NO_ANSWER);
 }

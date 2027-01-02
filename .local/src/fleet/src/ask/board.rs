@@ -2,7 +2,8 @@
 //! it was dropped with its work handed to no other row, and the asks open rows are still gated on.
 
 use super::due::{queue_item, row_named, rows_named};
-use super::sys::{self, Env, Opt};
+use super::sys::{self, Env};
+use crate::child::{self, Opt};
 use crate::store::text::oneline;
 use fleet_base::json;
 use std::collections::HashSet;
@@ -29,7 +30,7 @@ pub(super) fn task_row(env: &Env, codes: &[String], task: &str) -> Option<String
 /// feed can list one id more than once (a reopened row beside its old drop): every copy must be a plain
 /// drop, as queue/board.rs `states` ranks open over done over dup over dropped.
 pub(super) fn row_dropped(notes: &str, codes: &[String], row: &str) -> Option<String> {
-    let r = sys::run(
+    let r = child::run(
         &sys::with(notes, &["board", "--json", "--id", row]),
         &Opt::quiet(),
     );
@@ -73,7 +74,7 @@ fn drop_words(marker: &str) -> Option<String> {
 /// `tags` read), from `<notes> board --json --later`: both owners, every profile, a later release's
 /// rows too. None when it could not be read.
 pub(super) fn open_gates(notes: &str) -> Option<HashSet<String>> {
-    let r = sys::run(
+    let r = child::run(
         &sys::with(notes, &["board", "--json", "--later"]),
         &Opt::quiet(),
     );

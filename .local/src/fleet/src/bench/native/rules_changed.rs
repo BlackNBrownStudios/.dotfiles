@@ -6,7 +6,7 @@
 //! like it adds every file.
 
 use super::{conf, io, review};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::schedules;
 use agent_core::forge::remote::{self, Hosts};
 use fleet_base::clock;

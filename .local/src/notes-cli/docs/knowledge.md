@@ -47,7 +47,7 @@ With `--gate`, the log gets a `## Dispositions` line per source (compiled into w
 
 ## Lint classes
 
-`unregistered`, `dated_slug`, `no_frontmatter`, `unknown_tag`, `near_duplicate_title`, `broken_link`, `core_no_canonical`, `project_restates_core`, `repo_doc_unrouted`, `hub_link_broken` (a `kblab knowledge show <page>` line in a canonical doc that opens no page), and with `--retired` `retired_host` and `retired_command`. The nightly `docs-cleanup` runner queues its pass on drift. Zero in every class is the goal.
+`unregistered`, `dated_slug`, `no_frontmatter`, `unknown_tag`, `near_duplicate_title`, `broken_link`, `oversize` (a page over `PAGE_MAX`, which `show` would cut), `core_no_canonical`, `project_restates_core`, `repo_doc_unrouted`, `hub_link_broken` (a `kblab knowledge show <page>` line in a canonical doc that opens no page), and with `--retired` `retired_host` and `retired_command`. The nightly `docs-cleanup` runner queues its pass on drift. Zero in every class is the goal.
 
 ## Moving pages
 

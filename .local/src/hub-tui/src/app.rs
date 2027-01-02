@@ -390,7 +390,7 @@ pub struct Boards {
 impl Boards {
     pub fn read(f: &BoardFiles, day: Option<&str>) -> Boards {
         let rec = boards::record(&f.daylog, day);
-        let today = chrono::Local::now().date_naive().to_string();
+        let today = agent_core::day::today().to_string();
         let today_rec = match day {
             Some(d) if d != today => boards::record(&f.daylog, Some(&today)),
             _ => None,
@@ -550,6 +550,8 @@ pub enum Msg {
     Inbox(Box<hub_core::intake_review::Review>),
     /// A Flow link panel's read (`flowgates::read`) and the link it was read for.
     Gates(&'static str, Box<crate::flowgates::Gates>),
+    /// The factory definitions for Flow's FACTORY lines (`hub_core::factory::definitions`).
+    Factory(Box<hub_core::factory::Factories>),
     /// fleet-dispatch's Candidates snapshot (hub_core::queue::candidates), or why it failed.
     Candidates(Result<Candidates, String>),
     /// `notes board --json`, or why it failed.

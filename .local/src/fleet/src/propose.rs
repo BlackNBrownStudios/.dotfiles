@@ -179,8 +179,6 @@ struct Store {
     /// reads as expired and closes with no ask. A ci-failures proposal cites runs, and past the
     /// window ci-failures.py counts (3 days) they no longer say what CI does.
     windows: Windows,
-    /// Where the mem0 verb posts, a lib that reads MEM0_BASE_URL and its key from the private overlay.
-    mem0_lib: Option<String>,
 }
 
 /// The windows by stream, in the order given; a later one for the same stream wins, as jq's `add`.
@@ -344,7 +342,6 @@ impl Store {
             ttl: TTL_DAYS.to_string(),
             keep: KEEP_DAYS.to_string(),
             windows,
-            mem0_lib: crate::env_set("AGENT_PROPOSE_MEM0_LIB"),
         })
     }
 
@@ -503,11 +500,11 @@ impl Store {
     fn apply(&self, r: &Value) -> Result<String, String> {
         if r.at("verb").as_str() == Some("mem0") {
             let arg = r.at("arg").text();
-            let o = crate::ask::sys::Opt {
+            let o = crate::child::Opt {
                 capture_err: true,
                 ..Default::default()
             };
-            let ran = crate::ask::sys::mem0(self.mem0_lib.as_deref(), &["add", "--", &arg], &o);
+            let ran = crate::ask::sys::mem0(&["add", "--", &arg], &o);
             return if ran.ok() {
                 Ok(format!(
                     "{}mem0 {}",
@@ -623,8 +620,8 @@ impl Store {
             .arg(format!(
                 "accept={does}|reject=drop it, it is not proposed again"
             ))
-            .arg("--context")
-            .arg(context)
+            .args(["--context", &context])
+            .args(["--agent", "agent-propose"])
             .args(["--resume", "run: agent-propose answered", "--"])
             .arg(q)
             .stderr(Stdio::piped());

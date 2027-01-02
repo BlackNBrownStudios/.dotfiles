@@ -19,7 +19,7 @@ mod forge;
 mod tests;
 mod window;
 
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::release_state::scope;
 use agent_core::forge::api::{Client, Curl};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};

@@ -3,8 +3,9 @@
 //! answered by a standing order, or joined to an older ask that asks the same.
 
 use super::judge::{ask_text, joinable};
-use super::sys::{self, fm_set, Env, Opt};
+use super::sys::{self, fm_set, Env};
 use super::{delay, floor, learn, session};
+use crate::child::{self, Opt};
 use crate::store::set;
 use agent_core::asks::Ask;
 use std::io::Write;
@@ -85,12 +86,12 @@ pub fn held_credential(env: &Env, text: &str, note: bool) -> (i32, String) {
     let rbw = env.ctx.s("AGENT_ASK_RBW_CMD");
     let mut unlocked = vec!["timeout", GIVE_UP];
     unlocked.extend(sys::with(rbw, &["unlocked"]));
-    if !sys::run(&unlocked, &Opt::quiet()).ok() {
+    if !child::run(&unlocked, &Opt::quiet()).ok() {
         return (2, String::new());
     }
     let mut list = vec!["timeout", GIVE_UP];
     list.extend(sys::with(rbw, &["list"]));
-    let listed = sys::run(&list, &Opt::quiet());
+    let listed = child::run(&list, &Opt::quiet());
     if !listed.ok() {
         return (2, String::new());
     }
@@ -154,7 +155,7 @@ pub fn capability_unkeyed(env: &Env, ask: &Ask, keys: &[&str], note: bool) -> Op
 }
 
 /// The human-only table's keys (agent_core::capabilities), none when the doc cannot be read.
-fn keys_of(env: &Env) -> Vec<String> {
+pub(super) fn keys_of(env: &Env) -> Vec<String> {
     agent_core::capabilities::keys(std::path::Path::new(
         env.ctx.s("AGENT_ASK_CAPABILITIES_DOC"),
     ))
@@ -318,7 +319,7 @@ fn add_sheet_row(ask: &Ask, board: &str, q: &str, capability: Option<&str>) -> S
     let row_text = format!("run({project}): {q} (agent-ask {id}; close this row when done) #high");
     let detail = capability.map(|k| format!("capability: {k}"));
     let ptask = sheet_row_words(ask.get("profile"), board, detail.as_deref(), &row_text);
-    let row = sys::run(
+    let row = child::run(
         &ptask,
         &Opt {
             quiet: true,

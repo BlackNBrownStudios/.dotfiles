@@ -30,6 +30,7 @@ mod departments;
 mod dispatch_now;
 use departments::get_project as project_departments;
 mod epics;
+mod factory;
 mod feed;
 mod fleet;
 mod flow_lanes;

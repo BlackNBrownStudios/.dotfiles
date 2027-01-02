@@ -12,7 +12,6 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, SecondsFormat};
 use serde::Serialize;
 
 use crate::cards::Card;
@@ -179,7 +178,7 @@ pub fn document(cards: &[Card], missing: &[&str], now: i64, base: Option<&str>) 
     Document {
         version: VERSION,
         title: TITLE,
-        updated_at: rfc3339(now),
+        updated_at: fleet_base::clock::utc_z(now),
         state,
         ttl_s: TTL_S,
         actions: open(&Link::tab("home"), base),
@@ -349,12 +348,6 @@ fn open(link: &Link, base: Option<&str>) -> Vec<Action> {
         return vec![];
     }
     vec![Action { kind: "open", url }]
-}
-
-fn rfc3339(t: i64) -> String {
-    DateTime::from_timestamp(t, 0)
-        .unwrap_or_default()
-        .to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
 #[cfg(test)]

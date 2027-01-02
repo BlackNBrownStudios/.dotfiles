@@ -22,6 +22,7 @@ use super::admitops::{self, v};
 use super::cli::{hold_world, only_world, read_shared, take_exclusive, EX_NO};
 use super::hold::World;
 use super::itemevent::{self, Event};
+use super::rowbrief;
 use super::storyfile::{self, Filing};
 use super::storyops::{file_with, row_owner, Unread};
 use super::storyprio::{self, Names};
@@ -717,7 +718,7 @@ impl Add<'_> {
             };
             owners_shared(self.c, self.dir, &q)?;
         }
-        let s = storyfile::brief_to_row(self.n, &self.sboard, &self.sprof, &self.srow, &self.text);
+        let s = rowbrief::brief_to_row(self.n, &self.sboard, &self.sprof, &self.srow, &self.text);
         s.out.iter().for_each(|l| println!("{l}"));
         s.err.iter().for_each(|l| eprintln!("{l}"));
         // A --running add that named no priority records its row's (ar-4374: a default high made 167 of
@@ -802,6 +803,11 @@ impl Add<'_> {
         } else {
             String::new()
         };
+        let factory = if self.running() {
+            super::factorystamp::hash_or_said(&self.r.project, &self.r.slug)
+        } else {
+            String::new()
+        };
         let f = |k| self.f(k);
         Item {
             slug: &self.r.slug,
@@ -824,6 +830,7 @@ impl Add<'_> {
             agent: f("--agent"),
             now,
             running: f("--running"),
+            factory: &factory,
             session: f("--session"),
             window: f("--window"),
             host: f("--host"),
