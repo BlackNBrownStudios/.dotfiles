@@ -786,7 +786,10 @@ pub(crate) mod tests {
         Arc::new(AtomicUsize::new(0))
     }
 
-    fn count(reads: &Arc<AtomicUsize>, n: u32) -> impl Future<Output = Result<u32, String>> {
+    fn count(
+        reads: &Arc<AtomicUsize>,
+        n: u32,
+    ) -> impl Future<Output = Result<u32, String>> + use<> {
         let reads = reads.clone();
         async move {
             reads.fetch_add(1, Ordering::SeqCst);

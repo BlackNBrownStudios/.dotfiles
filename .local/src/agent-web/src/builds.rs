@@ -383,7 +383,9 @@ mod tests {
     }
 
     /// A draw that counts itself: how many times `shown` drew.
-    fn counted(n: &Arc<std::sync::atomic::AtomicUsize>) -> impl FnOnce(&Builds, &Query) -> String {
+    fn counted(
+        n: &Arc<std::sync::atomic::AtomicUsize>,
+    ) -> impl FnOnce(&Builds, &Query) -> String + use<> {
         let n = n.clone();
         move |b: &Builds, q: &Query| {
             n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);

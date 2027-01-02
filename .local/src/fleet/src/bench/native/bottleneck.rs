@@ -159,7 +159,7 @@ fn runners_held(newest: f64, cap_s: f64) -> Option<String> {
         "runners".to_string(),
         format!("runners.{}", crate::hosts::short_name()),
     ];
-    let held = holds.iter().find_map(|r| {
+    holds.iter().find_map(|r| {
         let out = fleet_base::output(
             Command::new(prog)
                 .args(args)
@@ -178,8 +178,7 @@ fn runners_held(newest: f64, cap_s: f64) -> Option<String> {
             .to_string();
         let since = io::epoch(line[mark.len()..].split_whitespace().next()?)?;
         (since as f64 <= newest + cap_s).then_some(line)
-    });
-    held
+    })
 }
 
 /// `--check stalled` and `--check waiting`: the line naming each session whose unbroken run up to the
