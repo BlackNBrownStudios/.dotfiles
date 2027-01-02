@@ -322,6 +322,24 @@ fn print(lines: &[String]) {
     io::out(&lines.iter().map(|l| l.clone() + "\n").collect::<String>());
 }
 
+/// How many rules have no row, and a line for each; with `check` a line too for each dropped clause.
+fn unrecorded(
+    register: &[Value],
+    check: bool,
+    sources: &mut Sources,
+) -> Result<(usize, Vec<String>), String> {
+    let Some(rec) = rules_dropped::record(register)? else {
+        return Ok((0, Vec::new()));
+    };
+    let globals = conf::get("RULES_GLOBAL_SOURCES");
+    let found = rules_unregistered::found(register, &rec, &globals, sources)?;
+    let mut lines = rules_unregistered::problems(&found, &rec);
+    if check {
+        lines.extend(rules_dropped::problems(register, &rec, sources)?);
+    }
+    Ok((found.len(), lines))
+}
+
 /// The register's states, problems, or both. A register it could not read fails (2), never an empty pass.
 pub(super) fn read(mode: &str) -> i32 {
     let said = |e: &str, what: &str| {
@@ -353,27 +371,10 @@ pub(super) fn read(mode: &str) -> i32 {
         _ => {}
     }
     let check = mode == "--check";
-    let (mut unregistered, mut settle) = (0, Vec::new());
-    let record = match rules_dropped::record(&register) {
-        Ok(r) => r,
-        Err(e) => return said(&e, "dropped clauses"),
+    let (unregistered, settle) = match unrecorded(&register, check, &mut sources) {
+        Ok(u) => u,
+        Err(e) => return said(&e, "rules with no row"),
     };
-    if let Some(rec) = &record {
-        let globals = conf::get("RULES_GLOBAL_SOURCES");
-        match rules_unregistered::found(&register, rec, &globals, &mut sources) {
-            Ok(found) => {
-                unregistered = found.len();
-                settle = rules_unregistered::problems(&found, rec);
-            }
-            Err(e) => return said(&e, "unregistered rules"),
-        }
-        if check {
-            match rules_dropped::problems(&register, rec, &mut sources) {
-                Ok(lines) => settle.extend(lines),
-                Err(e) => return said(&e, "dropped clauses"),
-            }
-        }
-    }
     let mut problems = match problems(&states, unregistered, lesson_problems()) {
         Ok(p) => p,
         Err(e) => return said(&e, "problems"),

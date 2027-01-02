@@ -177,12 +177,7 @@ mod tests {
             let at = d.0.join(repo);
             std::fs::create_dir(&at).expect("dir");
             std::fs::write(at.join("r.md"), format!("- Seen.\n- New in {repo}.\n")).expect("md");
-            let done = fleet_base::output(
-                std::process::Command::new("git")
-                    .args(["init", "-q"])
-                    .arg(&at),
-            );
-            assert!(done.expect("git").status.success());
+            agent_core::git_fixture::git(&at, &["init", "-q"]);
         }
         let (ours, theirs) = (d.0.join("ours/r.md"), d.0.join("theirs/r.md"));
         let mut rec = Record {
