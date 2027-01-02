@@ -1,7 +1,8 @@
 //! The human's yes to one change: the ask for it, and what their answer to that ask means. An ask
 //! ends in a token of the lines the change itself adds and removes, so a yes covers those lines alone,
 //! a merge of the base or of another PR into the same file keeps it, and an edited change is asked
-//! again, its old ask dropped. agent-land's protected files (land/protected.rs) ask through it.
+//! again, its old ask dropped. agent-land's protected files (land/protected.rs) ask through it,
+//! and so does its overlay gate for a public PR that lands before the private half it needs (land/gate/overlay/ready.rs).
 
 use agent_core::asks::{self, Ask, Scope};
 use std::collections::HashMap;
@@ -16,21 +17,63 @@ use fleet_base::json::Value;
 const SHOWN_LINES: usize = 12; // mechanism: an ask is read on a phone
 const SHOWN_CHARS: usize = 120; // mechanism: as SHOWN_LINES
 
-/// A change that merges only on the human's yes: WHAT it does (`#7 changes x`), the first protected
-/// file's name, the queue item and project the ask is for.
+/// The question an ask puts to the human.
+pub enum Question<'a> {
+    /// Merging a PR that changes the protected file `name`. `title` reads the PR's title, called only when an ask is posted.
+    Protected {
+        title: &'a dyn Fn() -> Result<String, String>,
+        name: &'a str,
+    },
+    /// These words, whole.
+    Says(&'a str),
+}
+
+impl Question<'_> {
+    /// Its words for the PR `of`, else why the title could not be read.
+    fn words(&self, of: &str) -> Result<String, String> {
+        match self {
+            Self::Protected { title, name } => Ok(question(of, &title()?, name)),
+            Self::Says(q) => Ok(q.to_string()),
+        }
+    }
+
+    /// Whether ASKED, as an ask stores it, is this question for the PR `of`.
+    fn is(&self, asked: &str, of: &str) -> bool {
+        match self {
+            Self::Protected { name, .. } => worded(asked, of, name),
+            Self::Says(q) => asked == oneline(q),
+        }
+    }
+}
+
+/// A change that merges only on the human's yes: WHAT it does (`#7 changes x`), the question that asks it, the queue
+/// item and project the ask is for.
 pub struct Change<'a> {
     pub what: &'a str,
     /// The PR it is of, `owner/repo#7`.
     pub of: &'a str,
-    /// Reads the PR's title, called only when an ask is posted.
-    pub title: &'a dyn Fn() -> Result<String, String>,
-    pub name: &'a str,
+    pub question: Question<'a>,
     pub item: &'a str,
     pub project: &'a str,
-    /// What git prints for it with `DIFF`.
+    /// Why only the human may approve it, the context's first sentence (`PROTECTED` for a protected file).
+    pub why: &'a str,
+    /// What the ask shows of it (`lines` for a protected file).
+    pub shown: &'a str,
+    /// The `:` lines its token is read from, so a yes covers them alone: what git prints for it with `DIFF`, or
+    /// `heads` for a pair of heads.
     pub diff: &'a str,
-    /// The PR's head the gate reads it at, which a posted ask records on the item.
+    /// The PR's head the gate reads it at, which a posted ask records on the item, so dispatch lands it on the yes with
+    /// no session. Empty records nothing, and the yes starts a session.
     pub head: &'a str,
+}
+
+/// Why a protected file waits on the human's yes.
+pub const PROTECTED: &str =
+    "A protected file is one an agent may change only with your yes, because a wrong edit stops shared work.";
+
+/// What the ask shows of a protected change DIFF: its first changed lines.
+pub fn lines(diff: &str) -> String {
+    format!("Its lines (- old, + new): {}", shown(diff))
 }
 
 /// How the question may end: naming the file, or without it when that is too long (the context names it).
@@ -221,6 +264,12 @@ fn mark(of: &str) -> String {
     format!(" of {of})")
 }
 
+/// The `:` line a yes to landing the PUBLIC head before the PRIVATE one is for: the heads go where `token` keeps a path
+/// whole, so a new head on either side is asked again.
+pub fn heads(public: &str, private: &str) -> String {
+    format!(":pair\t{public} {private}")
+}
+
 /// The token of a change to the PR `of`: each file's path, modes and status, and the lines it adds
 /// and removes. Not the blobs or a hunk's place: those move when the base or another PR changes other
 /// lines of the same file, and the human's yes was to these lines.
@@ -380,7 +429,7 @@ fn is_yes(answer: &str) -> bool {
 pub fn fixed(ask: &Ask) -> Option<String> {
     asks_for_one(ask).then(|| {
         let id = ask.get("id");
-        format!("ask {id} is for one protected change, and its words stay as they were posted")
+        format!("ask {id} is for one change only the human may approve, and its words stay as they were posted")
     })
 }
 
@@ -448,7 +497,7 @@ pub fn approved(c: &Change) -> Result<String, Refused> {
     let held = all();
     const THEN: &str = "Nothing merged; re-run once they answer";
     let needs = format!("{}, which only the human may approve", c.what);
-    match stand_in(&held, |q| worded(q, c.of, c.name), &context(c)) {
+    match stand_in(&held, |q| c.question.is(q, c.of), &context(c)) {
         Stand::Yes(id) => {
             lift(c.item, c.of);
             Ok(id)
@@ -468,13 +517,13 @@ pub fn approved(c: &Change) -> Result<String, Refused> {
             record(c, &id)
         ))),
         Stand::Unasked => {
-            let title = (c.title)().map_err(|why| {
+            let question = c.question.words(c.of).map_err(|why| {
                 format!("{needs}, and the PR's title could not be read for the ask: {why}")
             })?;
             // A no covered the older content, so it holds this one no more.
             drop_older(&held, c.of);
             lift(c.item, c.of);
-            Err(match post(c, &question(c.of, &title, c.name)) {
+            Err(match post(c, &question) {
                 Ok(id) => Refused::Human(format!(
                     "{needs}: posted ask {id}. {THEN}{}",
                     record(c, &id)
@@ -596,11 +645,7 @@ const HOLD: &str = "nothing merges and the PR stays open";
 
 /// The ask's context, as it is stored.
 fn context(c: &Change) -> String {
-    oneline(&format!(
-        "A protected file is one an agent may change only with your yes, because a wrong edit stops shared work. Its lines (- old, + new): {}. {}",
-        shown(c.diff),
-        token(c.diff, c.of)
-    ))
+    oneline(&format!("{} {}. {}", c.why, c.shown, token(c.diff, c.of)))
 }
 
 /// Post the ask for C: its id, or the line saying why there is none.
@@ -741,6 +786,14 @@ mod tests {
     }
 
     #[test]
+    fn a_yes_to_a_pair_of_heads_covers_those_two_heads_alone() {
+        let at = |public: &str, private: &str| token(&heads(public, private), "o/r#7");
+        assert_eq!(at("aaa", "bbb"), at("aaa", "bbb"));
+        assert_ne!(at("aaa", "bbb"), at("aaa", "ccc"));
+        assert_ne!(at("aaa", "bbb"), at("ddd", "bbb"));
+    }
+
+    #[test]
     fn a_consent_ask_is_told_from_any_other_approval() {
         let ask = |kind: &str, end: &str| {
             asks_for_one(&Ask::parse(&format!("kind: {kind}\ncontext: x. {end}\n")))
@@ -849,6 +902,25 @@ mod tests {
         ] {
             assert!(!worded(other, "o/r#7", "a.yaml"), "{other}");
         }
+    }
+
+    #[test]
+    fn a_question_is_matched_by_the_words_it_was_posted_with() {
+        let title = || Ok("cut the slots".to_string());
+        let file = Question::Protected {
+            title: &title,
+            name: "a.yaml",
+        };
+        let pair = Question::Says("Land dotfiles #7 before o/p#8?");
+        let (f, p) = (file.words("o/r#7").unwrap(), pair.words("o/r#7").unwrap());
+        assert!(file.is(&f, "o/r#7") && pair.is(&p, "o/r#7"));
+        assert!(!file.is(&p, "o/r#7") && !pair.is(&f, "o/r#7"));
+        let unread = || Err("no title".to_string());
+        let file = Question::Protected {
+            title: &unread,
+            name: "a.yaml",
+        };
+        assert_eq!(file.words("o/r#7"), Err("no title".to_string()));
     }
 
     #[test]

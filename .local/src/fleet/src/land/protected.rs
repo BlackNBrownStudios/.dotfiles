@@ -6,11 +6,14 @@
 //!   the changed paths from git (a big PR's list is past an argument's limit and the GitHub API's
 //!   3000 files). The line saying who approved, or that none is protected, with exit 0, else why
 //!   nothing merges: exit 3 when it is the human's turn, 1 when the gate could not run.
+//!
+//! `consented` answers the same way for the overlay gate's ask to land a public PR before the private half it needs
+//! (`gate::writes::pair_gate`).
 
 use super::cli::NO_ANSWER;
 use super::gate::ctx::told;
 use super::pr::{self, Pr, PR_FLAGS};
-use crate::ask::consent::{self, Change, Refused};
+use crate::ask::consent::{self, Change, Question, Refused};
 use crate::land::body::git;
 use fleet_base::call::{emit, Call};
 
@@ -55,10 +58,14 @@ fn gate(a: &Ask) -> Result<String, Refused> {
     consent::approved(&Change {
         what: &what,
         of: pr,
-        title: &title,
-        name,
+        question: Question::Protected {
+            title: &title,
+            name,
+        },
         item: a.item,
         project: a.project,
+        why: consent::PROTECTED,
+        shown: &consent::lines(&diff),
         diff: &diff,
         head: head.trim(),
     })
@@ -68,7 +75,19 @@ fn gate(a: &Ask) -> Result<String, Refused> {
 /// The gate's line, printed: who approved or that none is protected (0), else why nothing merges (HUMANS_TURN when it
 /// is the human's turn, NO_ANSWER when the gate could not run).
 pub(super) fn answer(a: &Ask) -> i32 {
-    let (said, rc) = match gate(a) {
+    printed(gate(a))
+}
+
+/// The human's yes to C, printed as `answer` prints a protected file's: the line naming it (0), else why nothing merges.
+pub(super) fn consented(c: &Change) -> i32 {
+    printed(
+        consent::approved(c).map(|id| format!("{}, and the human approved it (ask {id})", c.what)),
+    )
+}
+
+/// GOT printed, its exit: 0, HUMANS_TURN, or NO_ANSWER when the gate could not run.
+fn printed(got: Result<String, Refused>) -> i32 {
+    let (said, rc) = match got {
         Ok(said) => (said, 0),
         Err(Refused::Human(why)) => (why, HUMANS_TURN),
         Err(Refused::Broken(why)) => (why, NO_ANSWER),

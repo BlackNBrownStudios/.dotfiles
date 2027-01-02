@@ -957,7 +957,9 @@ fn kept_bin(conf: &Conf, id: &str) -> Result<bool, String> {
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
 /// main, with each private caller of a command the tree adds or deletes that the pair lacks (`calls`) as one more red (a home-config caller refuses before the suites run, `infra`), and a case red there that is green with the base tip refuses, naming the open private PR for the item, which lands first. A fact checked
 /// both ways (the private PR is red against the base too, and the head is green against it) cannot land private first, so
-/// the two land back to back and the line says so, and only while the private PR can land at once (`ready`). A gate that cannot run (no private checkout, no cached main, a clone or
+/// the two land back to back and the line says so, and only while the private PR can land at once (`ready`). A private PR
+/// the suites read as green at the base whose own checks are red cannot land first either, so the head lands first only on
+/// the human's yes (`ready::agreed`). A gate that cannot run (no private checkout, no cached main, a clone or
 /// a fetch of the private PR that failed) refuses with nothing recorded and never passes unchecked.
 pub fn gate(c: &Ctx) -> Gate {
     checked(c, &Conf::from_env(c))
@@ -1161,8 +1163,15 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
         conf.say(format!("overlay: #{pr} and {ppr} each need the other (a fact checked both ways), so private main is red from this merge until {ppr} lands: land it next (agent-land {n} --repo {of} --item {item}), once its queue doc check has run again against the new public main (dotfiles-land: sync the mirror, push a new head)"));
         return Ok(());
     }
-    // gate: al-overlay-gate
-    die(format!("overlay: #{pr} is red against private main {at} until {ppr} lands: {reds}; land it first (agent-land {n} --repo {of} --item {item} --partial), then re-run this landing"))
+    let Some(stuck) = ready::stuck(t, &ppr, &own)? else {
+        // gate: al-overlay-gate
+        return die(format!("overlay: #{pr} is red against private main {at} until {ppr} lands: {reds}; land it first (agent-land {n} --repo {of} --item {item} --partial), then re-run this landing"));
+    };
+    // It cannot land first either: its own checks are red, as they are when they build against a public main that
+    // lacks this head, so the human's yes stands for the both-ways proof no suite gave.
+    let yes = ready::agreed(t, &ppr, (&own, main), &stuck)?;
+    conf.say(format!("overlay: {yes}, so private main is red from this merge until {ppr} lands: land it next (agent-land {n} --repo {of} --item {item}), once its checks have run again against the new public main (dotfiles-land: sync the mirror, push a new head)"));
+    Ok(())
 }
 
 mod calls;

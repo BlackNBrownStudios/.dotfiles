@@ -13,7 +13,9 @@ use std::rc::Rc;
 
 mod base_run;
 mod download;
+mod forge_down;
 mod infra;
+mod stuck;
 
 /// A gate's conf with every default and no override: its checkout DIR, the private checkout PRIVATE, its clones under
 /// ROOT, the public repo o/r, and a search that finds no private PR.
@@ -307,6 +309,7 @@ fn the_default_overlay_repo_is_the_public_repos_current_slug_so_its_pr_is_gated_
     f.private_pr(7);
     f.repo = REPO.into();
     assert_eq!(REPO, "BlackNBrownStudios/.dotfiles");
+    let _s = private_green();
     assert!(f
         .refused()
         .contains("until kblack0610/.dotfiles-private#7 lands"));
@@ -347,6 +350,7 @@ fn a_head_red_against_private_main_is_refused_naming_the_open_private_pr_to_land
 ) {
     let mut f = Fx::new("ov-first");
     f.private_pr(7);
+    let _s = private_green();
     let why = f.refused();
     assert!(
         why.contains("until kblack0610/.dotfiles-private#7 lands"),
@@ -364,6 +368,7 @@ fn the_private_pr_is_searched_under_the_owner_of_the_private_checkouts_origin_no
     let mut f = Fx::new("ov-owner");
     f.private_pr(7);
     f.repo = REPO.into();
+    let _s = private_green();
     assert!(f
         .refused()
         .contains("until kblack0610/.dotfiles-private#7 lands"));
@@ -668,6 +673,7 @@ fn a_private_pr_that_drops_the_mention_lands_first() {
     );
     g(&f.private, &["checkout", "-q", "main"]);
     f.private_pr(12);
+    let _s = private_green();
     let why = f.refused();
     assert!(
         why.contains("until kblack0610/.dotfiles-private#12 lands"),
@@ -710,6 +716,16 @@ fn private_ready(s: &Script) {
         "pr-head-checks",
         &statuses(&[("tests / uncovered (pull_request)", "SUCCESS")]),
     );
+}
+
+/// The private PR's own checks, green on its head, so it can land first: a script for a case that holds none.
+fn private_green() -> Script {
+    let s = script();
+    s.ok(
+        "pr-head-checks",
+        &statuses(&[("tests / uncovered (pull_request)", "SUCCESS")]),
+    );
+    s
 }
 
 /// The head names c and private PR #8 adds row c, with a `both` file on public main: each needs the other. The private
@@ -880,88 +896,6 @@ fn a_pr_in_any_other_repo_runs_nothing() {
     assert_eq!(got, Ok(()));
     assert!(said.is_empty(), "{said:?}");
     assert!(!f.root().exists());
-}
-
-/// The private checkout's origin cannot be reached, as the private forge's 403 from 2026-12-12 to 12-14 (ar-9726).
-fn forge_down(f: &Fx) {
-    g(
-        &f.private,
-        &["remote", "set-url", "origin", &f.at("unreachable.git")],
-    );
-}
-
-#[test]
-fn the_private_forge_unreachable_the_gate_reads_the_cached_origin_main_not_the_local_main_and_the_head_lands(
-) {
-    let mut f = Fx::new("ov-down-cached");
-    f.private_main("a\nb\n");
-    let cached = g(&f.private, &["rev-parse", "origin/main"]);
-    g(&f.private, &["reset", "-q", "--hard", "HEAD~1"]);
-    forge_down(&f);
-    let said = f.passed();
-    assert!(said.contains("fetching private main failed ("), "{said}");
-    let reads = format!(
-        "so the gate reads the cached origin/main {}, committed 20",
-        short(&cached)
-    );
-    assert!(said.contains(&reads), "{said}");
-    let pass = format!(
-        "the queue doc suites pass with #42 against private main {}",
-        short(&cached)
-    );
-    assert!(said.contains(&pass), "{said}");
-}
-
-#[test]
-fn the_private_forge_unreachable_a_head_red_against_the_cached_main_is_still_refused() {
-    let mut f = Fx::new("ov-down-red");
-    forge_down(&f);
-    let (got, said) = f.land();
-    let Err(Stop::Die(why)) = got else {
-        panic!("not a refusal: {got:?}")
-    };
-    assert!(why.contains(RED), "{why}");
-    assert!(
-        said.join("\n")
-            .contains("so the gate reads the cached origin/main"),
-        "{said:?}"
-    );
-}
-
-#[test]
-fn the_private_forge_unreachable_and_no_cached_origin_main_refuses_nothing_touched() {
-    let mut f = Fx::new("ov-down-no-cache");
-    forge_down(&f);
-    g(
-        &f.private,
-        &["update-ref", "-d", "refs/remotes/origin/main"],
-    );
-    let why = f.refused();
-    assert!(
-        why.contains("has no cached origin/main, nothing touched"),
-        "{why}"
-    );
-    assert!(f.clones_gone());
-}
-
-#[test]
-fn a_private_fetch_that_hangs_is_cut_at_the_fetch_guard_and_falls_back_to_the_cached_main() {
-    let mut f = Fx::new("ov-fetch-hangs");
-    f.private_main("a\nb\n");
-    g(
-        &f.private,
-        &[
-            "config",
-            "remote.origin.uploadpack",
-            "sleep 5; git-upload-pack",
-        ],
-    );
-    f.tweak = |conf| conf.fetch_timeout = 1;
-    let said = f.passed();
-    assert!(
-        said.contains("fetching private main failed (timed out after 1s)"),
-        "{said}"
-    );
 }
 
 /// Private main gets row b, and the head adds a fleet crate, the checkout's .local/bin/agent-core link into its workspace
@@ -1379,6 +1313,11 @@ fn another_fetch_in_the_private_checkout_after_the_gates_own_leaves_the_gate_rea
     let private = f.private.clone();
     // Every other call runs for real, as in the cases that hold no script.
     let s = Script::new();
+    // #7's own checks are green, so it can land first.
+    s.ok(
+        "pr-head-checks",
+        &statuses(&[("tests / uncovered (pull_request)", "SUCCESS")]),
+    );
     s.real("");
     let then = |after: &'static str| {
         let private = private.clone();

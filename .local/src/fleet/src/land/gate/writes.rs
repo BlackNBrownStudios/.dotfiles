@@ -5,6 +5,7 @@
 
 use super::ctx::{told, Ctx};
 use super::facts::Of;
+use crate::ask::consent::Change;
 use crate::kept::{self, Local, Ran, Seen};
 use crate::land::cli::answer;
 use crate::land::protected::{self, Ask};
@@ -318,6 +319,17 @@ impl Ctx {
             protected::answer(a)
         });
         caught(env.iter().fold(call, |c, (k, v)| c.env(k, v)).run())
+    }
+
+    /// The human's yes to CH, a public PR that lands before the private half it needs (overlay `ready::agreed`), on the
+    /// landing's own PR: exit 0 with the line naming their yes, else `protected::HUMANS_TURN` or the gate's fault.
+    pub fn pair_gate(&self, ch: &Change) -> Ran {
+        caught(
+            self.write(Some(self.own()), ("pair-gate", &[], &[]), || {
+                protected::consented(ch)
+            })
+            .run(),
+        )
     }
 }
 
