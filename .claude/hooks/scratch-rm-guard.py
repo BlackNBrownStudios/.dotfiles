@@ -18,10 +18,10 @@ or XDG_CACHE_HOME as a statement of its own before its first rm, outside a subsh
 (`export HOME=$(mktemp -d)`, `HOME=x;`), moves what `~`
 and that variable mean, so a target that uses them is one the hook cannot see and passes (ar-11899);
 a prefix (`HOME=x rm -r ~/y`) does not move them, since bash expands `~` first. Not covered: find
--delete, xargs, a target built by $(...) or a shell variable the hook cannot see, rmtree from a
+-delete, another host's cache, a target built by $(...) or a shell variable the hook cannot see, rmtree from a
 script. Fail-open: any error allows the command.
 
-Also denied: an `rm -r` whose target is / or what `rm -rf /*` expands to: each existing top-level
+Also denied, sent to another host too: an `rm -r` whose target is / or what `rm -rf /*` expands to: each existing top-level
 entry, and the dir a top-level symlink reaches (`/bin/` on merged-usr is /usr/bin).
 Claude's built-in rm check refuses these targets itself; Codex has none, so this is its guard. The
 settings.json deny list holds no `Bash(rm -rf /*)`: Claude reads that `*` as a wildcard, so it would
@@ -139,11 +139,11 @@ def reassigned(cmd):
     before its first rm, outside any subshell: one set after the rm, or in a ( ) or bash -c that ends
     before it, does not change what the rm's ~ means."""
     out, depth = set(), 0
-    for seg in FORGE.segments(FORGE._strip_heredocs()(cmd)):
+    for seg in FORGE.segments(cmd):
         if isinstance(seg, str):
             depth += seg.count("(") - seg.count(")")
             continue
-        argv, env = FORGE.unwrap(seg)
+        argv, env, _ = FORGE.unwrap(seg)
         if argv and os.path.basename(argv[0]) == "rm":
             break
         if depth:
@@ -196,12 +196,17 @@ def roots():
     return STATE["roots"]
 
 
+def root_check(head, argv, env, cwd):
+    """The refusal of an rm -r of a root dir, on any host."""
+    t = next((t for t in targets(argv, cwd) or () if t in roots()), None) if head == "rm" else None
+    return ROOT_MSG.format(target=t) if t else None
+
+
 def check(head, argv, env, cwd):
-    if head != "rm":
-        return None
+    r = root_check(head, argv, env, cwd)
+    if head != "rm" or r:
+        return r
     for t in targets(argv, cwd) or ():
-        if t in roots():
-            return ROOT_MSG.format(target=t)
         for cache in cache_roots():
             for d in owner_dirs(t, cache):
                 sid = os.path.basename(d)
@@ -223,7 +228,7 @@ def decide(data):
     global FORGE
     FORGE = FORGE or hooklib.load("forge-guard")
     STATE["moved"] = reassigned(cmd) if any(v + "=" in cmd for v in MOVABLE) else set()
-    return hooklib.forge_reason(globals(), cmd, data)
+    return hooklib.forge_reason(globals(), cmd, data, remote=lambda host: root_check)
 
 
 if __name__ == "__main__":

@@ -6,16 +6,14 @@
 scripts/test/run.sh already refuses an agent session's tests there; this closes the raw call. A pack ingest runs in
 the playground's ingest.yml on the runner pool, a test in its PR or `scripts/test/probe.sh` on the pool.
 
-Denied: a simple command, walked by forge-guard (`cd`, `;`, `&&`, `bash -c`, `eval`, env, sudo) and past the
-wrappers in hooklib.WRAPPERS, whose program is `Unity`, `Unity.exe` or `unity-editor` (any path) with `-batchmode` or
+Denied: a simple command, walked by forge-guard (`cd`, `;`, `&&`, `bash -c`, `eval`, its
+wrappers), whose program is `Unity`, `Unity.exe` or `unity-editor` (any path) with `-batchmode` or
 `-runTests` (any case), when this host is in hooklib.WORKSTATIONS. A PreToolUse hook runs only for an agent's tool call
 (Claude or Codex), so it reads no CLAUDECODE: run.sh's test of it is for a shell. Allowed: a script that starts Unity
 itself (scripts/editor/unity-session.sh, run.sh: no hook sees inside a script), an editor with no batch flag, any
 other host, `ssh <host> Unity ...` (run elsewhere), and a person's own shell or a pool runner, which no hook sees.
 Fail-open: any error allows the command.
 """
-import os
-
 import hooklib
 
 UNITY = {"unity", "unity.exe", "unity-editor"}
@@ -34,9 +32,8 @@ FORGE = None  # loaded past decide's prefilter, or set by walker-guards.py
 
 def batch_start(head, argv, env, cwd):
     """The deny for one simple command that starts a batch or test editor, else None."""
-    u = hooklib.program_argv(head, argv, UNITY) or []
-    flag = next((a for a in u[1:] if a.lower() in BATCH_FLAGS), None)
-    return MSG.format(what="%s %s" % (os.path.basename(u[0]), flag)) if flag else None
+    flag = next((a for a in argv[1:] if a.lower() in BATCH_FLAGS), None) if head.lower() in UNITY else None
+    return MSG.format(what="%s %s" % (head, flag)) if flag else None
 
 
 # gate: hook-unity-batch-guard
@@ -47,7 +44,7 @@ def decide(data):
     if cmd is None or "unity" not in cmd.lower() or not hooklib.on_workstation():
         return None
     FORGE = FORGE or hooklib.load("forge-guard")
-    return FORGE.reason(cmd, hooklib.cwd_of(data), batch_start)
+    return FORGE.reason(cmd, hooklib.cwd_of(data), batch_start, remote=hooklib.local_only)
 
 
 if __name__ == "__main__":

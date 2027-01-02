@@ -87,6 +87,140 @@ denied_by() { assert_success; assert_output --partial '"deny"'; assert_output --
   denied_by python-write-guard
 }
 
+# wrapped <denied|passes>: reads `guard<TAB>cwd<TAB>command` lines (\n is a line break in the command), asks that
+# guard's decide, and prints each line that got the other answer. One process: the table is hundreds of commands.
+wrapped() {
+  mkdir -p "$T/bin" "$T/hc/ansible" && : >"$T/hc/ansible/play"
+  printf '#!/bin/sh\necho %s\n' "'{\"name\":\"w1\",\"dest\":\"u@w1\"}'" >"$T/bin/agent-core"
+  chmod +x "$T/bin/agent-core"
+  PATH="$T/bin:$PATH" HOOK_HOSTNAME=cachyos-x8664-main python3 -B -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import hooklib
+forge, mods, n = hooklib.load("forge-guard"), {}, 0
+for line in sys.stdin:
+    guard, cwd, cmd = line.rstrip("\n").split("\t")
+    cmd = cmd.replace("\\n", "\n")
+    if guard not in mods:
+        mods[guard] = forge if guard == "forge-guard" else hooklib.load(guard)
+        mods[guard].FORGE = forge
+    r = mods[guard].decide({"tool_name": "Bash", "session_id": sys.argv[3], "cwd": cwd, "tool_input": {"command": cmd}})
+    n += 1
+    if (guard + ":" in (r or "")) != (sys.argv[2] == "denied"):
+        print("not %s: %s: %r" % (sys.argv[2], guard, cmd))
+print("%d commands" % n)
+' "$HOOKS" "$1" "$ME"
+}
+
+# Each guard's denied command: guard, cwd, command, and its form behind a program when that is another (a loop is no program).
+guard_table() {
+  local q="'"
+  printf '%s\t%s\t%s\t%s\n' \
+    forge-guard "$T/game" 'gh pr merge 12 --squash' '' \
+    checkout-guard "$T/dots" 'git checkout -b feat/x' '' \
+    release-guard "$T/game" 'git tag v0.5.5' '' \
+    scratch-rm-guard /tmp "rm -rf $XDG_CACHE_HOME/tool" '' \
+    empty-var-guard /tmp 'cp -r "$NO_SUCH_VAR"/. /tmp/x' '' \
+    gh-login-guard /tmp 'gh auth logout' '' \
+    host-power-guard /tmp 'ssh h sudo reboot' '' \
+    remote-build-guard /tmp 'ssh w1 cargo test' '' \
+    unity-batch-guard /tmp 'Unity -batchmode' '' \
+    privileged-init-guard /tmp 'docker run --privileged debian /sbin/init' '' \
+    ansible-play-guard "$T/hc" 'ansible-playbook site.yml' '' \
+    shared-state-guard /srv/walker-guards-fake 'git stash pop' '' \
+    block-pip /tmp 'pip install x' '' \
+    block-poll /tmp 'until false; do sleep 5; done' "bash -c ${q}until false; do sleep 5; done${q}" \
+    python-write-guard /tmp "python3 -c ${q}open(\"/w/.env\", \"w\").write(\"x\")${q}" '' \
+    skip-guard /srv/walker-guards-fake 'git commit --no-verify -m x' ''
+}
+
+# The guards whose rule holds on another host too, with the command sent there.
+remote_table() {
+  printf '%s\t%s\t%s\t\n' \
+    forge-guard /tmp 'gh pr merge 12 --squash' \
+    release-guard /tmp 'git tag v0.5.5' \
+    scratch-rm-guard /tmp 'rm -rf /usr' \
+    empty-var-guard /tmp 'cp -r "$NO_SUCH_VAR"/. /tmp/x' \
+    gh-login-guard /tmp 'gh auth logout' \
+    host-power-guard /tmp 'sudo reboot' \
+    remote-build-guard /tmp 'cargo test' \
+    shared-state-guard /tmp 'git stash pop' \
+    block-pip /tmp 'pip install x' \
+    block-poll /tmp 'until false; do sleep 5; done' \
+    skip-guard /tmp 'git commit --no-verify -m x'
+}
+
+# behind <wrapper>...: stdin is a table, stdout each of its commands behind each wrapper. {} is the command as
+# typed, {p} its form behind a program, {q} the command as one quoted word.
+behind() {
+  python3 -c '
+import shlex, sys
+for row in sys.stdin:
+    guard, cwd, cmd, program = row.rstrip("\n").split("\t")
+    for w in sys.argv[1:]:
+        print(guard, cwd, w.replace("{p}", program or cmd).replace("{q}", shlex.quote(cmd)).replace("{}", cmd), sep="\t")
+' "$@"
+}
+
+@test "each guard's denied command is denied behind each wrapper, in code a shell is given and in a heredoc a shell reads (ar-13575)" {
+  guard_table | behind '{}' 'env {p}' 'env -u A {p}' 'env -i B=1 {p}' 'B=1 command {p}' 'builtin {p}' 'nohup {p}' \
+    'sudo -u root {p}' 'sudo -n -g wheel {p}' 'sudo --user root {p}' 'doas -u root {p}' 'pkexec --user root {p}' \
+    'time -o /tmp/t {p}' '/usr/bin/time -f %e {p}' 'exec -a x {p}' 'nice -n 5 {p}' 'nice -5 {p}' 'ionice -c 3 {p}' 'ionice -c3 {p}' \
+    'chrt -f 10 {p}' 'taskset -c 0 {p}' 'timeout 5m {p}' 'timeout -s KILL 5 {p}' 'timeout --signal KILL -k 1 5 {p}' \
+    'stdbuf -o L {p}' 'stdbuf -oL {p}' 'setsid -w {p}' 'systemd-run --user -p MemoryMax=1G {p}' \
+    'systemd-run --unit x --scope -- {p}' 'systemd-inhibit --why x {p}' 'xvfb-run -s "-screen 0" {p}' 'xargs -n 1 {p}' \
+    'flock -w 5 /tmp/l {p}' 'sudo -u root nice -n 5 timeout -k 1 5 {p}' 'if true; then env -u A {p}; fi' \
+    'bash -c {q}' 'bash -euo pipefail -c {q}' 'sudo -u root bash -c {q}' 'timeout -s KILL 5 sh -c {q}' 'eval {q}' \
+    'env -S {q}' 'flock /tmp/l -c {q}' 'watch -n 5 {q}' \
+    "bash <<'EOF'\n{}\nEOF" "bash -s x <<'EOF'\n{}\nEOF" "sudo -u root bash <<'EOF'\n{}\nEOF" \
+    "cat <<'EOF' | bash\n{}\nEOF" "bash <<'EOF'\nsh <<'IN'\n{}\nIN\nEOF" 'bash <<< {q}' >"$T/table"
+  run wrapped denied <"$T/table"
+  assert_success
+  assert_output "$((16 * 49)) commands"
+}
+
+@test "a command sent to another host is denied by each guard whose rule holds there (ar-13575)" {
+  remote_table | behind 'ssh w1 {q}' 'ssh -p 22 -o BatchMode=yes u@w1 {q}' 'timeout -s KILL 60 ssh w1 {q}' \
+    'ssh a "ssh w1 uptime"; ssh w1 {q}' 'fleet-host-run w1 {q}' 'fleet-host-run w1 bash -c {q}' \
+    "ssh w1 <<'EOF'\n{}\nEOF" "ssh w1 bash -s <<'EOF'\n{}\nEOF" "fleet-host-run w1 bash -s <<'EOF'\n{}\nEOF" >"$T/table"
+  run wrapped denied <"$T/table"
+  assert_success
+  assert_output "$((11 * 9)) commands"
+}
+
+@test "a wrapper that names the directory its command runs in moves the walk there" {
+  printf 'checkout-guard\t/tmp\t%s git checkout -b feat/x\n' "env -C $T/dots" "env --chdir=$T/dots" "sudo -D $T/dots" >"$T/table"
+  run wrapped denied <"$T/table"
+  assert_success
+  assert_output '3 commands'
+}
+
+@test "negative controls: quoted text, a file's heredoc, a script's input, an option's value and another host's own rules pass" {
+  printf '%s\t%s\t%s\n' \
+    gh-login-guard /tmp "git commit -m 'sudo -u root gh auth logout'" \
+    gh-login-guard /tmp "rg 'bash -c \"gh auth logout\"' docs" \
+    gh-login-guard /tmp "cat > b.md <<'EOF'\ngh auth logout\nEOF" \
+    gh-login-guard /tmp "ssh w1 'cat > /tmp/w.sh' <<'EOF'\ngh auth logout\nEOF" \
+    gh-login-guard /tmp "bash w.sh <<'EOF'\ngh auth logout\nEOF" \
+    gh-login-guard /tmp "echo done # bash -c 'gh auth logout'" \
+    gh-login-guard /tmp "timeout -s KILL 5 echo gh auth logout" \
+    gh-login-guard /tmp "gh auth status 2>&1" \
+    block-poll /tmp "cat > w.sh <<'EOF'\nuntil false; do sleep 5; done\nEOF" \
+    block-pip /tmp "env A='pip install x' true" \
+    host-power-guard /tmp 'sudo reboot' \
+    host-power-guard /tmp "ssh h 'echo reboot'" \
+    remote-build-guard /tmp 'fleet-host-run w1 agent-core build run -- cargo test' \
+    remote-build-guard /tmp "ssh h <<'EOF'\ncargo test\nEOF" \
+    unity-batch-guard /tmp 'ssh w1 Unity -batchmode' \
+    privileged-init-guard /tmp 'ssh w1 docker run --privileged debian /sbin/init' \
+    ansible-play-guard /tmp "ssh w1 'cd $T/hc && ansible-playbook site.yml'" \
+    python-write-guard /tmp "ssh w1 python3 - <<'EOF'\nopen(\"/w/.env\", \"w\").write(\"x\")\nEOF" \
+    scratch-rm-guard /tmp "ssh w1 rm -rf $XDG_CACHE_HOME/tool" >"$T/table"
+  run wrapped passes <"$T/table"
+  assert_success
+  assert_output '19 commands'
+}
+
 @test "a guard run alone, as a hook of its own, loads forge-guard and still denies" {
   for g in checkout-guard release-guard; do
     case $g in checkout-guard) c='git checkout -b feat/x' d=$T/dots ;; *) c='git tag v0.5.5' d=$T/game ;; esac

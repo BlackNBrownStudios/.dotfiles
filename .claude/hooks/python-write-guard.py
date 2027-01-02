@@ -33,7 +33,7 @@ import re
 
 import hooklib
 
-# ast, shlex and the sibling modules load past main's prefilter: this hook runs on every Bash call.
+# ast and the sibling modules load past main's prefilter: this hook runs on every Bash call.
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYTHON = re.compile(r"python[0-9.]*$")
 REDIRECT = re.compile(r"\d*(?:[<>]+|&>+)")  # a whole word when its target is the next word
@@ -91,41 +91,22 @@ def source(words):
     return "stdin", None
 
 
-def codes(cmd, cwd, forge, poll):
+def codes(cmd, cwd, forge):
     """(code, cwd) for each python heredoc and -c payload in cmd, cwd as the walker tracks it."""
     found = []
 
-    def pythons(text):
-        """(argv, cwd) of each command the walker reaches in text; none when shlex
-        cannot split it (an unbalanced quote), so the heredocs are still read."""
-        seen = []
+    def check(head, argv, env, d):
+        if forge.nested(argv):
+            return  # ssh or a shell: its code is walked on its own, or is another host's
+        kind, payload = source(argv) or (None, None)
+        code = argv.stdin if kind == "stdin" else payload
+        if code:
+            found.append((forge.newlines(code), d))
 
-        def check(head, argv, env, d):
-            seen.append((argv, d))
-
-        try:
-            forge.reason(text, cwd, check)
-        except ValueError:
-            return []
-        return seen
-
-    for argv, d in pythons(cmd):
-        src = source(argv)
-        if src and src[0] == "c" and src[1] is not None:
-            found.append((src[1], d))
-
-    lines = cmd.split("\n")
-    for i, line, m, body in poll.heredoc_lines(cmd):
-        if not m:
-            continue
-        try:
-            words = shlex.split(re.split(r"[;|(]|(?<![<>])&(?!>)", line[:m.start()])[-1])
-        except ValueError:
-            continue
-        if source(words) == ("stdin", None):
-            # The heredoc's own command is the last one the walker reaches in the prefix.
-            at = pythons(poll.strip_heredocs("\n".join(lines[:i + 1])))
-            found.append(("\n".join(body), at[-1][1] if at else cwd))
+    try:
+        forge.reason(cmd, cwd, check, remote=hooklib.local_only)
+    except ValueError:  # an unbalanced quote: what came before it still counts
+        pass
     return found
 
 
@@ -344,14 +325,12 @@ def guarded(target):
 
 
 def reason(cmd, cwd, manual):
-    global ast, shlex, warnings, FORGE
+    global ast, warnings, FORGE
     import ast
-    import shlex
     import warnings
 
     FORGE = FORGE or hooklib.load("forge-guard")
-    poll = hooklib.load("block-poll")
-    for code, d in codes(cmd, cwd, FORGE, poll):
+    for code, d in codes(cmd, cwd, FORGE):
         r = verdict(code, d, manual, FORGE.resolve)
         if r:
             return r

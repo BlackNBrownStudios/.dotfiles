@@ -67,7 +67,6 @@ import hooklib
 SUBSTITUTION = re.compile(r"\$\([^()]*\)|`[^`]*`")
 # A whole word that is only an operator in quotes; `"$a">"$b"` holds a real redirect.
 QUOTED_OPERATOR = re.compile(r"""(?<!\S)(["'])[<>&|]+\1(?!\S)""")
-COMMENT = re.compile(r"(?<![^\s;&|(])#")
 HOOK = "hand-methods"
 DEAD_REF = re.compile(r"#\s*dead-queue-ref:\s*(?:refs/heads/)?(gh-readonly-queue/[\w.-]+(?:/[\w.-]+)*/pr-\d+-[0-9a-f]{7,40})(?=\s|$)")
 # One cancel: `gh run cancel <args>` (args up to the comment) or a gh api .../runs/<id>/cancel path.
@@ -282,31 +281,18 @@ def code_texts(cmd, keep_words=False, panes=False, inline=False):
     target is that word to the shell). The blanked parse stays too: rows written around its
     ` Q ` (a quoted gh api endpoint, FILES='x.bats') keep matching, so this only adds matches.
     inline=True returns only the parse with each payload in its place, for a row's `inline`.
+    A heredoc body a shell reads is parsed the same way; any other body is dropped.
     """
     global _BP
     if _BP is None:
         _BP = hooklib.load("block-poll")
-    cmd = _BP.strip_heredocs(cmd)
-    # A backslash-newline outside quotes is one command line to the shell, and so to a row.
-    cmd = cmd.replace("\\\n", " ")
-    if inline:
-        return _parse(cmd, keep_words, panes, True)
-    texts = _parse(cmd, False, panes)
-    if keep_words:
-        texts += [t for t in _parse(cmd, True, panes) if t not in texts]
+    texts = []
+    for script in _BP.scripts(cmd):
+        # A backslash-newline outside quotes is one command line to the shell, and so to a row.
+        script = script.replace("\\\n", " ")
+        for words in [keep_words] if inline else [False, True] if keep_words else [False]:
+            texts += [t for t in _parse(script, words, panes, inline) if t not in texts]
     return texts
-
-
-def uncommented(cmd):
-    """cmd without its comments: the walk would lex an apostrophe or a `>` inside one."""
-    quote_flags = hooklib.load("block-poll").quote_flags
-    out, quote = [], None
-    for line in cmd.split("\n"):
-        flags, _ = quote_flags(line, quote)
-        cut = next((m.start() for m in COMMENT.finditer(line) if not flags[m.start()]), len(line))
-        _, quote = quote_flags(line[:cut], quote)
-        out.append(line[:cut])
-    return "\n".join(out)
 
 
 def shell_outputs(cmd, cwd):
@@ -324,10 +310,10 @@ def shell_outputs(cmd, cwd):
 
     # A quoted ">" is an argument. A substitution splits the walk's words, so a second pass holds
     # each as one name: pr-$(date).md is still a .md.
-    cmd = QUOTED_OPERATOR.sub("Q", uncommented(cmd)).replace(")>", ") >")  # the lexer reads `)>` as a word
+    cmd = QUOTED_OPERATOR.sub("Q", cmd)
     for text in dict.fromkeys((cmd, SUBSTITUTION.sub("$SUB", cmd))):
         try:
-            forge.reason(text, cwd or None, check, redirects=True)
+            forge.reason(text, cwd or None, check, redirects=True, remote=hooklib.local_only)
         except ValueError:  # an unbalanced quote: the other rows still run
             pass
     return out

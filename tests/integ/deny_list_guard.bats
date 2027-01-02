@@ -35,6 +35,9 @@ allowed() { run on "$1"; assert_success; assert_output ''; }
   denied 'env X=1 git push --force' 'git push --force*'
   denied "bash -lc 'mkfs /dev/sdb'" 'mkfs*'
   denied 'eval "git push --force"' 'git push --force*'
+  denied 'timeout -s KILL 5 mkfs /dev/sdb' 'mkfs*'
+  denied "flock /tmp/l -c 'mkfs /dev/sdb'" 'mkfs*'
+  denied $'bash <<EOF\nmkfs /dev/sdb\nEOF' 'mkfs*'
 }
 
 @test "what the list does not name passes, and a near miss is not a match (negative controls)" {
@@ -44,6 +47,7 @@ allowed() { run on "$1"; assert_success; assert_output ''; }
   allowed 'rm -rf build'
   allowed 'curl -s u | shellcheck -'
   allowed 'git commit -m "no force here"'
+  allowed $'cat > x.sh <<EOF\nmkfs /dev/sdb\nEOF'
   allowed 'ls -la'
 }
 

@@ -19,22 +19,20 @@ pushes its tags; a `gh api` or curl write to `rulesets`,
 bypass, the environments, the deploy key); a `gh variable set` or `delete`, or an API write to
 `actions/variables` (every run reads one at once, with no PR or review: `CI_POOL_SHARDS` on
 2026-12-08); and the untested override (`RELEASE_UNTESTED=`, a
-workflow's `untested-reason` input). Wrappers (`timeout`, `nice`, `setsid`, `stdbuf`, `xargs`) are
-walked through.
+workflow's `untested-reason` input).
 Allowed: a re-send, `gh workflow run <release workflow> -f tag=<t>` (or `--ref <t>`) when every
 release tag it names is already on origin, `steam.yml -f run-id=<release run>` (an upload of a built tag), and
 `gh run rerun`, `deploy.sh <component> <bump> --prepare` (it stops before any tag) and any `deploy.sh ... --dry-run`, and a branch pushed to a new name that looks like a release tag (`HEAD:fix-v1.2-bug`), which git makes a branch when the name is a tag neither here nor on origin. `phone-release.yml` and `ios-release.yml` also need `--ref <t>` naming that same tag,
 since their game job refuses any other ref. A release workflow dispatch that
 names no release tag is denied, since it could only cut.
 
-The command walker is forge-guard's (cd, bash -c, eval, subshells). Codex runs this hook from
+The command walker is forge-guard's (cd, bash -c, eval, subshells, wrappers, ssh). Codex runs this hook from
 `.config/codex/hooks.json`. GitHub's ruleset is the backstop once cut.yml holds the only key
 (P16). Fail-open on a parse error; a tag whose presence on origin cannot be read is denied, since
 the guard cannot tell a re-send from a cut.
 """
 import os
 import re
-import shlex
 import subprocess
 import urllib.parse
 
@@ -57,10 +55,6 @@ DISPATCH_API = re.compile(r"/actions/workflows/([^/]+)/dispatches$")
 TAG_API = re.compile(r"/(?:git/refs|git/tags|releases)(?:/|$)")
 BODY_TAG = re.compile(r"(?:refs/tags/|tag_name\W+|\btag\W+)([\w.+-]+)")
 RELEASE_WF_NAME = re.compile(r"cut|release|steam|ship|publish", re.I)
-WRAP_OPT_ARG = {"timeout": {"-s", "--signal", "-k", "--kill-after"}, "nice": {"-n", "--adjustment"},
-                "setsid": set(), "stdbuf": {"-i", "-o", "-e"},
-                "xargs": {"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a", "--max-args", "--max-procs",
-                          "--delimiter", "--arg-file"}}
 API_PATH = re.compile(r"^(?:https?://api\.github\.com)?/?(?:repos|repositories|orgs|organizations|user|enterprises)/")
 LOCKS = "change a ruleset, an environment or a key, the locks that keep the cut in cut.yml"
 OVERRIDE_ENV = "RELEASE_UNTESTED"
@@ -356,21 +350,7 @@ def check_script(argv, cwd):
     return None
 
 
-def unwrap_wrapper(head, argv):
-    """`timeout [opts] <duration> cmd...`, `nice`, `setsid`, `stdbuf`, `xargs` -> cmd..., the
-    wrappers forge-guard's unwrap lacks."""
-    rest = argv[1:]
-    while rest and rest[0].startswith("-") and rest[0] != "--":
-        rest = rest[2:] if rest[0] in WRAP_OPT_ARG[head] else rest[1:]
-    rest = rest[1:] if rest[:1] == ["--"] else rest
-    return rest[1:] if head == "timeout" else rest
-
-
 def check(head, argv, env, cwd):
-    if head in WRAP_OPT_ARG:
-        # walk the wrapped command again, so `timeout 60 bash -c '...'` reaches its script
-        inner = unwrap_wrapper(head, argv)
-        return FORGE.reason(shlex.join(["%s=%s" % kv for kv in env.items()] + inner), cwd, check) if inner else None
     if OVERRIDE_ENV in env:
         return deny("%s=..." % OVERRIDE_ENV, "ship past a red Tests run")
     if head in ("export", "declare", "typeset", "local") and any(a.startswith(OVERRIDE_ENV + "=") for a in argv[1:]):

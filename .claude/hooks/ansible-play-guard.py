@@ -10,14 +10,13 @@ This was lesson 097bbd50 in home-config.md, seen in 6 sessions by 2026-12-28 (ar
 
 Denied: a simple command whose program is ansible-playbook (any path), run in a tree that holds
 `ansible/play` (its directory, after any cd, or a path argument such as `-i <tree>/ansible/inventory.yml`
-lies under one), walked with forge-guard's walker (cd, subshells, `bash -c`, eval, env, sudo,
-assignments) and through the wrappers remote-build-guard knows (nice, timeout, systemd-run, ...). Allowed: `ansible-playbook --version` or `--help`, the name in
+lies under one), walked with forge-guard's walker (cd, subshells, `bash -c`, eval, its wrappers,
+assignments). Allowed: `ansible-playbook --version` or `--help`, the name in
 quoted text that does not run (`rg ansible-playbook`, a commit message), `ansible/play` itself, and a
 run in any other repo, whose collections are its own. Not covered: a run on another host over ssh, one inside a script, `uv run` or `uvx`, a command built by a
 variable or $(...). Fail-open: any error allows the command.
 """
 import os
-import shlex
 
 import hooklib
 
@@ -32,7 +31,6 @@ MSG = (
 )
 
 FORGE = None  # loaded past decide's prefilter, or set by walker-guards.py
-BUILD = None  # remote-build-guard, for its wrapper list
 
 
 def play_tree(path):
@@ -54,9 +52,6 @@ def in_play_tree(argv, cwd):
 
 def bare_run(head, argv, env, cwd):
     """The deny reason for one simple command, or None."""
-    if head in BUILD.WRAPPERS:
-        inner = BUILD.wrapped(argv)
-        return FORGE.reason(shlex.join(inner), cwd, bare_run) if inner else None
     if head != PROG or READS & set(argv[1:]) or not in_play_tree(argv, cwd):
         return None
     return MSG
@@ -65,13 +60,12 @@ def bare_run(head, argv, env, cwd):
 # gate: hook-ansible-play-guard
 def decide(data):
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
-    global FORGE, BUILD
+    global FORGE
     cmd = hooklib.bash_command(data, (PROG,))
     if not cmd:
         return None
     FORGE = FORGE or hooklib.load("forge-guard")
-    BUILD = BUILD or hooklib.load("remote-build-guard")
-    return FORGE.reason(cmd, hooklib.cwd_of(data), bare_run)
+    return FORGE.reason(cmd, hooklib.cwd_of(data), bare_run, remote=hooklib.local_only)
 
 
 if __name__ == "__main__":

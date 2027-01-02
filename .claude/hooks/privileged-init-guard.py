@@ -6,13 +6,13 @@ whose CMD is /sbin/init, and the desktop on tty1 stopped one second later. The c
 reproduced: a privileged systemd sees the host's consoles. Test it on another machine, never here.
 
 Denied on a hooklib.WORKSTATIONS host: a `docker` or `podman` `run` or `create` (also `container run`), walked by
-forge-guard (`cd`, `;`, `&&`, `bash -c`, `eval`, env, sudo) and past hooklib.WRAPPERS, with --privileged, when what it
+forge-guard (`cd`, `;`, `&&`, `bash -c`, `eval`, its wrappers), with --privileged, when what it
 starts is init or systemd: the first word of --entrypoint or of the command, else of the image's own Entrypoint or Cmd,
 read with `image inspect`. An image that is not here yet has no config to read, so a name holding "systemd" counts when
 the line gives no command. `/init` is s6-overlay's, not systemd.
 Allowed: every other --privileged run, one sent to another daemon (`ssh <host> docker ...`, -H, --context, DOCKER_HOST),
 any other host, and a person's own shell, which no hook sees. Not covered: a script, docker compose, an image or flag
-held in a variable, a wrapper in front of `bash -c`, a shell command that execs init (`bash -c 'exec /sbin/init'`), and
+held in a variable, a shell command that execs init (`bash -c 'exec /sbin/init'`), and
 --cap-add or --device runs without --privileged. Fail-open: any error, a slow docker included, allows the command.
 """
 import json
@@ -112,10 +112,9 @@ def started_init(engine, opts, image, command):
 
 def privileged_init(head, argv, env, cwd):
     """The deny for one simple command that starts a privileged init container here, else None."""
-    argv = hooklib.program_argv(head, argv, ENGINES)
-    if not argv:
+    engine = head.lower()
+    if engine not in ENGINES:
         return None
-    engine = os.path.basename(argv[0]).lower()
     engine_opts, rest = options(argv[1:], ENGINE_FLAGS)
     if rest[:1] == ["container"]:
         rest = rest[1:]
@@ -137,7 +136,7 @@ def decide(data):
     if cmd is None or not hooklib.on_workstation():
         return None
     FORGE = FORGE or hooklib.load("forge-guard")
-    return FORGE.reason(cmd, hooklib.cwd_of(data), privileged_init)
+    return FORGE.reason(cmd, hooklib.cwd_of(data), privileged_init, remote=hooklib.local_only)
 
 
 if __name__ == "__main__":
