@@ -4,8 +4,9 @@
 //! AGENT_ASK_COLOR=1, from the panels' palette; a session's tool output gets plain text.
 
 use super::due::Out;
-use super::sys::{run, utc_z, Env, Opt};
+use super::sys::{utc_z, Env};
 use super::{session, EX_BAD_CALL, EX_MISSING};
+use crate::child::{run, Opt};
 use agent_core::asks::Ask;
 use agent_core::fmt;
 use fleet_base::clock;

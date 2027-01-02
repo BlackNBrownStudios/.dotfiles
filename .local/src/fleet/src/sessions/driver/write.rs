@@ -203,6 +203,10 @@ mod tests {
         let older = "{\"generated_epoch\": 1797999999, \"sessions\": []}\n";
         assert!(swap(&s.0, &f, older, 1_797_999_999).unwrap().is_none());
         assert_eq!(fs::read_to_string(&f).unwrap(), newer);
+        // a pass that started in the second the document was generated is not an older one
+        let same = "{\"generated_epoch\": 1798000000, \"sessions\": [], \"n\": 2}\n";
+        assert!(swap(&s.0, &f, same, 1_798_000_000).unwrap().is_some());
+        assert_eq!(fs::read_to_string(&f).unwrap(), same);
         // negative control: a file that is no document dates nothing, so the same pass replaces it
         fs::write(&f, "{\"generated_epoch\": ").unwrap();
         assert!(swap(&s.0, &f, older, 1_797_999_999).unwrap().is_some());

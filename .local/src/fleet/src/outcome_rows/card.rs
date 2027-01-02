@@ -2,9 +2,9 @@
 //! term, activity and what it reached for. `--json` is the row with its friction and why. A prefix
 //! that names no session, or more than one, is refused.
 
+use super::plain_id;
 use super::{after_last_edit, friction, newest, title, unknown, usage};
 use super::{Refused, Stores, NAME};
-use crate::session_outcomes::headless::plain_id;
 use agent_core::fmt;
 use fleet_base::json::{self, Value};
 

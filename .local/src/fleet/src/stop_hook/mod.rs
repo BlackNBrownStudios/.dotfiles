@@ -22,12 +22,12 @@ mod waits;
 #[path = "mod_tests.rs"]
 mod tests;
 
+use crate::{prune, DAY};
 use fleet_base::json::{self, Value};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, SystemTime};
 
 /// One Stop: its payload and the facts every step reads.
 pub(crate) struct Stop {
@@ -146,6 +146,16 @@ type Verdict = Option<String>;
 
 /// A post step: its verdict on this Stop.
 type Step = fn(&mut Stop) -> Verdict;
+
+/// The `sessions` program: the Stop hook's verbs, `stop` ([`main`]) and `sync-plans` ([`plans::main`]),
+/// and the registry's ([`crate::session_registry::main`]) for the rest.
+pub fn sessions(args: &[String]) -> i32 {
+    match args.first().map(String::as_str) {
+        Some("stop") => main(&args[1..]),
+        Some("sync-plans") => plans::main(),
+        _ => crate::session_registry::main(args),
+    }
+}
 
 // gate: hook-pre-stop-checks
 pub fn main(args: &[String]) -> i32 {
@@ -305,18 +315,3 @@ fn regen_anchor(stop: &mut Stop) -> Verdict {
     }
     None
 }
-
-/// Delete the files directly under `dir` whose name `keep` passes and that are older than `age`.
-pub(crate) fn prune(dir: &Path, keep: impl Fn(&str) -> bool, age: Duration) {
-    let Some(cut) = SystemTime::now().checked_sub(age) else {
-        return;
-    };
-    for f in agent_core::paths::files_named(dir, keep) {
-        if crate::mtime(&f).is_some_and(|t| t < cut) {
-            let _ = fs::remove_file(f);
-        }
-    }
-}
-
-/// A day, the unit every prune here counts in.
-pub(crate) const DAY: Duration = Duration::from_secs(86_400);

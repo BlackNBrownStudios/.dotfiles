@@ -5,9 +5,9 @@
 
 use crate::ask::list::COLUMNS;
 use crate::bench::R;
-use crate::dispatch::{key_text, locks::hold_files};
+use crate::dispatch::locks::hold_files;
 use crate::queue::heldrows;
-use fleet_base::json::Value;
+use fleet_base::json::{key_text, Value};
 
 /// "<n> <what>: <the first five, comma-joined>", or None for none.
 fn line(hits: Vec<String>, what: &str) -> Option<String> {

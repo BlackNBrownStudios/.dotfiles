@@ -489,3 +489,41 @@ fn the_dry_run_line_names_the_gate_and_the_worker_command_and_runs_neither() {
         assert!(line.contains(part), "{part}\n{line}");
     }
 }
+
+#[test]
+fn a_base_that_names_no_runnable_test_pick_has_no_outage_run() {
+    let t = fleet_base::test_util::Scratch::new("outage-pick");
+    let top = t.0.display().to_string();
+    sh(&t.0, &["init", "-q", "-b", "main"]);
+    let based = |steps: &str| {
+        write(&t.0.join(REPO_FILE), steps);
+        sh(&t.0, &["add", "-A"]);
+        sh(&t.0, &["commit", "-qm", "base"]);
+        sh(&t.0, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    };
+    let asked = || {
+        let s = Script::new();
+        s.ok("git rev-parse --show-toplevel", &top)
+            .ok("git merge-base HEAD origin/main", "mb")
+            .ok("pick unit mb", "tests/unit/a.bats")
+            .ok("pick ", "");
+        pick(&pr42(), "origin", "main")
+    };
+    let none = Err(format!(
+        "{top} has no test pick ({REPO_FILE} on origin/main), so no outage run can stand in for its CI"
+    ));
+    based("setup tests/bootstrap.sh\n");
+    assert_eq!(asked(), none);
+    write(&t.0.join("pick"), "#!/bin/sh\n");
+    based("setup tests/bootstrap.sh\npick pick\n");
+    assert_eq!(asked(), none, "a pick that is not executable");
+    agent_core::exec_stub::write_exec(&t.0.join("pick"), "#!/bin/sh\n");
+    assert_eq!(asked(), Ok("tests/unit/a.bats".into()));
+}
+
+#[test]
+fn a_gate_that_stands_answers_no() {
+    let s = Script::new();
+    s.ok(STATUS, r#"[{"state":"ok","incidents":[]}]"#);
+    assert_eq!(answer_gate(&pr42(), "main", "", "", ""), NO_ANSWER);
+}

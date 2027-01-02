@@ -39,7 +39,7 @@ pub(super) fn op(c: &Call) -> Option<i32> {
 /// Every KPI_CHAIN line counted at `t` under the fix watermark SENTINEL_SINCE names, over the
 /// reads of `cache`.
 pub(super) fn counts_now(t: i64, cache: &Cache) -> String {
-    counts_at(t, cache, conf::fix_since(), false)
+    counts_at(t, cache, crate::fix_since(), false)
 }
 
 /// The count under the fix watermark `fix`; `fix_only` counts only the lines that read it (the links
@@ -358,7 +358,7 @@ fn ready_inputs(dir: &Path, t: i64) -> ready::Inputs<'_> {
 /// line): what does not start then is on purpose.
 fn dispatch_held() -> bool {
     let held = |res: &str| super::bottleneck::hold_line(res).is_some();
-    held("dispatch") || crate::agentctl::unit::holds().iter().any(|r| held(r))
+    held("dispatch") || crate::runners_hold::holds().iter().any(|r| held(r))
 }
 
 /// The ready_unstarted_h and dry_room_h lines, keeping the sightings in `chain.ready.tsv` and `chain.dry.tsv` of

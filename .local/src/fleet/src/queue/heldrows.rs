@@ -4,24 +4,14 @@
 
 use super::gatetag::{self, Gate};
 use super::{hold, humanwork, writers};
+use crate::dispatch_constants::map_path;
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::{text_at as key_text, Value};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 
 /// The file wait a row's promote checks again when its holder frees the file.
 pub(crate) const FILE_HOLD: &str = "^file [^ ]+, which [^ ]+ changes$";
-
-/// The project map shared by dispatch and held-row selection.
-pub(crate) fn map_path() -> PathBuf {
-    let set = |k: &str| crate::env_set(k).map(PathBuf::from);
-    set("DISPATCH_PROJECT_MAP")
-        .or_else(|| set("PROJECT_MAP_FILE"))
-        .unwrap_or_else(|| {
-            agent_core::session::home().join(".config/shared-hooks/project-map.json")
-        })
-}
 
 /// The hold of an item a pending ask holds, group 1 the ask's tag.
 pub(crate) const PENDING_ASK: &str = "^(ask[:/][^ ]+) \\(pending\\)";

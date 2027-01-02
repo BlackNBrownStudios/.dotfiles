@@ -27,7 +27,7 @@ run: a job's updated_at is no end, since Forgejo's midnight transfer_lingering_l
 it a day or more after the job stopped. A run whose waiting job Forgejo cancelled unrun (its
 abandoned-job cron, a day on) has the conclusion `abandoned`, which no run time counts. Its
 API is https://<host>/api/v1, the host in the project map's `forges.forgejo` (never here), with the token
-from forgejo-token (FORGEJO_TOKEN, a worker's ~/.config/forgejo/token, else `rbw get forgejo_repo_admin`), sent in curl's stdin config, never argv; with
+from forgejo-token (FORGEJO_TOKEN, else the bot's ~/.config/forgejo/token), sent in curl's stdin config, never argv; with
 neither, a public repo still reads. Forgejo's API has no steps or logs route, so a finished run's jobs
 come from the run page's own JSON (POST <repo>/actions/runs/<run>/jobs/<k>/attempt/1), read with no
 token: a public repo needs none, and none opens a private one (web routes take no token), whose jobs are

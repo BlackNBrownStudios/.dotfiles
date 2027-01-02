@@ -21,6 +21,7 @@ pub mod board;
 pub mod brief;
 pub mod briefops;
 pub mod built;
+pub mod calls;
 pub mod cancel;
 pub mod cancelverbs;
 pub mod cistate;

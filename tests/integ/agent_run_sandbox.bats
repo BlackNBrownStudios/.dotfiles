@@ -102,6 +102,93 @@ settings() { awk 'f { print; exit } $0 == "--settings" { f = 1 }' "$SANDBOX/clau
   assert_line 'Edit(//etc/fake-cred)'
 }
 
+# masked_profile -- a profile that hides all of home and gives two paths back.
+masked_profile() {
+  printf '%s\n' '{"sandbox": {"filesystem": {"denyRead": ["~/", "/etc/fake-cred"], "allowRead": ["~/notes", "~/bin/tool"], "allowWrite": ["~/state"]}}}' \
+    > "$HOME/.config/agentctl/sandbox/masked.json"
+}
+
+@test "a denyRead path that holds the cwd or a kept path is no deny rule: the lane reads by allow-list, and only the rest stays a rule" {
+  masked_profile
+  mkdir -p "$HOME/inbox" "$HOME/notes"
+  cd "$HOME/inbox"
+  SANDBOX_PROFILE=masked lane -p x
+  assert_success
+  run jq -c '[.sandbox.filesystem.denyRead, .sandbox.filesystem.allowRead, .permissions.blockReadsOutsideWorkingDirectories]' <<<"$(settings)"
+  assert_output "[[\"~/\",\"/etc/fake-cred\"],[\"$(pwd -P)\",\"~/state\",\"~/notes\",\"~/bin/tool\"],true]"
+  # claude refuses a command naming a path outside the working directories, so a re-allowed
+  # directory is one, denied for writing; a re-allowed file is not.
+  run jq -c '[.permissions.additionalDirectories, .sandbox.filesystem.denyWrite]' <<<"$(settings)"
+  assert_output "[[\"$HOME/state\",\"$HOME/notes\"],[\"$HOME/notes\"]]"
+  run jq -r '.permissions.deny[]' <<<"$(settings)"
+  assert_line 'Read(//etc/fake-cred/**)'
+  assert_line "Edit(/$HOME/notes/**)"
+  refute_line --partial 'Read(~'
+  refute_line "Read(/$HOME/notes/**)"
+  # A profile that hides no path the lane keeps has no read block and no allowRead (control).
+  SANDBOX_PROFILE=lane lane -p x
+  run jq -c '[.sandbox.filesystem.allowRead, .permissions.blockReadsOutsideWorkingDirectories]' <<<"$(settings)"
+  assert_output '[null,null]'
+}
+
+@test "a profile that hides /tmp gives the lane a temp dir in its cwd, since the sandbox's proxy sockets live in the temp dir; one that leaves /tmp does not (control)" {
+  printf '{"sandbox": {"filesystem": {"denyRead": ["/tmp/"]}}}\n' > "$HOME/.config/agentctl/sandbox/notmp.json"
+  mkdir -p "$HOME/inbox"
+  cd "$HOME/inbox"
+  SANDBOX_PROFILE=notmp lane -p x
+  assert_success
+  run jq -c '[.env.TMPDIR, .env.CLAUDE_CODE_TMPDIR]' <<<"$(settings)"
+  assert_output "[\"$(pwd -P)/.tmp\",\"$(pwd -P)/.tmp\"]"
+  [ -d .tmp ] || fail "the temp dir was not made"
+  # It never shows in a checkout.
+  git init -q .
+  run git status --porcelain
+  assert_output ''
+  SANDBOX_PROFILE=lane lane -p x
+  run jq -c '.env' <<<"$(settings)"
+  assert_output null
+}
+
+@test "a profile that hides the cwd's parent refuses a linked worktree (78), where claude would open the shared git dir; a plain dir runs (control)" {
+  masked_profile
+  git init -q "$HOME/repo"
+  git -C "$HOME/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git -C "$HOME/repo" worktree add -q "$HOME/wt" -b lane
+  cd "$HOME/wt"
+  SANDBOX_PROFILE=masked lane -p x
+  assert_failure 78
+  assert_output --partial 'from a linked worktree'
+  [ ! -e "$SANDBOX/claude-argv.txt" ] || fail "claude ran"
+  mkdir -p "$HOME/inbox"
+  cd "$HOME/inbox"
+  SANDBOX_PROFILE=masked lane -p x
+  assert_success
+}
+
+@test "a sandboxed claude lane leaves the user settings out and keeps their hooks, on/off env and denies, never what they grant or another env value" {
+  mkdir -p "$HOME/.claude" "$SANDBOX/claude-home"
+  printf '%s\n' '{"hooks": {"Stop": []}, "env": {"K": "1", "TOKEN": "v"}, "permissions": {"allow": ["Edit(//**)"], "deny": ["Bash(halt)"], "additionalDirectories": ["/mnt/x"], "defaultMode": "plan"}, "sandbox": {"filesystem": {"allowWrite": ["/"]}}}' \
+    > "$HOME/.claude/settings.json"
+  # The caller's own config dir is another account's: not read.
+  printf '{"hooks": {"Other": []}}\n' > "$SANDBOX/claude-home/settings.json"
+  export CLAUDE_CONFIG_DIR="$SANDBOX/claude-home"
+  mkdir -p "$HOME/inbox"
+  cd "$HOME/inbox"   # no repo, so no git paths beside the profile's
+  SANDBOX_PROFILE=lane lane -p x
+  assert_success
+  run awk 'f { print; exit } $0 == "--setting-sources" { f = 1 }' "$SANDBOX/claude-argv.txt"
+  assert_output 'project,local'
+  run jq -c '[.hooks, .env, .permissions.allow, .permissions.defaultMode, .permissions.additionalDirectories, .sandbox.filesystem.allowWrite]' <<<"$(settings)"
+  assert_output "[{\"Stop\":[]},{\"K\":\"1\"},null,null,[\"$HOME/.agent\"],[\"~/.agent\"]]"
+  run jq -r '.permissions.deny[]' <<<"$(settings)"
+  assert_line 'Bash(halt)'
+  assert_line 'Bash(rm -rf /)'
+  # Unsandboxed, the user settings load as they are.
+  lane -p x
+  run grep -c -- '--setting-sources' "$SANDBOX/claude-argv.txt"
+  assert_output 0
+}
+
 @test "run from a worktree, the lane may write its own git dir and the common dir's objects, refs, logs and lfs, so git commit works, and no other git dir, not even one added later" {
   git init -q "$SANDBOX/repo"
   git -C "$SANDBOX/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init

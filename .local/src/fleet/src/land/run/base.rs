@@ -613,7 +613,9 @@ mod moves;
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::scripted;
     use super::*;
+    use fleet_base::test_util::calls::Script;
     use fleet_base::test_util::Scratch;
 
     #[test]
@@ -670,5 +672,36 @@ mod tests {
         assert_eq!(h, [(10, 11), (40, 40)]);
         assert!(near(&h, &[(16, 20)], 5) && !near(&h, &[(17, 20)], 5));
         assert!(near(&h, &[], 5) && near(&[], &h, 5));
+    }
+
+    #[test]
+    fn a_waiting_head_counts_as_caught_up_only_when_its_second_parent_is_on_the_base() {
+        for (merge, on_base, waits) in [(0, 0, CATCHUP_WAITS), (0, 1, 0), (1, 0, 0)] {
+            let s = Script::new();
+            s.ok("agent-core forge fetch", "")
+                .on("--is-ancestor origin/main HEAD", 1, "", "")
+                .ok("merge-tree --write-tree HEAD origin/main", "tree")
+                .ok("pr checks 42 --json bucket", "live")
+                .on("rev-parse -q --verify HEAD^2", merge, "abc", "")
+                .on("--is-ancestor HEAD^2 origin/main", on_base, "", "");
+            let mut l = scripted(&s, "strict no");
+            assert!(l.head_checks_live());
+            assert_eq!(
+                l.before_waits, waits,
+                "HEAD^2 {merge}, on the base {on_base}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_head_level_with_its_base_or_in_conflict_with_it_reads_no_checks() {
+        for (level, trial) in [(0, 0), (1, 1)] {
+            let s = Script::new();
+            s.ok("agent-core forge fetch", "")
+                .on("--is-ancestor origin/main HEAD", level, "", "")
+                .on("merge-tree --write-tree HEAD origin/main", trial, "", "");
+            assert!(!scripted(&s, "strict no").head_checks_live());
+            assert_eq!(s.count("pr checks"), 0);
+        }
     }
 }

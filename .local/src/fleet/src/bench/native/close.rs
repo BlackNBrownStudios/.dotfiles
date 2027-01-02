@@ -73,7 +73,7 @@ pub fn close_to_start(c: &Call, t: i64) -> Option<Value> {
         t,
         since,
         ten,
-        fix: conf::fix_since(),
+        fix: crate::fix_since(),
         look: LOOK_S,
         room: &room,
         done: &done,

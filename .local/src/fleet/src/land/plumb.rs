@@ -260,4 +260,18 @@ mod tests {
         assert_eq!(porcelain_worktree(p, "fea"), None);
         assert_eq!(porcelain_worktree(p, "gone"), None);
     }
+
+    #[test]
+    fn a_to_line_is_gits_own_only_when_it_names_a_remote() {
+        assert!(push_noise("To github.com:o/r.git"));
+        assert!(push_noise("To forge/o"));
+        assert!(push_noise(" \t"));
+        // a hook's own words keep their line
+        assert!(!push_noise("To push here ask o/r"));
+        assert!(!push_noise("To :x"));
+        assert_eq!(
+            push_why("To push here ask o/r\nTo github.com:o/r.git\n"),
+            "To push here ask o/r"
+        );
+    }
 }

@@ -1,6 +1,6 @@
 //! The grant the forge bot holds on each checkout's Forgejo repo. A fleet worker pushes and merges
 //! as that bot (DISPATCH_FORGE_BOT), so an item in a repo that grants it less than write starts only
-//! on the tools lease holder, whose forge token is the human's (lease.rs).
+//! on the tools lease holder, whose stored git login is the human's (lease.rs).
 //!
 //! Its `fleet-dispatch store` op (pace.sh):
 //! bot-grants   read the grant on every checkout the project map lists, keep them as DISPATCH_GRANT_CACHE, and log the repos whose grant is unread

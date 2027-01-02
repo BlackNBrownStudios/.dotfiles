@@ -64,18 +64,25 @@ pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> 
     }
 }
 
-/// A body both sides only appended to, past a base holding a `## Comments` line: the base, then both sides' new
-/// lines in order, this side's first on a tie and a line both added once. None otherwise, so a body edit stays a
-/// clash. The new lines are `agent-queue comment` lines, `<UTC time> <author>: <text>` (setverbs.rs with_comment),
+/// A body both sides only appended `## Comments` lines to: the base, then both sides' new lines in order, this
+/// side's first on a tie and a line both added once. A base with no block yet takes the one both sides opened, a
+/// blank line and the heading (bk-417, 2027-01-01, ar-12866). None otherwise, so a body edit stays a clash.
+/// The new lines are `agent-queue comment` lines, `<UTC time> <author>: <text>` (setverbs.rs with_comment),
 /// whose fixed-width stamps sort by time. Why: a coordinator and the item's session commented on ar-12318 11 s apart
 /// on two hosts, and the text merge kept one as a lost copy (2026-12-30, ar-10911).
 fn comments(b: &str, o: &str, t: &str) -> Option<String> {
-    let (b, o, t): (Vec<&str>, Vec<&str>, Vec<&str>) = (
+    let (mut b, o, t): (Vec<&str>, Vec<&str>, Vec<&str>) = (
         records(b).collect(),
         records(o).collect(),
         records(t).collect(),
     );
-    if !b.contains(&"## Comments") || !o.starts_with(&b) || !t.starts_with(&b) {
+    if !b.contains(&"## Comments") {
+        while b.last() == Some(&"") {
+            b.pop();
+        }
+        b.extend(["", "## Comments"]);
+    }
+    if !o.starts_with(&b) || !t.starts_with(&b) {
         return None;
     }
     let (mut o, mut t) = (&o[b.len()..], &t[b.len()..]);
@@ -677,6 +684,20 @@ mod tests {
             comments("---\nbody\n", "---\nbody\nx\n", "---\nbody\ny\n"),
             None
         );
+    }
+
+    #[test]
+    fn the_first_comment_on_each_side_opens_one_block_ar_12866() {
+        let o = "---\nbody\n\n## Comments\n12Z b: mine\n";
+        let t = "---\nbody\n\n## Comments\n11Z d: theirs\n";
+        for b in ["---\nbody\n", "---\nbody\n\n"] {
+            assert_eq!(
+                comments(b, o, t).as_deref(),
+                Some("---\nbody\n\n## Comments\n11Z d: theirs\n12Z b: mine\n")
+            );
+            assert_eq!(comments(b, &o.replace("body", "edit"), t), None);
+            assert_eq!(comments(b, &o.replace("## Comments", "## Notes"), t), None);
+        }
     }
 
     #[test]

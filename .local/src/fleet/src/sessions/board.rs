@@ -1087,4 +1087,23 @@ mod tests {
         assert!(none.read_pages(&s.0.join("absent")).is_ok() && none.paged.is_empty());
         assert!(none.read_pages(&s.0).is_err());
     }
+
+    #[test]
+    fn a_number_is_the_longest_numeric_prefix_and_an_exponent_needs_its_digits() {
+        for (text, want) in [
+            ("12", 12.0),
+            (" \t-3.5z", -3.5),
+            ("1.2.3", 1.2),
+            ("1e2", 100.0),
+            ("1e+2x", 100.0),
+            ("25e-1", 2.5),
+            ("7e", 7.0),
+            ("7e+", 7.0),
+            ("+.x", 0.0),
+            ("-", 0.0),
+            ("", 0.0),
+        ] {
+            assert!((awk_num(text) - want).abs() < 1e-9, "{text:?}");
+        }
+    }
 }

@@ -487,7 +487,9 @@ impl Land {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::{failed, scripted};
     use super::*;
+    use fleet_base::test_util::calls::Script;
 
     fn v(s: &str) -> Value {
         json::parse(s).unwrap()
@@ -593,5 +595,34 @@ mod tests {
         let now = epoch_of("2026-01-01T00:10:00Z").unwrap();
         let late = [(600, "b".to_string()), (300, "a".to_string())];
         assert_eq!(overdue(&jobs, 0, now, 300), late);
+    }
+
+    #[test]
+    fn a_run_list_that_cannot_be_read_or_is_no_list_stops_at_checks() {
+        let read = |rc: i32, out: &str, err: &str| {
+            let s = Script::new();
+            s.on("run list", rc, out, err);
+            scripted(&s, "").head_runs()
+        };
+        let got = read(0, r#"[{"databaseId":5}]"#, "");
+        assert!(matches!(&got, Ok(Some(runs)) if runs.items().len() == 1));
+        let (step, why) = failed(read(0, r#"{"message":"gone"}"#, ""));
+        assert_eq!(step, "checks");
+        assert!(why.contains("not a run list"), "{why}");
+        let (step, why) = failed(read(1, "", "HTTP 404: Not Found"));
+        assert_eq!(step, "checks");
+        assert!(
+            why.starts_with("reading the runs on the head: HTTP 404"),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn the_start_budget_reads_in_minutes_to_one_decimal() {
+        let mut l = super::super::tests::landing();
+        for (secs, shown) in [(570, "9.5m"), (600, "10.0m")] {
+            l.k.start_budget = secs;
+            assert_eq!(l.start_cap(), shown);
+        }
     }
 }
