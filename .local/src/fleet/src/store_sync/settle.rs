@@ -157,7 +157,11 @@ struct Move {
 /// move_winner: the settle of the item `name` that HEAD and `rf` each hold once, at two paths, with every conflict
 /// path of it among those and the base's. A side that left it where the base had it loses to the move, merged
 /// (ar-4101); two moves settle to the furthest state (ar-7188), whole when it is a close, merged when both are open
-/// (ar-9075). A move back toward queued, or two copies in one state, is a decision: `None`.
+/// (ar-9075). A closed item both sides reopened settles to the furthest state too, since every open state ranks below
+/// its base and that is no move back (ar-13548: ar-12226, queued/ on one host and running/ on the other, held every
+/// dispatch fill). That copy stays whole: the close still holds the last run's session:, so a merge reads the queued
+/// side's cleared one as the change and leaves a running item with no session. A move back toward queued, or two
+/// copies in one state, is a decision: `None`.
 fn move_winner(ctx: &Ctx, rf: &str, mb: &str, name: &str, paths: &[String]) -> Option<Move> {
     let hp = item_path(ctx, "HEAD", name)?;
     let rp = item_path(ctx, rf, name)?;
@@ -191,10 +195,11 @@ fn move_winner(ctx: &Ctx, rf: &str, mb: &str, name: &str, paths: &[String]) -> O
         return mv(false, true);
     }
     let (rh, rr, rb) = (state_rank(&hp)?, state_rank(&rp)?, state_rank(&bp)?);
-    if rh == rr || rb >= rh || rb >= rr {
+    let reopened = rb == 3 && rh < 3 && rr < 3;
+    if rh == rr || !reopened && (rb >= rh || rb >= rr) {
         return None;
     }
-    mv(rh == 3 || rr == 3, rh > rr)
+    mv(reopened || rh == 3 || rr == 3, rh > rr)
 }
 
 /// settle_closes: the merge commit of HEAD and `rf` whose every conflict is either:
@@ -203,7 +208,8 @@ fn move_winner(ctx: &Ctx, rf: &str, mb: &str, name: &str, paths: &[String]) -> O
 /// - a queue item one side moved and the other edited in place where git's rename detector missed the move (ar-4101):
 ///   the two copies go through merge-item with the moved one as ours;
 /// - a queue item both sides moved off its base path: the furthest state wins (done > review > running > queued), a
-///   close whole, an open copy through merge-item as ours (hc-1428, ar-7188; ar-9075);
+///   close whole, an open copy through merge-item as ours (hc-1428, ar-7188; ar-9075), or whole when both sides
+///   reopened a closed item (ar-13548);
 /// - a queued twin one side kept as slug_twins' oldest name, whose dropped copy the other side started or closed
 ///   (twins::conflict_twins): the twin goes and the moved copy stays whole (ar-11323).
 ///
@@ -570,6 +576,77 @@ mod tests {
             |r| r.mv("queue/queued/a.md", "queue/running/a.md"),
             |r| r.mv("queue/queued/a.md", "queue/running/a.md"),
         );
+        assert_eq!(move_winner(&r.ctx(), "other", &base, "a.md", &[]), None);
+    }
+
+    /// A closed item a that still names its last session, which HEAD and branch `other` each reopen at a path: a
+    /// queued copy clears the session, as the queue does, and one further along keeps it.
+    fn reopened(tag: &str, head: &str, other: &str) -> (Repo, String) {
+        const CLOSED: &str = "queue/done/2026-12-31/a.md";
+        let text = |f: &str| format!("slug: a\n{f}---\n{LONG}");
+        let open = |p: &str| match p.contains("/queued/") {
+            true => text("note: promoted again\n"),
+            false => text("session: s\nnote: resumed\n"),
+        };
+        let r = Repo::new(tag);
+        r.write(CLOSED, &text("session: s\nstatus: cancelled\n"));
+        let base = r.commit("base");
+        r.git(&["checkout", "-qb", "other"]);
+        r.mv(CLOSED, other);
+        r.write(other, &open(other));
+        r.commit("other");
+        r.git(&["checkout", "-q", "master"]);
+        r.mv(CLOSED, head);
+        r.write(head, &open(head));
+        r.commit("head");
+        (r, base)
+    }
+
+    #[test]
+    fn a_closed_item_two_hosts_reopened_keeps_the_furthest_copy_whole() {
+        let (q, run, rev) = (
+            "queue/queued/a.md",
+            "queue/running/a.md",
+            "queue/review/a.md",
+        );
+        for (tag, head, other, side, win) in [
+            ("ro1", q, run, "other", run),
+            ("ro2", q, rev, "other", rev),
+            ("ro3", rev, q, "HEAD", rev),
+        ] {
+            let (r, base) = reopened(tag, head, other);
+            let c = r.ctx();
+            let m = move_winner(&c, "other", &base, "a.md", &[]).unwrap();
+            assert_eq!(
+                (m.whole, m.side.as_str(), m.win.as_str()),
+                (true, side, win)
+            );
+            let out = r.merge_tree("other");
+            let commit = settle_closes(&c, "other", &out, "merge").expect("settled");
+            assert_eq!(c.paths(&commit, "queue/"), [win], "one copy is left");
+            let kept = r.git(&["show", &format!("{commit}:{win}")]);
+            assert!(kept.contains("session: s"), "its session stays: {kept}");
+        }
+    }
+
+    #[test]
+    fn a_closed_item_two_hosts_reopened_to_one_state_is_still_a_decision() {
+        let p = "queue/running/a.md";
+        let (r, base) = reopened("ro4", p, p);
+        assert_eq!(move_winner(&r.ctx(), "other", &base, "a.md", &[]), None);
+    }
+
+    #[test]
+    fn a_move_back_toward_queued_is_still_a_decision() {
+        let r = Repo::new("back");
+        r.write("queue/review/a.md", &format!("slug: a\n---\n{LONG}"));
+        let base = r.commit("base");
+        r.git(&["checkout", "-qb", "other"]);
+        r.mv("queue/review/a.md", "queue/queued/a.md");
+        r.commit("other");
+        r.git(&["checkout", "-q", "master"]);
+        r.mv("queue/review/a.md", "queue/running/a.md");
+        r.commit("head");
         assert_eq!(move_winner(&r.ctx(), "other", &base, "a.md", &[]), None);
     }
 
