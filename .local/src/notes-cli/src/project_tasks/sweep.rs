@@ -173,6 +173,7 @@ pub fn sweep_all(log: &Logger, dry_run: bool) -> Result<i32> {
         let Ok(p) = crate::config::resolve(Some(&profile)) else {
             continue;
         };
+        let _lock = (!dry_run).then(|| p.lock(LOCK)).transpose()?;
         for (_, summary) in crate::daily::discover_project_dirs(&p) {
             let Some(dir) = summary.parent() else {
                 continue;

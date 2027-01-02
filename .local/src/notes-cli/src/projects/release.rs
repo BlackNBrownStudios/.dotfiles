@@ -510,6 +510,7 @@ pub fn release(p: &Profile, log: &Logger, name: &str, opts: &ReleaseOpts) -> Res
         tag,
         family,
     } = *opts;
+    let _lock = p.lock(crate::project_tasks::LOCK)?;
     let dir = project_dir(p, name)?;
     let Some(sheet) = sheet_to_release(&dir, log)? else {
         bail!(
@@ -823,6 +824,7 @@ pub fn commit_window(
     queue: Option<&str>,
     writer: &crate::project_tasks::Writer,
 ) -> Result<()> {
+    let _lock = p.lock(crate::project_tasks::LOCK)?;
     let dir = project_dir(p, name)?;
     // An earlier window is moved into `sprints/` before this one reads or locks it.
     crate::window::migrate_sprints(&dir)?;

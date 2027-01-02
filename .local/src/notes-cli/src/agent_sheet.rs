@@ -7,6 +7,7 @@
 //!
 //! The head is code-owned: [`link_all`] writes each sheet's `Docs:` list under its `Version:`.
 
+use crate::config::Profile;
 use crate::md;
 use agent_core::cli::Logger;
 use agent_core::rows::{owner_words, OWNER};
@@ -551,10 +552,11 @@ fn is_report(stem: &str) -> bool {
 ///
 /// Best-effort per project. A project whose sheet cannot be read is skipped rather than
 /// fatal - this runs from `notes today`, and one unreadable sheet must not stop the note.
-pub fn link_docs(log: &Logger, dir: &Path, docs: &str) -> Result<()> {
+fn link_docs(p: &Profile, log: &Logger, dir: &Path, docs: &str) -> Result<()> {
     let Some(sheet) = crate::project_tasks::task_sheet(dir) else {
         return Ok(());
     };
+    let _lock = p.lock(crate::project_tasks::LOCK)?;
     let Ok(content) = fs::read_to_string(&sheet) else {
         return Ok(());
     };
@@ -603,7 +605,7 @@ pub fn link_all(log: &Logger) -> Result<usize> {
             };
             let repo = reg.as_deref().and_then(|r| repo_docs(r, &proj, &p.vault));
             let docs = docs_list(&p.vault, dir, repo.as_ref());
-            if link_docs(log, dir, &docs).is_ok() {
+            if link_docs(&p, log, dir, &docs).is_ok() {
                 n += 1;
             }
         }

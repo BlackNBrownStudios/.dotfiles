@@ -829,6 +829,9 @@ pub fn backfill(
     repos: &[PathBuf],
     dry_run: bool,
 ) -> Result<bool> {
+    let _lock = (!dry_run)
+        .then(|| p.lock(crate::project_tasks::LOCK))
+        .transpose()?;
     let Some(src) = load_source(p, name)? else {
         return Ok(false);
     };
