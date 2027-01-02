@@ -158,7 +158,7 @@ def check_push(d, argv, i):
     for k, spec in enumerate(specs):
         if spec == "tag" and k + 1 < len(specs):
             spec = specs[k + 1]
-        pairs.append((spec,) + spec.lstrip("+").partition(":")[::2])
+        pairs.append((spec,) + tuple(map(hooklib.full_ref, spec.lstrip("+").partition(":")[::2])))
     # git names a bare destination after its source's kind, so a branch pushed to a new name
     # (`HEAD:fix-v1.2-bug`) makes a branch, unless that name is a tag here or on the remote pushed
     # to, which git would write instead; one probe for every such name, and a remote that does not
