@@ -5,7 +5,8 @@
 # figures.needs_headline. A kind is an ask's own kind (approval, question, gate); anything else
 # (a session waiting for its turn, a decision sheet) is named by its row kind and need. Above --max
 # (default 30, the bound of ar-4072: more than that and nothing in the list is read) it exits 1
-# and the last line names the biggest kind. A hub that cannot be read exits 2, never all clear.
+# and the last line names the biggest kind. A hub that cannot be read, reports errors, or whose
+# headline is not the length of its list exits 2, never all clear.
 #
 # Usage: needs-backlog [--max <n>]
 # Prints one `<count>  <kind>` line per kind, most first, then the total line.
@@ -24,7 +25,8 @@ done
 if ! json="$(hub needs --json 2>/dev/null)" ||
   ! out="$(jq -r '
       .figures.needs_headline as $n
-      | select($n != null)
+      | select(($n | type) == "number" and $n == ($n | floor) and ((.errors // []) | length) == 0
+               and $n == (.needs | length))
       | ([.needs[] | if .kind == "ask" then (.ask.kind // "ask") else "\(.kind)/\(.need)" end]
          | group_by(.) | map({k: .[0], n: length}) | sort_by(-.n, .k)) as $kinds
       | ($kinds[] | "\(.n)\t\(.k)"), "TOTAL\t\($n)"' <<<"$json" 2>/dev/null)" ||

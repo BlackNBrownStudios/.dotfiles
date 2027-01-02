@@ -63,6 +63,15 @@ needs() {
   echo '{"needs":[]}' > "$SANDBOX/needs.json"
   run "$REPO_ROOT/.local/bin/needs-backlog"
   assert_failure 2
+  echo '{"figures":{"needs_headline":"n/a"},"needs":[]}' > "$SANDBOX/needs.json"
+  run "$REPO_ROOT/.local/bin/needs-backlog"
+  assert_failure 2
+  echo '{"figures":{"needs_headline":45},"needs":[]}' > "$SANDBOX/needs.json"
+  run "$REPO_ROOT/.local/bin/needs-backlog"
+  assert_failure 2
+  echo '{"errors":["asks unreadable"],"figures":{"needs_headline":0},"needs":[]}' > "$SANDBOX/needs.json"
+  run "$REPO_ROOT/.local/bin/needs-backlog"
+  assert_failure 2
 }
 
 @test "a bound that is not a count, or a flag with no value, is a usage error" {
