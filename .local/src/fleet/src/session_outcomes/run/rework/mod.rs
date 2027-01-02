@@ -5,7 +5,7 @@
 //! candidate is a lead, never a defect: a fix often rewrites lines it did not find wrong. A PR merged
 //! with a merge commit is read by that commit alone, so its branch's lines are not seen.
 
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::outcome_rows::DAY;
 use crate::session_outcomes::inputs::prs::{Merged, Prs};
 use agent_core::merge_proof::{env_branch, env_remote, merge_proof_branch};

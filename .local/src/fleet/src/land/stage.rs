@@ -1,13 +1,13 @@
 //! Factory stage handoffs. Review keeps its validate identity and commit-status proof.
 
-use super::sys::{call_ran, last_line, logline, queue, show, TOOL};
 use agent_core::factory::{self, Factory, REVIEW};
 
 #[path = "stage_brief.rs"]
 mod prompt;
-use crate::dispatch::key_text;
+use crate::dispatch_constants::{logline, TOOL};
+use crate::queue::calls::{call_ran, last_line, queue, show};
 use fleet_base::call::say;
-use fleet_base::json::Value;
+use fleet_base::json::{key_text, Value};
 pub use prompt::{brief, fj_pr_read, plan_land_args};
 
 /// The bash verb's refusal of a call it cannot read: a shell's usage exit.
@@ -212,7 +212,7 @@ fn stamp(a: &Ask, target: &str, slug: &str) -> Result<(), String> {
 }
 
 pub fn locked<T>(action: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    let dir = super::sys::dir().join("stage");
+    let dir = agent_core::store::dispatch_dir().join("stage");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     crate::store::set::locked(&dir.join("handoff"), false, || Ok(action()))
         .map_err(|e| e.to_string())?
@@ -272,7 +272,7 @@ fn add_worker(
 
 /// The review's tags: it lands the author's PR, so it needs the workflow scope when the author's item did.
 fn review_tags(author: &Value) -> &'static str {
-    if super::pace::has_tag(author, "needs:workflow-scope") {
+    if format!(" {} ", key_text(author, "tags")).contains(" needs:workflow-scope ") {
         "validate needs:workflow-scope"
     } else {
         "validate"

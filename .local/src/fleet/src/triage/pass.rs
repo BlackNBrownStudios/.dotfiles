@@ -477,7 +477,11 @@ fn act(
 fn file(p: &Pass, s: &Snap, rows: &str, did: &str, laps: &mut Laps) -> i32 {
     let filed = promote_run::filed(p, rows);
     laps.lap("filed");
-    let members = s.members.clone();
+    let members = format!(
+        "{}{}",
+        s.members,
+        family::joins(&s.board, &s.members, &filed)
+    );
     // A held lock fails this pass's filing (the report says so) but not the human sheet, twins or red
     // fixes after it.
     let state = if filed.is_empty() {

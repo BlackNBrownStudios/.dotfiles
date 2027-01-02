@@ -712,7 +712,9 @@ fn reds(out: &str, ok: bool, review: Option<&str>) -> Result<Reds, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::scripted;
     use super::*;
+    use fleet_base::test_util::calls::Script;
 
     #[test]
     fn statuses_that_do_not_read_are_no_verdict_and_never_no_checks() {
@@ -735,5 +737,69 @@ mod tests {
         let rollup = json::parse(r#"{"statusCheckRollup":[{"name":"a"}]}"#).unwrap();
         let c = |n: &str| vec![json::parse(&format!(r#"{{"name":"{n}"}}"#)).unwrap()];
         assert!(lists_all(&rollup, &c("a")) && !lists_all(&rollup, &c("b")));
+    }
+
+    /// One merged PR whose one check goes by KEY (`name` or `context`) NAME.
+    fn merged_with(key: &str, name: &str) -> String {
+        format!(r#"[{{"statusCheckRollup":[{{"{key}":"{name}"}}]}}]"#)
+    }
+
+    #[test]
+    fn a_required_check_is_dead_only_when_merged_prs_read_and_none_reported_it() {
+        let missing = ["Guard".to_string(), "Scan".to_string()];
+        for (prs, dead) in [
+            (merged_with("name", "test"), true),
+            (merged_with("name", "Guard"), false),
+            (merged_with("context", "Scan"), false),
+            ("[]".to_string(), false),
+        ] {
+            let s = Script::new();
+            s.ok("pr list", &prs);
+            assert_eq!(scripted(&s, "").dead_required(&missing), dead, "{prs}");
+        }
+    }
+
+    #[test]
+    fn a_failed_read_of_the_merged_prs_is_made_again_and_a_good_one_is_kept() {
+        let s = Script::new();
+        s.on("pr list", 1, "", "HTTP 404: Not Found")
+            .ok("pr list", &merged_with("name", "test"));
+        let mut l = scripted(&s, "");
+        let missing = ["Guard".to_string()];
+        assert!(!l.dead_required(&missing));
+        assert!(l.dead_required(&missing) && l.dead_required(&missing));
+        assert_eq!(s.count("pr list"), 2);
+    }
+
+    #[test]
+    fn a_lost_runner_is_looked_up_only_for_a_red_check_with_a_job() {
+        let rollup = |end: &str, url: &str| {
+            format!(
+                r#"{{"statusCheckRollup":[{{"name":"t","status":"COMPLETED","conclusion":"{end}","detailsUrl":"{url}"}}]}}"#
+            )
+        };
+        let job = "https://github.com/o/r/actions/runs/5/job/77";
+        let note = |read: &str, rc: i32, given: &str| {
+            let s = Script::new();
+            s.ok("ci-lost-runner", "job 77 lost m1\nm1 rebooted\n").on(
+                "pr view 42 --json statusCheckRollup",
+                rc,
+                read,
+                "",
+            );
+            (
+                scripted(&s, "").lost_runner_note(given),
+                s.count("ci-lost-runner"),
+                s.count("pr view"),
+            )
+        };
+        let red = rollup("FAILURE", job);
+        let said = "; job 77 lost m1; m1 rebooted".to_string();
+        assert_eq!(note("", 1, &red), (said.clone(), 1, 0));
+        assert_eq!(note(&red, 0, ""), (said, 1, 1), "no rollup given: read");
+        assert_eq!(note("", 1, ""), (String::new(), 0, 1));
+        for none in [rollup("SUCCESS", job), rollup("FAILURE", "https://x/y")] {
+            assert_eq!(note("", 1, &none), (String::new(), 0, 0), "{none}");
+        }
     }
 }

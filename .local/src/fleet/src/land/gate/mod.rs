@@ -10,7 +10,6 @@
 
 pub(super) mod ctx;
 mod facts;
-pub(crate) use ctx::piped;
 pub(super) mod handoff;
 pub(super) mod hold;
 pub(super) mod item;

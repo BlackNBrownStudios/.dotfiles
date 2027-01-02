@@ -32,7 +32,6 @@ edition = "2024"
 [workspace.dependencies]
 anyhow = "1"
 axum = "0.8"
-chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 clap = { version = "4", features = ["derive"] }
 jiff = { version = "1.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 libc = "0.2"

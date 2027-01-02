@@ -39,7 +39,7 @@ pub struct Worker {
     pub failed_24h: u32,
     /// The newest activity.log line: the runner's own word on why.
     pub why: Option<Outcome>,
-    /// The standing hold `lib/agent-proof.sh` writes in its state dir: `held_since`, its first
+    /// The standing hold `agent-core proof` writes in its state dir: `held_since`, its first
     /// BLOCKED pass of an unbroken run, and `held_why`, the latest one's reason. None when not held.
     pub held_since: Option<i64>,
     pub held_why: Shown,
@@ -136,7 +136,7 @@ pub(super) fn last_activity(c: &Conf) -> Option<(String, Outcome)> {
     ))
 }
 
-/// One activity.log line, `[<iso time>] outcome=<WORD> <detail>` (agent-proof.sh).
+/// One activity.log line, `[<iso time>] outcome=<WORD> <detail>` (`agent-core proof`).
 pub fn parse_activity(line: &str) -> Option<Outcome> {
     let (at, word, text) = activity_parts(line)?;
     Some(Outcome {
@@ -157,7 +157,7 @@ pub fn activity_parts(line: &str) -> Option<(Option<i64>, &str, &str)> {
     Some((ts(when), word, text))
 }
 
-/// A verdict word's class from agent-proof.sh: `AGENT_VERDICTS_BAD` fails, `AGENT_VERDICTS_WAIT`
+/// A verdict word's class (agent-core's verdicts.rs): a bad one fails, a waiting one
 /// waits, the rest pass. The hub's one reading of a verdict word; `jobs::systemd` reads a ledger
 /// outcome through it.
 pub(crate) fn word_ok(word: &str) -> Option<bool> {

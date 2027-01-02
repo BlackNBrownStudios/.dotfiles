@@ -99,7 +99,7 @@ pub(super) fn cut_dir(map: &Value, it: &Value, own: &str) -> Option<String> {
         slugs.iter().any(|s| !s.is_empty() && named(s))
     });
     let mut dirs = tracked
-        .map(|(project, _)| super::trainee_gate::repo_path(map, project))
+        .map(|(project, _)| crate::repo_path(map, project))
         .filter(|d| !d.is_empty());
     let paths = map.at("paths").entries();
     dirs.next()

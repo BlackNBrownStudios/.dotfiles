@@ -1,7 +1,7 @@
 //! store-sync: one engine keeps a machine's clone of a store and the shared remote one in step (`cli`, the
 //! `store-sync` binary; usage.txt says what each verb does). The sync itself: `sync` (commit, merge origin,
 //! push, then a snapshot to backup by `backup`), with its locks in `turn`, the clone's setup and repair in
-//! `setup`, the merge in `merge`, how often a background one commits in `pace`; `join` and `fresh` are their verbs, [`remote`] how a remote is reached.
+//! `setup`, a commit's staging in `stage`, the merge in `merge`, how often a background one commits in `pace`; `join` and `fresh` are their verbs, [`remote`] how a remote is reached.
 //! The rules that read and write git objects run in the same process: the merge drivers git calls back through
 //! this binary ([`drivers`]), the lost-copy last resort of every driver ([`keep_ours`]), the settles of a
 //! conflicted merge ([`settle`]), the queue twins and requeues a merge settles ([`twins`]), the pull feed
@@ -24,11 +24,11 @@ mod pace;
 pub mod renumber;
 pub mod settle;
 mod setup;
+mod stage;
 mod sync;
 mod turn;
 pub mod twins;
 
-use crate::hold::text::field_of as field;
 use agent_core::forge::remote::git_cmd;
 use agent_core::scratch::RunDir;
 pub use cli::run;

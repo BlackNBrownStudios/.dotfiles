@@ -10,7 +10,7 @@ use super::direct::git_out;
 use super::key_text;
 use super::sys::{self, EndPaths, TOOL};
 use super::trainee_gate::{file_ok, manifests};
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use crate::queue::moveverbs::Ends;
 use crate::runtypes::RunTypes;
 use fleet_base::call::say;
@@ -194,7 +194,7 @@ fn reject(slug: &str, cause: Option<&str>, end: &str, why: &str) -> i32 {
         say(TOOL, &format!("trainee-reject: {msg}"));
         rc
     };
-    let ends = match sys::end_lists() {
+    let ends = match crate::queue::moveverbs::Ends::local() {
         Ok(e) => e,
         Err(e) => return refuse(e, 1),
     };
@@ -283,7 +283,7 @@ pub(super) fn unbuildable(repo: &str, base: &str) -> Option<String> {
 /// The reject of a run that left no diff, by what it declared or how its session ended.
 pub(super) fn reject_empty(slug: &str, it: &Value, nodiff: &str) -> i32 {
     let trainee = key_text(it, "trainee");
-    let ends = match sys::end_lists() {
+    let ends = match crate::queue::moveverbs::Ends::local() {
         Ok(e) => e,
         Err(e) => {
             say(TOOL, &e);

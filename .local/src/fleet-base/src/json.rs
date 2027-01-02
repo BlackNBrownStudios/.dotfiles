@@ -450,12 +450,37 @@ pub fn or_alt(v: &Value, alt: &str) -> String {
     }
 }
 
+/// A value as `$(jq -r ...)` hands it to bash: a string raw, anything else as compact JSON, with
+/// the trailing newlines command substitution strips.
+pub fn shell_text(v: &Value) -> String {
+    v.text().trim_end_matches('\n').to_string()
+}
+
+/// `$(jq -r '.key // empty')`: the key's text when jq reads it as true, else nothing.
+pub fn key_text(it: &Value, key: &str) -> String {
+    let v = it.at(key);
+    if v.truthy() {
+        shell_text(v)
+    } else {
+        String::new()
+    }
+}
+
 /// jq's `.[]?`: an array's items or an object's values, nothing for any other value.
 pub fn each(v: &Value) -> Vec<&Value> {
     match v {
         Value::Arr(a) => a.iter().collect(),
         Value::Obj(kv) => kv.iter().map(|(_, x)| x).collect(),
         _ => vec![],
+    }
+}
+
+/// jq's `.[]`: an array's items or an object's values; any other value cannot be iterated.
+pub fn each_strict(v: &Value) -> Result<Vec<&Value>, String> {
+    match v {
+        Value::Arr(a) => Ok(a.iter().collect()),
+        Value::Obj(kv) => Ok(kv.iter().map(|(_, x)| x).collect()),
+        other => Err(format!("cannot iterate over {}", other.to_json())),
     }
 }
 

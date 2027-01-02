@@ -17,7 +17,7 @@ use super::op::{text_out, Ops};
 use super::startload::{start_merged, Merged, BUSY};
 use super::stats::REAP_BY;
 use super::sys;
-use super::trainee_gate::repo_path;
+use crate::repo_path;
 use agent_core::forge::remote::origin_repo;
 use fleet_base::call::need;
 use fleet_base::json::{self, Value};

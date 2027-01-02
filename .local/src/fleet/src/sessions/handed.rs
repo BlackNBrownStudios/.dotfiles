@@ -886,4 +886,25 @@ mod tests {
         };
         assert_eq!(of(&cache, q, &dirty), m, "work outside the PR");
     }
+
+    /// A row with no moved-on item has nothing to compare the PR's items with, so no item owns its PR.
+    #[test]
+    fn a_pr_names_another_items_work_only_to_a_row_whose_own_item_is_known() {
+        let s = Scratch::new("handed-item-lines-slug");
+        let ss = super::super::fills::tests::sync(
+            &s.0,
+            r#"echo '[{"number":7589,"state":"OPEN","items":["ar-12240"]}]'"#,
+        );
+        let cache = s.0.to_string_lossy().into_owned();
+        let p = super::super::fills::tests::pass(&cache, &ss);
+        let h = Handed {
+            pr: "7589",
+            ..stacked("-", "-")
+        };
+        let owner = |slug: &str| item_line_owner(&p, "", &h, "o/r", slug);
+        assert_eq!(owner("ar-10849").as_deref(), Some("ar-12240"));
+        assert_eq!(owner("ar-12240"), None, "its own item");
+        assert_eq!(owner(""), None);
+        assert_eq!(owner("-"), None);
+    }
 }

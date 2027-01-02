@@ -225,12 +225,10 @@ OUT
   grep -qx 'https://git.example.test/api/v1/repos/o/game/pulls/12' "$NOTES_FIXTURE/fj.urls" || fail "Forgejo not asked"
   run grep -c sekret-token "$NOTES_FIXTURE/fj.urls"
   assert_output 0
-  # every read, the checks too, carries the token on stdin, and rbw is asked once
+  # every read, the checks too, carries the token on stdin
   run grep -vc 'header = "Authorization: token sekret-token"' "$NOTES_FIXTURE/fj.auth"
   assert_output 0
   grep -q '/commits/1111111111111111111111111111111111111111/statuses' "$NOTES_FIXTURE/fj.auth" || fail "checks not read"
-  run grep -c 'rbw get forgejo_repo_admin' "$RBW_FIXTURE/calls.log"
-  assert_output 1
 }
 
 

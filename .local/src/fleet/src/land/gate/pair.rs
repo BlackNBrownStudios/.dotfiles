@@ -155,6 +155,7 @@ fn rows(text: &str) -> Result<Vec<Value>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fleet_base::test_util::calls::Script;
 
     #[test]
     fn only_a_head_named_for_the_item_is_its_branch() {
@@ -173,5 +174,49 @@ mod tests {
         agent_core::git_fixture::git(&top, &["init", "-q"]);
         std::fs::create_dir(s.0.join("in")).unwrap();
         assert!(is_repo_root(&top) && !is_repo_root(&format!("{top}/in")));
+    }
+
+    #[test]
+    fn a_store_answer_that_is_no_list_is_not_read_as_no_prs() {
+        let read = |rc: i32, out: &str, err: &str| {
+            let s = Script::new();
+            s.env("SCHEDULES_SYNC", "schedules-sync");
+            s.on(
+                "schedules-sync prs h/o/r --state all --branch ship --stale-ok",
+                rc,
+                out,
+                err,
+            );
+            store_prs("h/o/r", "ship").map(|rows| rows.len())
+        };
+        assert_eq!(read(0, "[]\n", ""), Ok(0));
+        // an aged snapshot is said, and still read
+        assert_eq!(read(0, "[{\"number\":1}]\n", "an hour old\n"), Ok(1));
+        assert_eq!(read(1, "[]\n", "gone\n"), Err("gone".into()));
+        assert_eq!(
+            read(0, "", ""),
+            Err("schedules-sync prs h/o/r exited 0 with no answer".into())
+        );
+        assert_eq!(
+            read(0, "{}\n", ""),
+            Err("schedules-sync prs h/o/r: not a PR list".into())
+        );
+    }
+
+    #[test]
+    fn a_pair_on_github_has_no_cached_stand_in() {
+        let s = fleet_base::test_util::Scratch::new("gate-pair-gh");
+        let top = s.0.to_string_lossy().to_string();
+        agent_core::git_fixture::git(&top, &["init", "-q"]);
+        agent_core::git_fixture::git(
+            &top,
+            &["remote", "add", "origin", "https://github.com/o/r.git"],
+        );
+        assert_eq!(
+            cached(&top),
+            Err(format!(
+                "{top} is not on Forgejo, so it has no PR store stand-in"
+            ))
+        );
     }
 }

@@ -4,7 +4,7 @@
 //! `fleet-dispatch store run-types-check` runs it (dispatch/profiles.rs), and CI holds the checked-in
 //! file to it (`the_checked_in_file_passes`). Each fault is one line; none is a file a reader may use.
 
-use crate::ask::sys::{run, Opt};
+use crate::child::{run, Opt};
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;
 

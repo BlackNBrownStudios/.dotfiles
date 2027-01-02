@@ -2,8 +2,9 @@
 //! is the live table; `session` and `part` stopped being written at 2.1.4. Times are milliseconds. A
 //! child session (a subagent) adds to its root and gets no line.
 
-use super::{claims, plain_id, project, total};
-use crate::ask::sys::{run, Opt};
+use super::{claims, project, total};
+use crate::opencode_db::read;
+use crate::outcome_rows::plain_id;
 use agent_core::transcript::prs::pr_cmd;
 use fleet_base::json::{self, count, Value};
 use std::collections::HashMap;
@@ -73,32 +74,9 @@ pub fn messages(db: &str, id: &str) -> Result<Vec<Message>, String> {
         .collect())
 }
 
-/// How long sqlite waits out a writer's lock. measured: 52 of 1841 reads of a running lane's DB hit
-/// one, the longest spell 45 ms (2026-12-22); with this wait none of 1841 did.
-const BUSY: &str = ".timeout 5000";
-
 fn select(db: &str, query: &str) -> Result<Vec<Value>, String> {
     let docs = json::slurp(&read(db, &format!("{TREE} {query}"))?, "sqlite3's answer")?;
     Ok(docs.iter().flat_map(Value::items).cloned().collect())
-}
-
-/// `query`'s rows in `db` as sqlite3's JSON text, empty for no row. The one read of an opencode DB:
-/// it waits out a writer's lock, and one it cannot read is an error, never no rows.
-pub fn read(db: &str, query: &str) -> Result<String, String> {
-    let got = run(
-        &["sqlite3", "-readonly", "-cmd", BUSY, "-json", db, query],
-        &Opt {
-            capture_err: true,
-            ..Opt::default()
-        },
-    );
-    if !got.ok() {
-        return Err(match got.err.trim() {
-            "" => format!("sqlite3 exited {}", got.code),
-            e => e.to_string(),
-        });
-    }
-    Ok(got.out)
 }
 
 /// What a finished PR call printed; None for any other part of a message.

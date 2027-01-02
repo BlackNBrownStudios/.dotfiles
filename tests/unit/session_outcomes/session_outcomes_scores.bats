@@ -835,18 +835,17 @@ rows() { cat "$SO_OUT"/*/*.jsonl | jq -s --arg s "sess-$1" 'map(select(.session_
   assert_output --partial "no transcript root, cloud sessions unread"
 }
 
-@test "forgejo auth: a fleet worker's token file answers when rbw has no entry; with neither, rc 1 names the sources" {
+@test "forgejo auth: the bot's token file answers; with no env either, rc 1 names the sources" {
   unset FORGEJO_TOKEN
-  printf '#!/bin/sh\nexit 1\n' > "$SANDBOX/bin/rbw-none"; chmod +x "$SANDBOX/bin/rbw-none"
   mkdir -p "$HOME/.config/forgejo"; echo worker-tok > "$HOME/.config/forgejo/token"
-  run bash -c '. "$REPO_ROOT/.local/lib/origin-repo.sh"; SO_FORGEJO_HOSTS=git.example.test SO_RBW="$1"
-    so_forgejo_auth git.example.test/o/r && printf "%s\n" "$SO_FORGEJO_TOKEN"' _ "$SANDBOX/bin/rbw-none"
+  run bash -c '. "$REPO_ROOT/.local/lib/origin-repo.sh"; SO_FORGEJO_HOSTS=git.example.test
+    so_forgejo_auth git.example.test/o/r && printf "%s\n" "$SO_FORGEJO_TOKEN"'
   assert_success; assert_output worker-tok
   rm "$HOME/.config/forgejo/token"
-  run bash -c '. "$REPO_ROOT/.local/lib/origin-repo.sh"; SO_FORGEJO_HOSTS=git.example.test SO_RBW="$1"
-    so_forgejo_auth git.example.test/o/r; echo "rc=$? $SO_FORGEJO_ERR"' _ "$SANDBOX/bin/rbw-none"
+  run bash -c '. "$REPO_ROOT/.local/lib/origin-repo.sh"; SO_FORGEJO_HOSTS=git.example.test
+    so_forgejo_auth git.example.test/o/r; echo "rc=$? $SO_FORGEJO_ERR"'
   assert_output --partial 'rc=1 no token: FORGEJO_TOKEN unset'
-  assert_output --partial 'rbw forgejo_repo_admin unread, git.example.test/o/r unread'
+  assert_output --partial 'missing or empty, git.example.test/o/r unread'
 }
 
 @test "pruned transcript writes prs null and prs_merged null, not [] and 0; queue landed PR still counts" {

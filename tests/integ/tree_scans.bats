@@ -83,7 +83,7 @@ setup() {
 }
 
 # The store registry: every ~/.agent store name the code spells has a line in
-# .config/agent-stores/stores.json naming its writer, every write-mode store_dir call is in that
+# .config/agent-stores/stores.json naming its writer, every write-mode store dir call is in that
 # writer, the writers past each store's first and the stores with none number exactly
 # extra_writers_pinned and no_writer_pinned, each shell file that writes a store is in bash_writers
 # with a why, and the files that still spell a store path by hand
