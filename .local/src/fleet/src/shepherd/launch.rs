@@ -328,12 +328,13 @@ fn one_pass(ctx: &Ctx, pane: &str) {
     }
 }
 
-/// The ids of the windows named `window` other than `keep`, from `<id>\t<name>` lines.
+/// The ids of the windows named `window` other than `keep`, from `<id>\t<name>` lines. None when `keep` is empty:
+/// tmux could not say which one is the pass's, so any of them may be.
 fn strays<'a>(windows: &'a str, window: &str, keep: &str) -> Vec<&'a str> {
     windows
         .lines()
         .filter_map(|l| l.split_once('\t'))
-        .filter(|(wid, name)| *name == window && *wid != keep)
+        .filter(|(wid, name)| !keep.is_empty() && *name == window && *wid != keep)
         .map(|(wid, _)| wid)
         .collect()
 }
@@ -602,5 +603,6 @@ mod tests {
     fn a_stray_window_has_the_passs_name_and_is_not_the_one_kept() {
         let windows = "@1\tshepherd\n@2\tshepherd\n@3\tother\nbroken";
         assert_eq!(strays(windows, "shepherd", "@1"), ["@2"]);
+        assert!(strays(windows, "shepherd", "").is_empty());
     }
 }

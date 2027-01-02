@@ -257,13 +257,11 @@ pub fn last_human_epoch(sid: &str, first: usize) -> Option<i64> {
     human_epoch(&std::fs::read_to_string(tp).ok()?, first)
 }
 
-/// [`last_human_epoch`] of a transcript's text, read up to its first line that does not parse.
+/// [`last_human_epoch`] of a transcript's text. A line that does not parse is passed over, so a torn one hides no
+/// turn after it.
 fn human_epoch(body: &str, first: usize) -> Option<i64> {
     let mut stamps = Vec::new();
-    for l in body.lines().filter(|l| !l.trim().is_empty()) {
-        let Some(v) = fleet_base::json::parse(l) else {
-            break;
-        };
+    for v in body.lines().filter_map(fleet_base::json::parse) {
         if s(v.at("type")) == "user" && s(v.at("turnOrigin")) == "human" {
             stamps.push(tostring(v.at("timestamp")));
         }
@@ -637,6 +635,6 @@ mod tests {
         let two = format!("{one}{}\n", turn("human", "07"));
         assert_eq!(human_epoch(&two, 2), at("07"));
         let torn = format!("{one}{{\"type\n{}\n", turn("human", "07"));
-        assert_eq!(human_epoch(&torn, 2), None, "read up to the torn line");
+        assert_eq!(human_epoch(&torn, 2), at("07"), "a torn line hides no turn");
     }
 }
