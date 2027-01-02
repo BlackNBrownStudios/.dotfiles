@@ -417,18 +417,34 @@ fn one_removal_whose_run_failed_no_job_enqueues_once_more() {
 
 /// #7747: the newest 200 runs of the repo no longer held its own, so a removal judged hours later read as not found.
 #[test]
-fn a_removals_runs_are_listed_from_the_push_to_the_last_removal() {
+fn a_removals_runs_are_listed_from_its_entry_to_the_last_removal() {
+    let at = ["2026-12-17T00:30:00Z", "2026-12-17T02:30:00Z"];
+    // Queued two days after the push, twice; an entry before the push is another head's. With none named: the push.
+    let added = r#""added":{"nodes":[{"createdAt":"2026-12-14T20:00:00Z"},{"createdAt":"2026-12-17T00:00:30Z"},{"createdAt":"2026-12-17T02:00:00Z"}]},"timelineItems""#;
+    let named = ejected(&at).replace(r#""timelineItems""#, added);
+    for (pull, from) in [
+        (named, "2026-12-17T00:00:30Z"),
+        (ejected(&at), "2026-12-15T00:00:00Z"),
+    ] {
+        runs_listed_from(&pull, from);
+    }
+}
+
+/// The run list read for PULL starts at FROM.
+fn runs_listed_from(pull: &str, from: &str) {
     let s = Script::new();
-    let at = ["2026-12-15T00:30:00Z", "2026-12-15T02:30:00Z"];
-    s.ok(PRIOR, &prior(&ejected(&at), PUSHED));
-    s.ok(RUNS, &runs("completed", "failure"));
+    s.ok(PRIOR, &prior(pull, PUSHED));
+    s.ok(
+        RUNS,
+        &runs("completed", "failure").replace("2026-12-15", "2026-12-17"),
+    );
     s.ok(JOBS, &jobs(&[("lint", "failure", "Run lint")]));
     assert_eq!(queued().0, 1);
-    let window = "--created 2026-12-15T00:00:00Z..2026-12-15T02:30:00Z --limit 1000 ";
+    let window = format!("--created {from}..2026-12-17T02:30:00Z --limit 1000 ");
     assert!(
         s.log()
             .iter()
-            .any(|l| l.starts_with(RUNS) && l.contains(window)),
+            .any(|l| l.starts_with(RUNS) && l.contains(&window)),
         "{:?}",
         s.log()
     );
@@ -444,7 +460,7 @@ fn a_run_list_at_its_limit_is_refused() {
     let (rc, line) = queued();
     assert_eq!(rc, 1);
     assert!(
-        line.contains("its merge_group runs among 1000 or more since the push"),
+        line.contains("its merge_group runs among 1000 or more since it was queued"),
         "{line}"
     );
     assert_eq!(s.count("gh pr merge"), 0);
