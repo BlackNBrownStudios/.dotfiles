@@ -653,6 +653,18 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_with_no_series_counts_no_requests() {
+        for out in [
+            r#"{"data":{"result":[]}}"#,
+            r#"{"data":{"result":null}}"#,
+            r#"{"data":{}}"#,
+        ] {
+            assert_eq!(rpd_count(out), Some(0), "{out}");
+        }
+        assert_eq!(rpd_count(r#"{"data":{"result":"no"}}"#), None);
+    }
+
+    #[test]
     fn source_host_names_the_first_other_host_a_row_names() {
         let conf = "# go codex ref host=far\n\
                     short codex\n\
@@ -831,6 +843,21 @@ mod tests {
             host_run: s.0.join("no-fleet-host-run"),
             prom: Box::new(|_, _, _| Err(Unread::NoEndpoint)),
             now: 0,
+        }
+    }
+
+    #[test]
+    fn a_gateway_sources_room_closes_only_on_a_route_that_refuses() {
+        let s = Scratch::new("route-room");
+        let p = probe(&s);
+        for (refusal, ok) in [("", true), ("the gateway refuses m1: spent", false)] {
+            fleet_base::test_util::write(&p.cache.join("route-m1.txt"), refusal);
+            let mut row = json::parse(r#"{"room":{"ok":true,"reasons":[]}}"#).unwrap();
+            crate::acct::report::room_source(&mut row, &p, "go", "litellm-key", "/k", "m1");
+            let room = row.at("room");
+            assert_eq!(room.at("ok").truthy(), ok, "{refusal:?}");
+            let reason = (!ok).then_some("route");
+            assert_eq!(room.at("reason").as_str(), reason, "{refusal:?}");
         }
     }
 
