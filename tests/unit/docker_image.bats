@@ -212,6 +212,22 @@ FAKE
   done
 }
 
+# flushing <Dockerfile>: each instruction line that installs packages with dpkg's fsyncs on
+flushing() {
+  grep -nE '^[^#]*(apt-get install|--with-deps)' "$1" | grep -vE 'eatmydata (apt-get install|node )|install -y --no-install-recommends eatmydata \\$'
+}
+
+@test "every package install in tests/Dockerfile skips fsync, so a busy disk cannot run the image job out of time (ar-10108)" {
+  run flushing "$BATS_TEST_DIRNAME/../Dockerfile"
+  assert_failure 1
+  assert_output ''
+  # Negative control: each install without eatmydata is named.
+  sed 's/eatmydata apt-get/apt-get/; s/eatmydata node/node/' "$BATS_TEST_DIRNAME/../Dockerfile" >"$BATS_TEST_TMPDIR/flushes"
+  run flushing "$BATS_TEST_TMPDIR/flushes"
+  assert_success
+  [ "${#lines[@]}" -eq 4 ] || fail "$output"
+}
+
 @test "tests/Dockerfile fetches GNU sources through the mirror redirector, never ftp.gnu.org alone" {
   run grep -nE '^[^#]*https?://ftp\.gnu\.org' "$BATS_TEST_DIRNAME/../Dockerfile"
   assert_failure 1
