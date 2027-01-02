@@ -388,7 +388,7 @@ fn is_open_box(t: &str) -> bool {
 }
 
 /// Leading spaces and tabs, the only indent the inbox grammar writes, so a cut there is a char boundary.
-fn indent_of(l: &str) -> usize {
+pub(crate) fn indent_of(l: &str) -> usize {
     l.len() - l.trim_start_matches([' ', '\t']).len()
 }
 

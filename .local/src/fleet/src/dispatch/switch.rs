@@ -298,4 +298,29 @@ mod tests {
         assert_eq!(row_id(&[("--why", "x")], show), None);
         assert_eq!(row_id(&[("--item", "fix-x")], |_| "not json".into()), None);
     }
+
+    #[test]
+    fn a_row_state_setting_reaches_the_op_by_its_own_name_and_an_unset_one_is_left_out() {
+        let env = super::RowEnv {
+            row_state: "state".into(),
+            prev: "prev".into(),
+            fail: "fail".into(),
+            unowned_log: "log".into(),
+            gates: "gates".into(),
+            plan_rules: "plan".into(),
+            human_rules: String::new(),
+        };
+        assert_eq!(
+            env.pairs(),
+            [
+                ("ROW_STATE", "state"),
+                ("ROW_STATE_PREV", "prev"),
+                ("ROW_STATE_FAIL", "fail"),
+                ("UNOWNED_LOG", "log"),
+                ("DISPATCH_GATES", "gates"),
+                ("DISPATCH_PLAN_RULES", "plan"),
+            ]
+        );
+        assert!(super::RowEnv::default().pairs().is_empty());
+    }
 }

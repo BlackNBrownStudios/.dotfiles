@@ -604,3 +604,23 @@ fn a_sheet_line_recommends_the_human_sheet_only_with_a_capability_key() {
     let keyed = sheet("w", "auth", "physical");
     assert_eq!(keyed.said("rec"), Some("sheet, capability: physical"));
 }
+
+#[test]
+fn a_row_says_what_its_shape_still_needs_and_an_epic_needs_only_a_plan() {
+    let needs = |row: &str, listed: Option<&str>, tags: &[&str]| {
+        let listed = listed.map(|l| json::parse(l).unwrap());
+        shape_needs(&json::parse(row).unwrap(), listed.as_ref(), tags).join(", ")
+    };
+    let big = r#"{"type":"feat","size":"xl","unbriefed":true}"#;
+    assert_eq!(needs(big, None, &["plan"]), "#plan, size XL, no brief");
+    assert_eq!(
+        needs(big, Some(r#"{"plan":true}"#), &[]),
+        "#plan, size XL, no brief"
+    );
+    assert_eq!(needs(r#"{"type":"feat","size":"L"}"#, None, &[]), "size L");
+    let epic = big.replace("feat", "epic");
+    assert_eq!(needs(&epic, None, &["plan"]), "#plan");
+    // NEGATIVE CONTROL: a row dispatch lists with no plan, sized to start and briefed
+    let ready = r#"{"type":"fix","size":"M","unbriefed":false}"#;
+    assert_eq!(needs(ready, Some(r#"{"plan":false}"#), &["fix"]), "");
+}

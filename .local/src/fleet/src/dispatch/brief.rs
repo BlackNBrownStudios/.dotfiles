@@ -123,9 +123,8 @@ fn ask_decisions(tags: &str) -> Vec<String> {
 }
 
 /// Whether the human answered any ask: tag: a plan builds only on their approval, never a judge's.
-fn human_decided(tags: &str) -> bool {
-    let root = agent_core::asks::root();
-    tag_asks(tags).any(|id| !cli::human_decision(&root, &id).is_empty())
+fn human_decided(root: &Path, tags: &str) -> bool {
+    tag_asks(tags).any(|id| !cli::human_decision(root, &id).is_empty())
 }
 
 /// The merge ask the item records for `head` (`merge_ask: <id> <head>`), when the human answered it
@@ -482,7 +481,7 @@ fn checks_wait(slug: &str) -> String {
 /// answer resumes the run with the decision in its brief, where a Claude plan item waits in its pane at
 /// the plan. A start that cannot resume, after the human decided, builds on that decision instead.
 fn plan_stage(slug: &str, tags: &str) -> Vec<String> {
-    if human_decided(tags) {
+    if human_decided(&agent_core::asks::root(), tags) {
         return vec![
             format!("This is a plan item whose plan, ~/.claude/plans/{slug}.md, the human has decided on below: build it if they approved it, or revise it and post it for approval again if they asked for changes."),
             String::new(),
@@ -1401,5 +1400,40 @@ mod tests {
     fn a_tag_value_is_the_first_that_is_not_empty() {
         assert_eq!(tag_value("cause: x cause:disk cause:net", "cause"), "disk");
         assert_eq!(tag_value("because:disk", "cause"), "");
+    }
+
+    #[test]
+    fn a_recorded_head_is_the_items_only_for_the_pr_it_was_read_on() {
+        let head = |t: &str| now_head(&v(&format!(r#"{{"pr_head":"{t}"}}"#)), "o/r#1");
+        assert_eq!(head("o/r#1 abc").as_deref(), Some("abc"));
+        // NEGATIVE CONTROL: another PR's head, and a stamp with none
+        assert_eq!(head("o/r#2 abc"), None);
+        assert_eq!(head("o/r#1 "), None);
+        assert_eq!(head("o/r#1"), None);
+    }
+
+    #[test]
+    fn a_plan_is_decided_by_the_humans_answer_and_never_the_judges() {
+        let d = fleet_base::test_util::Scratch::new("brief-decided");
+        let ask = |id: &str, more: &str| {
+            let text = format!("id: {id}\nproject: p\nquestion: go?\n{more}\n");
+            fleet_base::test_util::write(&d.join(format!("p/{id}.md")), &text);
+        };
+        ask(
+            "a1",
+            "status: answered\nanswer: approve\nanswered_by: human",
+        );
+        ask(
+            "a2",
+            "status: answered\nanswer: approve\nanswered_by: judge",
+        );
+        ask("a3", "status: pending");
+        let decided = |tags: &str| human_decided(&d.0, tags);
+        assert!(decided("plan ask:a1"));
+        assert!(decided("ask:a3 ask:a1=approve"), "any one of its asks");
+        // NEGATIVE CONTROL: the judge's answer, one still open, one with no file, and no ask
+        for tags in ["ask:a2", "ask:a3", "ask:a4", "plan", ""] {
+            assert!(!decided(tags), "{tags}");
+        }
     }
 }

@@ -446,7 +446,7 @@ fn a_note_goes_the_way_of_its_task() {
         "- [ ] more",
         "    see link",
     ];
-    let out = unseen(lines.map(String::from).to_vec(), &mut seen);
+    let out = unseen(&lines.map(String::from), &mut seen);
     assert_eq!(out, lines[2..]);
 }
 
@@ -476,6 +476,63 @@ fn runs_at_once_keep_the_due_rows() {
     let left = std::fs::read_to_string(&p.schedule).unwrap();
     assert!(!left.contains("renew passport"), "{left}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A subtask is its parent's, as a note is: it surfaces, defers and dedups with its row.
+#[test]
+fn a_subtask_goes_the_way_of_its_parent() {
+    let content = "## Active\n- [ ] trip [2026-06-30]\n  - [ ] pack\n- [ ] far [2026-09-01]\n";
+    let (promoted, remaining) = promote_schedule(content, d("2026-06-30"));
+    assert_eq!(promoted.len(), 2, "{promoted:?}");
+    assert_eq!(promoted[1], "  - [ ] pack");
+    assert_eq!(remaining, "## Active\n- [ ] far [2026-09-01]\n");
+
+    let far = "- [ ] trip [2026-09-01]";
+    let (keep, defer) = route_by_due(
+        &v(&["- [ ] a", far, "  - [ ] pack", "- [ ] b"]),
+        d("2026-06-30"),
+    );
+    assert_eq!(keep, v(&["- [ ] a", "- [ ] b"]));
+    assert_eq!(defer, v(&[far, "  - [ ] pack"]));
+
+    // Two rows can each have a subtask of the same words, and a row can share a subtask's.
+    let held = v(&["- [ ] held", "  - [ ] pack"]);
+    let mut seen = row_keys(held.iter().map(String::as_str));
+    let rows = v(&[
+        "- [ ] x",
+        "  - [ ] book",
+        "- [ ] y",
+        "  - [ ] book",
+        "- [ ] pack",
+    ]);
+    assert_eq!(unseen(&rows, &mut seen), rows);
+    // A row already held still brings a subtask the held copy may not have.
+    let again = v(&["- [ ] held", "  - [ ] visa"]);
+    assert_eq!(unseen(&again, &mut seen), again);
+}
+
+/// A subtask that leaves its parent behind becomes a row, so no other row takes it in.
+#[test]
+fn a_subtask_on_its_own_is_a_row() {
+    let content = "## Active\n- [ ] trip\n  - [ ] visa [2026-06-30]\n  - [ ] pack\n";
+    let (promoted, remaining) = promote_schedule(content, d("2026-06-30"));
+    assert_eq!(promoted.len(), 1, "{promoted:?}");
+    assert!(promoted[0].starts_with("- [ ] visa"), "{promoted:?}");
+    assert_eq!(remaining, "## Active\n- [ ] trip\n  - [ ] pack\n");
+
+    let lines = v(&[
+        "- [ ] a",
+        "  - [ ] a1",
+        "- [x] b",
+        "  - [ ] b1",
+        "    - [ ] b2",
+    ]);
+    let out = carry_focus(&lines, d("2026-06-30"), d("2026-06-29"));
+    let starts = ["- [ ] a", "  - [ ] a1", "- [ ] b1", "    - [ ] b2"];
+    assert_eq!(out.len(), starts.len(), "{out:?}");
+    for (got, want) in out.iter().zip(starts) {
+        assert!(got.starts_with(want), "{out:?}");
+    }
 }
 
 /// A day's Focus opens on the lanes, Parked and Done, nothing above them.
