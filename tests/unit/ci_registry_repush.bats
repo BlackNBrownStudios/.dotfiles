@@ -15,7 +15,7 @@ setup() {
 
 teardown() { [ -n "${SRV_PID:-}" ] && kill "$SRV_PID" 2>/dev/null || true; }
 
-# serve [closed]: the stub registry, at $REGISTRY
+# serve [closed|flaky]: the stub registry, at $REGISTRY
 serve() {
   [ -z "${SRV_PID:-}" ] || { kill "$SRV_PID"; wait "$SRV_PID" 2>/dev/null || true; }
   coproc SRV { exec python3 -I "$BATS_TEST_DIRNAME/../fixtures/registry-stub.py" "$@" 3>&-; }  # fd 3 closed, or bats waits on it
@@ -74,6 +74,13 @@ digest() { printf 'sha256:%s' "$(printf '%s' "$1" | sha256sum | cut -d' ' -f1)";
   assert_failure 1
   assert_output --partial '::error::the registry gives no digest for '
   assert_equal "$(cat "$GITHUB_OUTPUT")" ''
+}
+
+@test "a digest read that gets no answer once is read again, so a good push stays a seed" {
+  serve flaky
+  run seed_step push first
+  assert_success
+  assert_equal "$(grep '^ref=' "$GITHUB_OUTPUT")" "ref=$REGISTRY/$REPO@$(digest first)"
 }
 
 @test "a cargo cache save refused on a tag the registry holds is a save" {

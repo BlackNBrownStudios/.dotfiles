@@ -1,11 +1,12 @@
 """A registry on a loopback port for the CI push tests (unit/ci_registry_repush.bats). It takes any blob, and a
 manifest for a new tag; a manifest for a tag it holds is refused with 403. With the argument `closed` every
-manifest is. Prints its port once bound."""
+manifest is, and with `flaky` the first HEAD gets no answer. Prints its port once bound."""
 import hashlib
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 closed = sys.argv[1:] == ["closed"]
+drops = [1] if sys.argv[1:] == ["flaky"] else []
 tags = {}
 
 
@@ -18,6 +19,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_HEAD(self):
+        if drops:
+            drops.pop()
+            self.close_connection = True
+            return
         digest = tags.get(self.path)
         self.answer(200, Docker_Content_Digest=digest) if digest else self.answer(404)
 
