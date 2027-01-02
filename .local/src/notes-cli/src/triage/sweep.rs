@@ -670,7 +670,8 @@ impl Pass {
     }
 
     /// The outbox line ask `id` was put about, `(raw, text)`; raw is empty when the line has left
-    /// the outbox (said), and None (said) when no line was asked about with it.
+    /// the outbox (said), and None (said) when no line was asked about with it or the outbox does
+    /// not read, so the answer is tried again.
     fn asked_line(&mut self, id: &str) -> Option<(String, String)> {
         let events = self.events();
         let text = events
@@ -683,9 +684,13 @@ impl Pass {
             self.say(&format!("ask {id}: no outbox line was asked about with it"));
             return None;
         }
-        let ob: Vec<Value> = self
-            .notes_json(&["outbox", "list", "--json"])
-            .unwrap_or_default();
+        let ob: Vec<Value> = match self.notes_json(&["outbox", "list", "--json"]) {
+            Ok(ob) => ob,
+            Err(e) => {
+                self.say(&format!("ask {id}: the outbox does not read: {e}"));
+                return None;
+            }
+        };
         let raw = ob.iter().find(|o| field(o, "text") == text);
         let raw = raw.map(|o| field(o, "raw").to_string()).unwrap_or_default();
         if raw.is_empty() {
