@@ -27,6 +27,8 @@ case "$1 $2" in
   case "$*" in
   # labels.json: the PR's labels, as gh pr view --json labels prints them (none when absent)
   *'--json labels '*) { cat "$NOTES_FIXTURE/labels.json" 2>/dev/null || echo '{"labels":[]}'; } | jq -r "${@: -1}" || exit 1 ;;
+  # title: the PR's title
+  *'--json title '*) jq -n --arg t "$(cat "$NOTES_FIXTURE/title" 2>/dev/null || echo 'a change')" '{title: $t}' | jq -r "${@: -1}" || exit 1 ;;
   # pr41.state: the state of #41, an earlier PR an item records as open (OPEN by default)
   'pr view 41 --json state '*) cat "$NOTES_FIXTURE/pr41.state" 2>/dev/null || echo OPEN ;;
   # head.oid / head.ref / head.cross: the PR's head commit, branch and fork-ness (this checkout's HEAD, branch pr-42, same repo, by default)

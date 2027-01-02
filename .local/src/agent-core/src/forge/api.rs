@@ -350,7 +350,7 @@ fn field(v: &Value, k: &str) -> Value {
 
 /// A Forgejo PR in the JSON shape gh's PR view prints for state, headRefName, headRefOid, body,
 /// createdAt, mergedAt, closedAt, additions, deletions, changedFiles, mergeCommit, baseRefName, url,
-/// isCrossRepository, mergeable and labels: the Forgejo side of fleet's `agent-core forge view` and
+/// isCrossRepository, mergeable, labels and title: the Forgejo side of fleet's `agent-core forge view` and
 /// agent-land's pr-view (fleet land/pr.rs), the one copy of that shape. headRefName is `#N`, the
 /// branch the run ledger files a Forgejo PR's runs under (schedules-sync forgejo_rows): the API's
 /// head.ref reads refs/pull/N/head once the branch is deleted. `with_branch` gives the branch itself.
@@ -375,6 +375,7 @@ pub struct Pr {
     pub is_cross_repository: bool,
     pub mergeable: &'static str,
     pub labels: Vec<Label>,
+    pub title: Value,
     /// head.ref, the PR's branch.
     #[serde(skip)]
     pub head_branch: String,
@@ -444,6 +445,7 @@ impl Pr {
                     })
                     .collect()
             }),
+            title: field(v, "title"),
             head_branch: side("head")
                 .get("ref")
                 .and_then(Value::as_str)
@@ -802,7 +804,7 @@ mod tests {
         let (pr, _) = c.pr(REPO, "12").unwrap();
         assert_eq!(
             serde_json::to_string(&pr).unwrap(),
-            r##"{"state":"MERGED","headRefName":"#12","headRefOid":"abc","body":"b","createdAt":"c","mergedAt":"m","closedAt":"z","additions":3,"deletions":4,"changedFiles":2,"mergeCommit":{"oid":"def"},"baseRefName":null,"url":null,"isCrossRepository":false,"mergeable":"UNKNOWN","labels":[]}"##
+            r##"{"state":"MERGED","headRefName":"#12","headRefOid":"abc","body":"b","createdAt":"c","mergedAt":"m","closedAt":"z","additions":3,"deletions":4,"changedFiles":2,"mergeCommit":{"oid":"def"},"baseRefName":null,"url":null,"isCrossRepository":false,"mergeable":"UNKNOWN","labels":[],"title":null}"##
         );
         let open = Pr::from_api(
             &json!({"number": 1, "merged": false, "state": "open", "merge_commit_sha": null}),
@@ -815,7 +817,7 @@ mod tests {
     fn a_pr_reads_agent_lands_fields_and_its_branch() {
         // The fields agent-land's pr-view reads (land/pr.rs), from the API shape: a fork's PR, open,
         // a null body, Forgejo still checking the head.
-        let api = json!({"number": 7, "merged": false, "state": "open", "html_url": "u", "body": null,
+        let api = json!({"number": 7, "merged": false, "state": "open", "html_url": "u", "title": "fix x", "body": null,
             "base": {"ref": "main", "repo": {"full_name": "o/r"}},
             "head": {"sha": "abc", "ref": "fix-x", "repo": {"full_name": "f/r"}},
             "mergeable": false, "created_at": "t", "merged_at": null, "merge_commit_sha": null,
@@ -824,7 +826,7 @@ mod tests {
         assert_eq!(pr.head_ref_name, "#7", "fleet-forge keeps the ledger's #N");
         assert_eq!(
             serde_json::to_string(&pr.with_branch()).unwrap(),
-            r#"{"state":"OPEN","headRefName":"fix-x","headRefOid":"abc","body":"","createdAt":"t","mergedAt":null,"closedAt":null,"additions":null,"deletions":null,"changedFiles":null,"mergeCommit":null,"baseRefName":"main","url":"u","isCrossRepository":true,"mergeable":"UNKNOWN","labels":[{"name":"x"}]}"#
+            r#"{"state":"OPEN","headRefName":"fix-x","headRefOid":"abc","body":"","createdAt":"t","mergedAt":null,"closedAt":null,"additions":null,"deletions":null,"changedFiles":null,"mergeCommit":null,"baseRefName":"main","url":"u","isCrossRepository":true,"mergeable":"UNKNOWN","labels":[{"name":"x"}],"title":"fix x"}"#
         );
         let same = Pr::from_api(
             &json!({"merged": true, "mergeable": true, "merge_commit_sha": "m",
