@@ -46,13 +46,6 @@ fn close_first(content: &str, query: &str) -> Option<(String, String)> {
     .map(|(new_content, matched)| (new_content, md::set_checkbox(&matched, 'x')))
 }
 
-/// Pure core of `rm`: DELETE the first OPEN `## Focus` task matching `query` — the line
-/// goes away entirely, unlike [`close_first`] which only ticks it. Returns
-/// `(new_content, removed_line)`, or `None` when nothing matches.
-fn remove_first(content: &str, query: &str) -> Option<(String, String)> {
-    md::edit_first_in_section(content, FOCUS, |l| is_match(l, query), |_| None)
-}
-
 /// Open Focus tasks with their 1-based file line number and dedup key. The cross-profile
 /// cockpit needs the position to JUMP to a task and the key to CLOSE it (`focus done`
 /// matches on `md::task_key`). Shares [`md::section_span`]'s authored-region boundary with
@@ -187,8 +180,8 @@ pub fn done(p: &Profile, log: &Logger, query: &str) -> Result<i32> {
 }
 
 /// `notes focus rm <query>` — DELETE the first open `## Focus` task whose text matches
-/// `<query>` (case-insensitive), removing the line. Reports what was removed, or lists
-/// the open items when nothing matches so the caller can retry. Exits non-zero on
+/// `<query>` (case-insensitive), removing the line and the lines indented under it.
+/// Reports what was removed, or lists the open items when nothing matches so the caller can retry. Exits non-zero on
 /// no-match, for the same `execute-silent` reason as [`done`].
 pub fn rm(p: &Profile, log: &Logger, query: &str) -> Result<i32> {
     let query = query.trim().to_lowercase();
@@ -200,15 +193,18 @@ pub fn rm(p: &Profile, log: &Logger, query: &str) -> Result<i32> {
         bail!("no daily note yet — run: notes today");
     }
     let content = fs::read_to_string(&note)?;
-    match remove_first(&content, &query) {
-        Some((new_content, removed)) => {
+    match take_first(&content, &Pick::Words(query.clone())) {
+        Some((new_content, block)) => {
+            let removed = &block[0];
             md::write_atomic(&note, &new_content)?;
             log.info("focus", &format!("removed in {}", note.display()));
             crate::ingest::record(
                 p,
-                &crate::ingest::Event::row("removed", "focus", "", "", &removed),
+                &crate::ingest::Event::row("removed", "focus", "", "", removed),
             );
-            println!("removed {}", removed.trim());
+            for l in &block {
+                println!("removed {}", l.trim());
+            }
             Ok(0)
         }
         None => {
@@ -252,10 +248,10 @@ fn sole_in_focus(content: &str, pick: &Pick) -> Result<()> {
     Ok(())
 }
 
-/// Pure core of `ingest`: take the first open `## Focus` task `pick` names out of the
+/// Pure core of `rm`, `mv` and `ingest`: take the first open `## Focus` task `pick` names out of the
 /// authored region, with the lines indented under it, all dedented by the row's own indent.
 /// Returns `(new_content, block)`, or `None` when nothing matches.
-fn take_first(content: &str, pick: &Pick) -> Option<(String, Vec<String>)> {
+pub(crate) fn take_first(content: &str, pick: &Pick) -> Option<(String, Vec<String>)> {
     let lines: Vec<&str> = content.lines().collect();
     let span = md::section_span(&lines, FOCUS)?;
     let at = span.clone().find(|&i| pick.hits(lines[i]))?;
@@ -472,10 +468,10 @@ after
     }
 
     #[test]
-    fn remove_first_deletes_an_in_progress_task() {
+    fn rm_deletes_an_in_progress_task() {
         let note = "## Focus\n- [/] wire it up\n- [ ] other\n\n## Notes\n";
-        let (out, removed) = remove_first(note, "wire").unwrap();
-        assert_eq!(removed, "- [/] wire it up");
+        let (out, removed) = take_first(note, &Pick::Words("wire".into())).unwrap();
+        assert_eq!(removed, ["- [/] wire it up"]);
         assert!(!out.contains("wire it up"));
         assert!(out.contains("- [ ] other"));
     }
@@ -491,7 +487,7 @@ after
         assert_eq!(open_focus_positions(note).len(), 1);
         // ...so the writers must refuse to touch the second one.
         assert!(close_first(note, "second").is_none());
-        assert!(remove_first(note, "second").is_none());
+        assert!(take_first(note, &Pick::Words("second".into())).is_none());
         // The first-section task is still editable.
         assert_eq!(close_first(note, "first").unwrap().1, "- [x] first");
     }
@@ -527,11 +523,11 @@ after
     }
 
     #[test]
-    fn remove_first_deletes_matching_open_task() {
-        let (out, removed) = remove_first(NOTE, "backup").unwrap();
+    fn rm_deletes_matching_open_task() {
+        let (out, removed) = take_first(NOTE, &Pick::Words("backup".into())).unwrap();
         assert_eq!(
             removed,
-            "- [ ] buy backup drive (2d) <!-- since:2026-07-14 -->"
+            ["- [ ] buy backup drive (2d) <!-- since:2026-07-14 -->"]
         );
         // The line is gone entirely (not just ticked).
         assert!(!out.contains("buy backup drive"));
@@ -542,15 +538,15 @@ after
     }
 
     #[test]
-    fn remove_first_ignores_tasks_past_the_rollup_sentinel() {
+    fn rm_ignores_tasks_past_the_rollup_sentinel() {
         let note = format!(
             "## Focus\n- [ ] mine\n\n{}\n- [ ] mirrored theirs\n\n## Notes\n",
             md::ROLLUP_START
         );
         // A mirrored (post-sentinel) task must never be removed.
-        assert!(remove_first(&note, "mirrored").is_none());
-        let (_out, removed) = remove_first(&note, "mine").unwrap();
-        assert_eq!(removed, "- [ ] mine");
+        assert!(take_first(&note, &Pick::Words("mirrored".into())).is_none());
+        let (_out, removed) = take_first(&note, &Pick::Words("mine".into())).unwrap();
+        assert_eq!(removed, ["- [ ] mine"]);
     }
 
     #[test]
