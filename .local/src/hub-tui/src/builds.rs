@@ -127,7 +127,7 @@ pub fn log_title(r: &Run) -> String {
 
 /// The opened run's detail. `top` is the first line drawn (`[` and `]` move it).
 pub struct DetailPane {
-    pub gen: u64,
+    pub generation: u64,
     pub read: Option<Result<RunDetail, String>>,
     pub top: usize,
 }
@@ -597,7 +597,7 @@ pub mod tests {
             "{out:?}"
         );
         let mut pane = DetailPane {
-            gen: 1,
+            generation: 1,
             read: Some(Ok(d)),
             top: 999,
         };

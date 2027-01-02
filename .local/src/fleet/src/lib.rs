@@ -291,7 +291,7 @@ pub(crate) fn which(name: &str) -> Option<std::path::PathBuf> {
         .find(|p| agent_core::paths::executable(p))
 }
 
-extern "C" {
+unsafe extern "C" {
     fn getuid() -> u32;
 }
 

@@ -1227,7 +1227,7 @@ impl Routes {
 /// A job starting or ending writes one of the job files, the nightly run a token snapshot,
 /// fleet-sessions and day-log the board files, and agent-queue its item files: each re-reads
 /// only its own part. Kept alive until hub exits; dropping it ends the watch.
-fn watch_files(app: &mut App, files: mpsc::Sender<Msg>) -> Option<impl Watcher> {
+fn watch_files(app: &mut App, files: mpsc::Sender<Msg>) -> Option<impl Watcher + use<>> {
     // agent-propose makes its store on the first write, and a watch needs it to exist now.
     std::fs::create_dir_all(hub_core::boards::proposals_dir()).ok();
     std::fs::create_dir_all(&app.files.tokens).ok();

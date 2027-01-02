@@ -3,7 +3,7 @@
 use std::io::{BufRead, Write};
 use std::os::fd::{AsFd, AsRawFd};
 
-extern "C" {
+unsafe extern "C" {
     fn tcflush(fd: i32, action: i32) -> i32;
 }
 
@@ -41,7 +41,7 @@ mod tests {
     use std::os::fd::FromRawFd;
     use std::os::raw::c_char;
 
-    extern "C" {
+    unsafe extern "C" {
         fn posix_openpt(flags: i32) -> i32;
         fn grantpt(fd: i32) -> i32;
         fn unlockpt(fd: i32) -> i32;

@@ -379,7 +379,7 @@ fn limit_data(command: &mut Command, bytes: u64) {
         max: u64,
     }
     const RLIMIT_DATA: std::ffi::c_int = 2; // mechanism: the Linux number on every architecture, setrlimit(2)
-    extern "C" {
+    unsafe extern "C" {
         fn getrlimit(resource: std::ffi::c_int, rlim: *mut Rlimit) -> std::ffi::c_int;
         fn setrlimit(resource: std::ffi::c_int, rlim: *const Rlimit) -> std::ffi::c_int;
     }

@@ -24,7 +24,7 @@ pub struct PollFd {
     pub revents: i16,
 }
 
-extern "C" {
+unsafe extern "C" {
     fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
     fn kill(pid: i32, sig: i32) -> i32;
     pub fn poll(fds: *mut PollFd, count: u64, timeout: i32) -> i32;

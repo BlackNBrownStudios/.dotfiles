@@ -23,7 +23,7 @@ use std::time::Duration;
 const SSH_DOWN: i32 = 255; // mechanism: ssh's exit for a connection that failed
 const SIGTERM: i32 = 15; // mechanism: the signal number, the same on Linux and macOS
 
-extern "C" {
+unsafe extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
 }
 
