@@ -66,6 +66,7 @@ input .local/src/clippy.toml
 input .local/src/docs/capabilities.md
 input .local/src/docs/stages.md
 input .local/src/hub-tui/src
+input .local/src/rustfmt.toml
 input .local/src/schedules-sync/schedules_sync/config.py
 input .local/src/store-sync/agent.attributes
 input .local/src/tmux
