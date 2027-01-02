@@ -52,7 +52,7 @@ pub const SHEET_PRIORITIES: [&str; 2] = ["urgent", "high"];
 /// k3s and ci are the platform, and projects holds the playground and dotfiles CI watches that left ci.
 pub(crate) const ALWAYS: [&str; 3] = ["k3s", "ci", "projects"];
 /// How much of a question or reason a row keeps.
-pub const TEXT_MAX: usize = 160;
+pub const TEXT_MAX: usize = 160; // limit(size): one row's text; a longer one is cut
 /// How many rows of a list Home shows: a glance, not the list. agent-web sends this many rows a Needs you or Proposals page, and ends Running in a link
 /// to all of it on Queue.
 pub const SHOWN: usize = 6;

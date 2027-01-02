@@ -357,7 +357,7 @@ pub(super) fn builds(i: &Inputs) -> Vec<String> {
 }
 
 /// How much of a cancel's reason the briefing line quotes.
-pub(super) const CANCEL_WHY_MAX: usize = 30;
+pub(super) const CANCEL_WHY_MAX: usize = 30; // limit(size): the quote in one line; a longer one is cut
 
 /// One line when anything finished as cancelled in the window, whatever its project (a mass
 /// cancel is the thing to see): how many, how many of them are work the human asked for (`from: human`; the work, not the cancel), and who

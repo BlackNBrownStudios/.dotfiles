@@ -87,7 +87,7 @@ One agent-web serves every site in `hub_core::layout::SITES`: the `Host` header 
 
 - `same_origin` (`src/hosts.rs`) refuses a write whose `Origin` is not the request's host, or that carries the session cookie with no `Origin`. A write with neither (Tilecast, `agent-mqtt-publish`) goes on to its route's key check.
 - A JSON body is a `deny_unknown_fields` struct, so a mistyped field is a 422.
-- Free text that reaches a pane, an ask or a note goes through `cli::plain_text` with a size cap (`MAX_SEND`, `MAX_ANSWER`, `outbox::MAX_TEXT`, `focus::MAX_NOTE`). Ids and names are checked against an allowlist or live state, and commands get argv, never a shell; free text goes after `--`.
+- Free text that reaches a pane, an ask or a note is checked as plain text; only a paste into a pane has a size cap of its own (`MAX_SEND`). Ids and names are checked against an allowlist or live state, and commands get argv, never a shell; free text goes after `--`.
 - A new field goes through the hub-core argv builder's validator for its CLI (`tasks::argv`, `queue::add_argv`).
 - The Forgejo calls run through `curl` with the secret on stdin, so no HTTP client library is linked.
 

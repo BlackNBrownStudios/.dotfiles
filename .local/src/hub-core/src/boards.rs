@@ -41,7 +41,7 @@ pub const WATCH_LOG_LINES: usize = 1500;
 pub const LANE_HOURS: i64 = 24;
 
 /// History charts span at most this many days; a record is about 130 KB.
-pub const HISTORY_MAX_DAYS: usize = 120;
+pub const HISTORY_MAX_DAYS: usize = 120; // limit(size): one read of the day records; a longer ask gets the newest
 
 /// `fleet-sessions`' state document, by the same variables it resolves.
 pub fn fleet_state() -> PathBuf {

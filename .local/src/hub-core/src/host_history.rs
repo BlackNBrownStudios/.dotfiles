@@ -106,7 +106,7 @@ impl Row for Down {
 /// The Loki stream the records are on, and the most asked of it for one machine: a week of one
 /// host is a few dozen records.
 const RECORDS: &str = "host-downtime";
-const RECORD_LIMIT: usize = 1000;
+const RECORD_LIMIT: usize = 1000; // limit(size): one Loki read
 
 /// A record as the janitor writes it (home-config `apps/cluster-janitor/downtime.py` `records`).
 #[derive(Deserialize)]

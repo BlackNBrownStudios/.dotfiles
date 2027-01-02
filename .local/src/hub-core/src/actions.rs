@@ -34,7 +34,7 @@ use crate::reds::{Red, Reds, Route};
 use crate::table::{Row, Val};
 
 /// Actions sent to a caller, newest first. `Gathered::counts` still counts the whole window.
-pub const MAX_ACTIONS: usize = 1000;
+pub const MAX_ACTIONS: usize = 1000; // limit(size): one answer's list; the counts still cover the whole window
 
 /// One thing an actor did.
 #[derive(Serialize, Debug, Clone, PartialEq)]

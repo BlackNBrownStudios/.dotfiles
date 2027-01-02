@@ -130,10 +130,9 @@ pub enum Kind {
     /// One line of free text up to `TEXT_MAX` (a capture, a title, a note's line as the page
     /// read it): no control character but a tab.
     Line,
-    /// Board text without a length cap; the board writer checks which fields accept lines.
-    BoardText,
-    /// Free text over several lines up to `BODY_MAX` (a queue item's task as the human typed
-    /// it): no control character but a newline, a carriage return or a tab.
+    /// Free text over several lines with no length cap (a queue item's task as the human typed
+    /// it, an ask's answer, a board field; the board writer checks which fields accept lines):
+    /// no control character but a newline, a carriage return or a tab.
     Body,
     /// A switch: present as `1`, else absent.
     Flag,
@@ -854,13 +853,10 @@ pub fn find(name: &str) -> Option<Def> {
     table().into_iter().find(|d| d.name == name)
 }
 
-const VALUE_MAX: usize = 200;
+const VALUE_MAX: usize = 200; // limit(size): one name, target or argument word
 /// A due line can be long, and `fleet-shepherd skip` refuses one cut short; a Focus row with its
 /// tags and marker comment runs past `VALUE_MAX` too.
-const TEXT_MAX: usize = 2000;
-/// measured: human-filed queue item files under ~/.agent/queue, n=1998: p50 1048 bytes, p99
-/// 2856, max 4912 (2026-12-20); the cap leaves room for a pasted log over three times the max.
-const BODY_MAX: usize = 16000; // mechanism: a bound on one typed task body, kept well above any task the add dialog holds
+const TEXT_MAX: usize = 2000; // limit(size): one line of text in an argument
 
 fn valid(kind: Kind, v: &str) -> bool {
     let line = |max: usize| v.chars().count() <= max && !v.chars().any(char::is_control);
@@ -873,15 +869,9 @@ fn valid(kind: Kind, v: &str) -> bool {
         Kind::Line => {
             v.chars().count() <= TEXT_MAX && !v.chars().any(|c| c.is_control() && c != '\t')
         }
-        Kind::BoardText => !v
+        Kind::Body => !v
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r')),
-        Kind::Body => {
-            v.chars().count() <= BODY_MAX
-                && !v
-                    .chars()
-                    .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
-        }
         Kind::Flag => v == "1",
         Kind::Pr => is_pr(v),
         Kind::Hash => is_hash(v),

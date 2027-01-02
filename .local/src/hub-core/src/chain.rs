@@ -20,7 +20,7 @@ use crate::stage_switch::Stages;
 use crate::vocab::Level;
 
 /// The most rows a node carries; the rest are counted in `more`.
-pub const ROWS_MAX: usize = 8; // mechanism: the dropdown's height, dashboards.md "at most 8 rows"
+pub const ROWS_MAX: usize = 8; // limit(size): the dropdown's height, dashboards.md "at most 8 rows"
 
 /// The board candidates the Board dropdown names.
 const NEXT_SHOWN: usize = 3; // mechanism: the bar sends CANDIDATES_SENT of them, so this is that many

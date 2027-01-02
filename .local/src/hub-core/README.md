@@ -36,7 +36,7 @@ Ask answer, park and unpark, and proposal accept and reject are action rows too.
 
 | Symptom | Check |
 |---|---|
-| An ask answer is refused | Read the row error: the id must name an ask and the answer must be nonempty plain text within 8 KB. Agent calls still need the backend's answer authority. |
+| An ask answer is refused | Read the row error: the id must name an ask and the answer must be nonempty plain text. Agent calls still need the backend's answer authority. |
 | A proposal stays visible after deciding it | Check the action result and refresh Home; proposal writes invalidate the cached list, including a failed write that may have changed the store. |
 
 ## Module map

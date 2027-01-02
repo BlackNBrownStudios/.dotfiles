@@ -47,11 +47,11 @@ pub const TAKE_ALL: &str =
     "Reply once: Take all picks (Briefing, agent-web); approvals and cuts need their own answer.";
 /// How long one line of Landed, Builds, Overnight and Money may be (the same channel's cap). A
 /// Needs you item takes the `next` role's cap instead.
-pub const ITEM_MAX: usize = 160;
+pub const ITEM_MAX: usize = 160; // limit(size): one line; a longer one is cut
 /// How long one Areas line may be.
-pub const AREA_MAX: usize = 200;
+pub const AREA_MAX: usize = 200; // limit(size): one line; a longer one is cut
 /// Detail lines an area keeps.
-pub const DETAILS_MAX: usize = 3;
+pub const DETAILS_MAX: usize = 3; // limit(size): one area's detail lines; the rest are counted
 /// Days before yesterday that the averages are over.
 pub const AVG_DAYS: usize = 7;
 /// A stalled session counts as stuck past this idle time.

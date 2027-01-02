@@ -10,8 +10,6 @@ const ANSWER: &[Param] = &[
 ];
 const DECISION: &[Param] = &[req("target", Kind::Word), opt("by", Kind::Word)];
 const ID: &[Param] = &[req("target", Kind::Word)];
-// mechanism: preserves the web answer request-size bound; this is no operator setting.
-const MAX_ANSWER: usize = 8 * 1024;
 
 pub(super) fn rows() -> [Def; 5] {
     [
@@ -109,12 +107,11 @@ fn ask_argv(verb: &str, args: &Args) -> Result<Vec<String>, String> {
 
 fn answer_text(text: &str) -> Result<String, String> {
     let text = text.trim().replace("\r\n", "\n");
-    if text.len() > MAX_ANSWER
-        || text
-            .chars()
-            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+    if text
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
     {
-        return Err("an answer is plain text, under 8 KB".into());
+        return Err("an answer is plain text".into());
     }
     if text.is_empty() {
         return Err("empty answer".into());

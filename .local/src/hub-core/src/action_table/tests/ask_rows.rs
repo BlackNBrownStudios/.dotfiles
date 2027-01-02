@@ -23,13 +23,7 @@ fn an_answer_is_one_argument_with_trimmed_and_normalized_lines() {
 #[test]
 fn an_invalid_answer_or_id_runs_nothing() {
     let fake = Commands(RefCell::new(vec![]));
-    for answer in [
-        " \n ".to_string(),
-        "yes\u{7}".into(),
-        "one\rtwo".into(),
-        "x".repeat(8193),
-        "\u{e9}".repeat(4097),
-    ] {
+    for answer in [" \n ".to_string(), "yes\u{7}".into(), "one\rtwo".into()] {
         let args = args(&[("target", "a1"), ("answer", &answer)]);
         assert_eq!(
             run_named("ask-answer", &args, false, &Ctx::new(&fake))
@@ -62,9 +56,10 @@ fn an_invalid_answer_or_id_runs_nothing() {
     let args = args(&[("target", "a1"), ("answer", "yes"), ("actor", "human")]);
     assert!(run_named("ask-answer", &args, false, &Ctx::new(&fake)).is_err());
     assert!(fake.0.borrow().is_empty());
+    // No length cap: a long pasted answer goes through whole.
     run_named(
         "ask-answer",
-        &super::args(&[("target", "a1"), ("answer", &"\u{e9}".repeat(4096))]),
+        &super::args(&[("target", "a1"), ("answer", &"\u{e9}".repeat(20_000))]),
         false,
         &Ctx::new(&fake),
     )
