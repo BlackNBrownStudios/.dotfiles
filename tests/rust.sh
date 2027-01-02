@@ -21,6 +21,9 @@
 CLIPPY="${CLIPPY:-1}"
 # CLIPPY_PER_CRATE=1 runs clippy on each member alone, with only the features it declares. tests.yml sets it on every run but a pull request's.
 CLIPPY_PER_CRATE="${CLIPPY_PER_CRATE:-0}"
+# The levels every clippy run takes. collapsible_if is off: on edition 2024 it also asks for each nested `if let` to become
+# a let chain, hundreds of rewrites under open PRs; the row that makes them (queued from ar-13094) drops the allow.
+CLIPPY_LINTS=(-D warnings -A clippy::collapsible_if)
 # RUST_TESTS=0 skips cargo test: .githooks/pre-push and the rust job's lint part run only the lint steps.
 RUST_TESTS="${RUST_TESTS:-1}"
 # MAC_CHECK=1 also type-checks the crates for macOS, where the mac-mini builds them: a Linux-only module used with no
@@ -239,12 +242,12 @@ gate_run() {
       # One crate per clippy: checks each member, tests included, on its own. --all-features so code behind an
       # opt-in feature (agent-core's md and cli) is linted too; a dependent's clippy lints only its own code.
       for c in "$@"; do
-        cargo_step clippy "$(basename "$c")" clean --manifest-path "$c/Cargo.toml" --locked --all-targets --all-features --quiet -- -D warnings || rc=1
+        cargo_step clippy "$(basename "$c")" clean --manifest-path "$c/Cargo.toml" --locked --all-targets --all-features --quiet -- "${CLIPPY_LINTS[@]}" || rc=1
       done
     else
       # Shared clippy across the group's packages: avoids re-checking shared workspace crates per member.
       # --all-targets so tests and benches are linted too, not just the bin/lib; --all-features as above.
-      cargo_step clippy "$label" clean "${args[@]}" --locked --all-targets --all-features --quiet -- -D warnings || rc=1
+      cargo_step clippy "$label" clean "${args[@]}" --locked --all-targets --all-features --quiet -- "${CLIPPY_LINTS[@]}" || rc=1
     fi
   fi
 
